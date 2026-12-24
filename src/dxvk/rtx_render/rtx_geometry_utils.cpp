@@ -32,6 +32,7 @@
 #include <rtx_shaders/interleave_geometry.h>
 #include <rtx_shaders/smooth_normals.h>
 #include <rtx_shaders/wind_deform.h>
+#include <rtx_shaders/wind_deform_batched.h>
 #include <rtx_shaders/omm_class_census.h>
 #include <rtx_shaders/omm_micro_census.h>
 #include <rtx_shaders/omm_sw_pack.h>
@@ -54,6 +55,8 @@
 #include "rtx/pass/skinning.h"
 #include "rtx/pass/smooth_normals_binding_indices.h"
 #include "rtx/pass/wind_deform_binding_indices.h"
+#include "rtx_wind_deform_jobs.h"
+#include "rtx_options.h"
 #include "rtx/pass/smooth_normals.h"
 #include "rtx/pass/gen_tri_list_index_buffer.h"
 #include "rtx/pass/interleave_geometry_indices.h"
@@ -181,6 +184,17 @@ namespace dxvk {
         RW_STRUCTURED_BUFFER(WIND_DEFORM_BINDING_POSITION_RW)
         STRUCTURED_BUFFER(WIND_DEFORM_BINDING_NORMAL_RO)
         STRUCTURED_BUFFER(WIND_DEFORM_BINDING_COLOR_RO)
+      END_PARAMETER()
+    };
+
+    // rtx.wind.batchedDeform: every wind instance of a frame in one dispatch. Not prewarmed, as above.
+    class WindDeformBatchedShader : public ManagedShader {
+      SHADER_SOURCE(WindDeformBatchedShader, VK_SHADER_STAGE_COMPUTE_BIT, wind_deform_batched)
+
+      PUSH_CONSTANTS(WindDeformBatchArgs)
+
+      BEGIN_PARAMETER()
+        STRUCTURED_BUFFER(WIND_DEFORM_BATCH_BINDING_JOBS)
       END_PARAMETER()
     };
 
@@ -1674,17 +1688,16 @@ namespace dxvk {
     geo.normalBuffer.setVertexFormat(VK_FORMAT_R32_UINT);
   }
 
-  void RtxGeometryUtils::dispatchWindDeform(const Rc<DxvkContext>& ctx, const SceneDraw& drawCallState,
-                                            const RaytraceGeometry& geo) {
+  bool RtxGeometryUtils::windDeformArgs(const SceneDraw& drawCallState, const RaytraceGeometry& geo, WindDeformArgs& args) {
     const std::optional<WindDeformState>& wind = drawCallState.getSkinningState().wind;
     if (!wind.has_value() || geo.vertexCount == 0 || !geo.positionBuffer.defined() || !geo.normalBuffer.defined() ||
         !geo.color0Buffer.defined()) {
-      return;
+      return false;
     }
     const VkFormat positionFormat = geo.positionBuffer.vertexFormat();
     if (positionFormat != VK_FORMAT_R32G32B32_SFLOAT && positionFormat != VK_FORMAT_R32G32B32A32_SFLOAT) {
       ONCE(Logger::warn("[WindDeform] positions are not 32-bit floats; the instance keeps its rest pose"));
-      return;
+      return false;
     }
     uint32_t flags = 0;
     switch (geo.normalBuffer.vertexFormat()) {
@@ -1693,7 +1706,7 @@ namespace dxvk {
     case VK_FORMAT_R32G32B32A32_SFLOAT: break;
     default:
       ONCE(Logger::warn("[WindDeform] unsupported normal format; the instance keeps its rest pose"));
-      return;
+      return false;
     }
     switch (geo.color0Buffer.vertexFormat()) {
     case VK_FORMAT_B8G8R8A8_UNORM:
@@ -1701,14 +1714,12 @@ namespace dxvk {
     case VK_FORMAT_R32G32B32A32_SFLOAT: flags |= WIND_DEFORM_FLAG_COLOR_FLOAT4; break;
     default:
       ONCE(Logger::warn("[WindDeform] unsupported color format; the instance keeps its rest pose"));
-      return;
+      return false;
     }
-
-    ScopedGpuProfileZone(ctx, "windDeform");
 
     // The geometry is in object space; the wind's direction and the bend's height axis are in world space.
     const Matrix4& m = drawCallState.getTransformData().objectToWorld;
-    WindDeformArgs args = {};
+    args = {};
     args.row0.x = m[0][0];
     args.row0.y = m[1][0];
     args.row0.z = m[2][0];
@@ -1736,6 +1747,17 @@ namespace dxvk {
     args.colorOffset = uint32_t(geo.color0Buffer.offsetFromSlice());
     args.colorStride = uint32_t(geo.color0Buffer.stride());
     args.flags = flags;
+    return true;
+  }
+
+  void RtxGeometryUtils::dispatchWindDeform(const Rc<DxvkContext>& ctx, const SceneDraw& drawCallState,
+                                            const RaytraceGeometry& geo) {
+    WindDeformArgs args;
+    if (!windDeformArgs(drawCallState, geo, args)) {
+      return;
+    }
+
+    ScopedGpuProfileZone(ctx, "windDeform");
 
     ctx->bindResourceBuffer(WIND_DEFORM_BINDING_POSITION_RW, DxvkBufferSlice(geo.positionBuffer.buffer()));
     ctx->bindResourceBuffer(WIND_DEFORM_BINDING_NORMAL_RO, DxvkBufferSlice(geo.normalBuffer.buffer()));
@@ -1748,5 +1770,182 @@ namespace dxvk {
 
     ++m_windInstances;
     m_windVertices += geo.vertexCount;
+    ++m_windDispatches;
+  }
+
+  bool RtxGeometryUtils::windBatchSupported() const {
+    const DxvkDeviceFeatures& features = m_device->features();
+    return RtxOptions::Wind::batchedDeform() && features.core.features.shaderInt64 &&
+           features.vulkan12Features.bufferDeviceAddress;
+  }
+
+  namespace {
+    bool hasDeviceAddress(const DxvkBufferSlice& slice) {
+      return slice.defined() && (slice.buffer()->info().usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0;
+    }
+
+    template<typename Buffer>
+    uint64_t vertexZeroAddress(const Buffer& buffer) {
+      return uint64_t(buffer.getDeviceAddress()) + buffer.offsetFromSlice();
+    }
+  }
+
+  bool RtxGeometryUtils::canReadRestPose(const RasterGeometry& rest, const RaytraceGeometry& geo) {
+    const VkFormat format = rest.positionBuffer.vertexFormat();
+    return rest.vertexCount == geo.vertexCount && hasDeviceAddress(rest.positionBuffer) &&
+           (format == VK_FORMAT_R32G32B32_SFLOAT || format == VK_FORMAT_R32G32B32A32_SFLOAT) &&
+           rest.positionBuffer.stride() % 4 == 0 && rest.positionBuffer.offsetFromSlice() % 4 == 0;
+  }
+
+  bool RtxGeometryUtils::queueWindDeform(const SceneDraw& drawCallState, const RaytraceGeometry& geo,
+                                         const RasterGeometry* rest, uint32_t previousMode) {
+    WindDeformArgs args;
+    if (!windDeformArgs(drawCallState, geo, args)) {
+      return false;
+    }
+    if (!hasDeviceAddress(geo.positionBuffer) || !hasDeviceAddress(geo.normalBuffer) || !hasDeviceAddress(geo.color0Buffer)) {
+      return false;
+    }
+    const bool restInPlace = rest == nullptr || !canReadRestPose(*rest, geo);
+    // The current buffer holds the last pose, not the rest pose, unless it was just filled (cacheVertexDataOnGPU).
+    if (restInPlace && previousMode == WIND_DEFORM_PREVIOUS_COPY) {
+      return false;
+    }
+
+    wind_batch::JobBuffers b;
+    b.position = vertexZeroAddress(geo.positionBuffer);
+    b.positionStride = geo.positionBuffer.stride();
+    b.normal = vertexZeroAddress(geo.normalBuffer);
+    b.normalStride = geo.normalBuffer.stride();
+    b.color = vertexZeroAddress(geo.color0Buffer);
+    b.colorStride = geo.color0Buffer.stride();
+    if (restInPlace) {
+      b.rest = b.position;
+      b.restStride = b.positionStride;
+    } else {
+      b.rest = vertexZeroAddress(rest->positionBuffer);
+      b.restStride = rest->positionBuffer.stride();
+    }
+    // The previous positions lie where previousPositionBuffer points: historyBuffer[1], in the current buffer's layout.
+    // Never a buffer aliased from the mesh (rtx.hostImport.deviceLocalStaticMeshes).
+    const Rc<DxvkBuffer>& previous = geo.historyBuffer[1];
+    const Rc<DxvkBuffer>& current = geo.historyBuffer[0];
+    if (previousMode != WIND_DEFORM_PREVIOUS_KEEP) {
+      if (previous == nullptr || current == nullptr || isAliasableGeometryBuffer(*previous) ||
+          previous->info().size != current->info().size ||
+          (previous->info().usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) == 0 ||
+          geo.positionBuffer.buffer().ptr() != current.ptr()) {
+        if (previousMode == WIND_DEFORM_PREVIOUS_COPY) {
+          return false;
+        }
+        previousMode = WIND_DEFORM_PREVIOUS_KEEP;
+      } else {
+        b.previous = uint64_t(previous->getDeviceAddress()) + geo.positionBuffer.offset() + geo.positionBuffer.offsetFromSlice();
+      }
+    }
+
+    // A geometry updated twice in a frame (a second draw of owned geometry) is moved once, with its last wind; two
+    // jobs on the same vertices in one dispatch would race. The previous positions keep the first update's handling.
+    const WindDeformJob job = wind_batch::makeJob(args, b, previousMode);
+    auto [slot, added] = m_windJobIndex.try_emplace(b.position, uint32_t(m_windJobs.size()));
+    if (added) {
+      m_windJobs.push_back(job);
+    } else {
+      WindDeformJob& queued = m_windJobs[slot->second];
+      const uint32_t keptMode = queued.previousMode;
+      const uint64_t keptPrevious = queued.previousAddress;
+      queued = job;
+      if (keptMode != WIND_DEFORM_PREVIOUS_KEEP) {
+        queued.previousMode = keptMode;
+        queued.previousAddress = keptPrevious;
+      }
+    }
+    m_windJobBuffers.push_back(geo.positionBuffer.buffer());
+    if (b.previous != 0) {
+      m_windJobBuffers.push_back(previous);
+    }
+    if (!restInPlace) {
+      m_windJobReadBuffers.push_back(rest->positionBuffer.buffer());
+    }
+    if (geo.normalBuffer.buffer().ptr() != geo.positionBuffer.buffer().ptr()) {
+      m_windJobReadBuffers.push_back(geo.normalBuffer.buffer());
+    }
+    if (geo.color0Buffer.buffer().ptr() != geo.positionBuffer.buffer().ptr()) {
+      m_windJobReadBuffers.push_back(geo.color0Buffer.buffer());
+    }
+    return true;
+  }
+
+  void RtxGeometryUtils::flushWindDeform(const Rc<DxvkContext>& ctx) {
+    if (m_windJobs.empty()) {
+      return;
+    }
+    ScopedGpuProfileZone(ctx, "windDeformBatched");
+
+    const uint32_t jobCount = uint32_t(m_windJobs.size());
+    const uint32_t totalGroups = wind_batch::assignGroups(m_windJobs.data(), m_windJobs.size());
+    uint64_t vertices = 0;
+    for (const WindDeformJob& job : m_windJobs) {
+      vertices += job.args.numVertices;
+    }
+
+    const size_t jobsSize = m_windJobs.size() * sizeof(WindDeformJob);
+    if (m_windJobsGpu == nullptr || m_windJobsGpu->info().size < jobsSize) {
+      DxvkBufferCreateInfo info {};
+      info.size = align(std::max<size_t>(jobsSize, 64 * sizeof(WindDeformJob)) * 2, 256);
+      info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+      info.stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+      info.access = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
+      m_windJobsGpu = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXBuffer,
+                                             "RTX Wind Deform - Jobs");
+    }
+    ctx->writeToBuffer(m_windJobsGpu, 0, jobsSize, m_windJobs.data());
+
+    // The shader reaches the vertex buffers by address, which DXVK's barrier tracking does not see: wait for every
+    // earlier write (the vertex copies of this frame's geometry updates) and read (last frame's ray tracing) first.
+    ctx->emitMemoryBarrier(0,
+      VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+      VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+
+    const Rc<DxvkCommandList>& cmd = ctx->getCommandList();
+    for (const Rc<DxvkBuffer>& buffer : m_windJobBuffers) {
+      cmd->trackResource<DxvkAccess::Write>(buffer);
+    }
+    for (const Rc<DxvkBuffer>& buffer : m_windJobReadBuffers) {
+      cmd->trackResource<DxvkAccess::Read>(buffer);
+    }
+
+    // At most 65535 workgroups per row (maxComputeWorkGroupCount[0]'s guaranteed minimum).
+    WindDeformBatchArgs args {};
+    args.jobCount = jobCount;
+    args.totalGroups = totalGroups;
+    args.groupsPerRow = std::min<uint32_t>(totalGroups, 65535u);
+    const uint32_t rows = (totalGroups + args.groupsPerRow - 1) / args.groupsPerRow;
+
+    ctx->bindResourceBuffer(WIND_DEFORM_BATCH_BINDING_JOBS, DxvkBufferSlice(m_windJobsGpu, 0, jobsSize));
+    ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, WindDeformBatchedShader::getShader());
+    ctx->setPushConstantBank(DxvkPushConstantBank::RTX);
+    ctx->pushConstants(0, sizeof(WindDeformBatchArgs), &args);
+    ctx->dispatch(args.groupsPerRow, rows, 1);
+
+    // The BLAS refits, ray tracing and motion vectors read the new positions.
+    ctx->emitMemoryBarrier(0,
+      VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+      VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR |
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+      VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
+
+    m_windInstances += jobCount;
+    m_windVertices += vertices;
+    ++m_windDispatches;
+    dropQueuedWindDeform();
+  }
+
+  void RtxGeometryUtils::dropQueuedWindDeform() {
+    m_windJobs.clear();
+    m_windJobIndex.clear();
+    m_windJobBuffers.clear();
+    m_windJobReadBuffers.clear();
   }
 }

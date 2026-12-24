@@ -487,6 +487,7 @@ dxvk_src = files([
   'rtx_render/rtx_texture_update.h',
   'rtx_render/rtx_vram_budget.cpp',
   'rtx_render/rtx_vram_budget.h',
+  'rtx_render/rtx_wind_deform_jobs.h',
   'rtx_render/rtx_color_grade.cpp',
   'rtx_render/rtx_tone_mapping.cpp',
   'rtx_render/rtx_tone_mapping.h',

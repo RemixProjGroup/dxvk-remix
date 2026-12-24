@@ -1017,6 +1017,7 @@ namespace dxvk {
           m_perfCpu.transientKept = transient.kept;
           m_perfCpu.transientMoved = transient.moved;
           m_perfCpu.transientPosed = transient.posed;
+          m_perfCpu.transientWind = transient.wind;
           m_perfCpu.transientBuilt = transient.built;
           m_perfCpu.transientDeclined = transient.declined;
           m_perfCpu.transientUnseenKept = transient.unseenKept;

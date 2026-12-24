@@ -118,6 +118,7 @@ namespace dxvk {
     m_lastProcessedGeneration = UINT64_MAX;
     m_ommBindPending = false;
     m_ommRebindAll = false;
+    m_windRefits.clear();
 
     // The instance, surface and TLAS buffers are reallocated on demand, so a cleared scene does not keep them.
     // The context may still bind them, so they are kept until releaseClearedBindings() unbinds the matching slots.
@@ -696,6 +697,28 @@ namespace dxvk {
     return newBlas;
   }
 
+  // The build flags of a per-geometry BLAS. Geometry that is not being refit takes trace-optimised flags (built once,
+  // traced every frame); "not refit" = its vertex data has not changed since the frame it was created. If it starts
+  // changing, the flag mismatch fails validateUpdateMode and the BLAS is rebuilt with refit-able flags.
+  // rtx.wind.fastTraceBlas: a wind BLAS (rtx.windDeform) is refit every frame from its rest-pose build, and its sway
+  // stays close to that pose, so it is built for tracing and refit, and is never compacted (a compacted BLAS cannot be
+  // refit, and its rebuild would land on a sway pose).
+  static VkBuildAccelerationStructureFlagsKHR dynamicBlasBuildFlags(const BlasEntry& blasEntry, bool preferFastTraceForStatic,
+                                                                    bool windFastTrace, VkBuildAccelerationStructureFlagsKHR extraFlags) {
+    if (windFastTrace && blasEntry.input.getSkinningState().wind.has_value()) {
+      return VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR |
+             (extraFlags & ~VkBuildAccelerationStructureFlagsKHR(VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR));
+    }
+    const bool useFastTrace = preferFastTraceForStatic &&
+      blasEntry.input.getSkinningState().numBones == 0 &&
+      blasEntry.frameCreated != kInvalidFrameIndex &&
+      blasEntry.frameLastUpdated == blasEntry.frameCreated;
+    return (useFastTrace
+        ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR
+        : (VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR))
+      | extraFlags;
+  }
+
   // needsBarrier: the BLAS reads these buffers in a build this frame.
   // recordNow: record the barrier immediately. Otherwise it stays pending in execBarriers and
   // is recorded once before the builds (rtx.batchBlasInputBarriers).
@@ -1039,6 +1062,7 @@ namespace dxvk {
     const uint32_t optClusterYoungFrames = RtxOptions::clusterYoungFrames();
     const uint32_t optClusterFoldsPerFrame = std::max(RtxOptions::clusterFoldsPerFrame(), 1u);
     const bool optPreferFastTraceForStaticBlas = RtxOptions::preferFastTraceForStaticBlas();
+    const bool optWindFastTraceBlas = RtxOptions::Wind::fastTraceBlas();
     const uint32_t optMaxBlasRefitsBeforeRebuild = RtxOptions::maxBlasRefitsBeforeRebuild();
     const bool optRebuildParticleBlas = RtxOptions::rebuildParticleBlas();
     const uint32_t previousTlasFrames = RtxOptions::enablePreviousTLAS() ? 1u : 0u;
@@ -1087,6 +1111,20 @@ namespace dxvk {
       m_ommBindPending = true;
       m_lastOmmRebindFrame = currentFrame;
       instanceManager.notifySceneChanged();
+    }
+
+    // rtx.wind.retainedUpdate: wind BLASes moved this frame by the wind-only path. On a frame whose scene is otherwise
+    // unchanged they are refit on the unchanged-scene path below; one that cannot be refit there (rebuilt, compacted,
+    // built with a micromap) sends the frame down the full path, which refits or rebuilds it as any updated geometry.
+    m_windStats.frames++;
+    if (!m_windRefits.empty() && instanceManager.getSceneGeneration() == m_lastProcessedGeneration) {
+      for (const BlasEntry* blasEntry : m_windRefits) {
+        if (!canRefitWindInPlace(*blasEntry, currentFrame)) {
+          instanceManager.notifySceneChanged();
+          m_windStats.fallbacks++;
+          break;
+        }
+      }
     }
 
     // --- Full-skip fast path ---
@@ -1148,6 +1186,12 @@ namespace dxvk {
           opacityMicromapManager->onBlasBuild(ctx);
           opacityMicromapManager->onFinishedBuilding();
         }
+        // rtx.wind.retainedUpdate: the wind BLASes moved this frame are refit in place; the TLAS is then rebuilt or
+        // refit (m_blasBuiltThisFrame), since their bounds changed.
+        m_windStats.unchangedFrames++;
+        if (!m_windRefits.empty()) {
+          refitWindInPlace(ctx, execBarriers);
+        }
         // If new OMMs were built this frame, force a full scene rebuild next frame
         // so tryBindOpacityMicromap runs on all instances and the BLASes pick up the new OMMs.
         noteNewlyBuiltOmms(opacityMicromapManager, instanceManager);
@@ -1155,6 +1199,9 @@ namespace dxvk {
         relocateDrainingBlases(ctx);
         return;
       }
+
+      // The full path refits the wind BLASes with every other updated geometry (frameLastUpdated).
+      m_windRefits.clear();
 
       // Scene has changed — record state and proceed to incremental rebuild
       m_lastProcessedGeneration = currentGeneration;
@@ -2193,17 +2240,11 @@ namespace dxvk {
           const XXH64_hash_t boundOpacityMicromapHash = m_dynamicOmmScratch[uniqueBlasIdx].boundHash;
           const bool forceRebuild = m_dynamicOmmScratch[uniqueBlasIdx].forceRebuild;
           blasEntry->buildGeometries[0].geometry.triangles.transformData.deviceAddress = 0;
-          const bool useFastTrace = optPreferFastTraceForStaticBlas &&
-            blasEntry->input.getSkinningState().numBones == 0 &&
-            blasEntry->frameCreated != kInvalidFrameIndex &&
-            blasEntry->frameLastUpdated == blasEntry->frameCreated;
+          // Trace-optimised flags for geometry that is not being refit, and for wind BLASes (dynamicBlasBuildFlags).
           VkAccelerationStructureBuildGeometryInfoKHR buildInfo {};
           buildInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
           buildInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-          buildInfo.flags = (useFastTrace
-              ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR
-              : (VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR))
-            | optExtraBlasFlags;
+          buildInfo.flags = dynamicBlasBuildFlags(*blasEntry, optPreferFastTraceForStaticBlas, optWindFastTraceBlas, optExtraBlasFlags);
           buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
           buildInfo.geometryCount = 1;
           buildInfo.pGeometries = blasEntry->buildGeometries.data();
@@ -2276,22 +2317,11 @@ namespace dxvk {
       // geometry changes), and that slot now holds some other instance's transform.
       blasEntry->buildGeometries[0].geometry.triangles.transformData.deviceAddress = 0;
 
-      // Geometry that is not being refit can take trace-optimised flags (built once, traced
-      // every frame). If it starts changing, the flag mismatch fails validateUpdateMode below and
-      // the BLAS is rebuilt with refit-able flags.
-      // "Not refit" = its vertex data has not changed since the frame it was created.
-      const bool useFastTrace = optPreferFastTraceForStaticBlas &&
-        blasEntry->input.getSkinningState().numBones == 0 &&
-        blasEntry->frameCreated != kInvalidFrameIndex &&
-        blasEntry->frameLastUpdated == blasEntry->frameCreated;
-
+      // Trace-optimised flags for geometry that is not being refit, and for wind BLASes (dynamicBlasBuildFlags).
       VkAccelerationStructureBuildGeometryInfoKHR buildInfo {};
       buildInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
       buildInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-      buildInfo.flags = (useFastTrace
-          ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR
-          : (VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR))
-        | optExtraBlasFlags;
+      buildInfo.flags = dynamicBlasBuildFlags(*blasEntry, optPreferFastTraceForStaticBlas, optWindFastTraceBlas, optExtraBlasFlags);
       buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
       buildInfo.geometryCount = 1;
       buildInfo.pGeometries = blasEntry->buildGeometries.data();
@@ -2729,6 +2759,104 @@ namespace dxvk {
 
     processBlasCompaction(ctx);
     relocateDrainingBlases(ctx);
+  }
+
+  bool AccelManager::canRefitWindInPlace(const BlasEntry& blasEntry, uint32_t currentFrame) const {
+    const PooledBlas* blas = blasEntry.dynamicBlas.ptr();
+    if (blas == nullptr || blas->isCompacted() || blasEntry.frameLastUpdated != currentFrame ||
+        blasEntry.frameTopologyChanged == currentFrame || blasEntry.buildGeometries.size() != 1 ||
+        blasEntry.buildRanges.size() != 1 || blas->buildInfo.geometryCount != 1 ||
+        (blas->buildInfo.flags & VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR) == 0 ||
+        // In last frame's TLAS: touched by last frame's build (either path).
+        blas->frameLastTouched == kInvalidFrameIndex || blas->frameLastTouched + 1 < currentFrame) {
+      return false;
+    }
+    // The BLAS reads the buffer the wind wrote.
+    const RaytraceGeometry& geo = blasEntry.modifiedGeometryData;
+    const VkAccelerationStructureGeometryTrianglesDataKHR& triangles = blasEntry.buildGeometries[0].geometry.triangles;
+    if (!geo.positionBuffer.defined() ||
+        triangles.vertexData.deviceAddress != geo.positionBuffer.getDeviceAddress() + geo.positionBuffer.offsetFromSlice() ||
+        triangles.maxVertex + 1 != geo.vertexCount) {
+      return false;
+    }
+    // Updating a BLAS that contains opacity micromaps leads to sporadic device lost errors (as on the full path). Wind
+    // geometry is built without one, so this only holds back a BLAS from before the geometry had wind.
+    return !blas->hasOmm && blas->boundOmms.empty() && triangles.pNext == nullptr;
+  }
+
+  void AccelManager::refitWindInPlace(Rc<DxvkContext> ctx, DxvkBarrierSet& execBarriers) {
+    ScopedGpuProfileZone(ctx, "windRefit");
+    const uint32_t currentFrame = m_device->getCurrentFrameId();
+    // A geometry is queued once per update; refit each BLAS once.
+    std::sort(m_windRefits.begin(), m_windRefits.end());
+    m_windRefits.erase(std::unique(m_windRefits.begin(), m_windRefits.end()), m_windRefits.end());
+
+    std::vector<VkAccelerationStructureBuildGeometryInfoKHR> infos;
+    std::vector<VkAccelerationStructureBuildRangeInfoKHR*> ranges;
+    infos.reserve(m_windRefits.size());
+    ranges.reserve(m_windRefits.size());
+    size_t totalScratch = 0;
+    for (BlasEntry* blasEntry : m_windRefits) {
+      // Checked before the unchanged-scene path was taken (canRefitWindInPlace).
+      PooledBlas* blas = blasEntry->dynamicBlas.ptr();
+      blasEntry->buildGeometries[0].geometry.triangles.transformData.deviceAddress = 0;
+
+      VkAccelerationStructureBuildGeometryInfoKHR info {};
+      info.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
+      info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+      info.flags = blas->buildInfo.flags;
+      info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+      info.geometryCount = 1;
+      info.pGeometries = blasEntry->buildGeometries.data();
+      const auto sizeInfo = blasEntry->buildSizeCache.get(m_device->handle(),
+        m_device->vkd()->vkGetAccelerationStructureBuildSizesKHR, info, &blasEntry->buildRanges[0].primitiveCount);
+      info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR;
+      info.srcAccelerationStructure = blas->accelStructure->getAccelStructure();
+      info.dstAccelerationStructure = blas->accelStructure->getAccelStructure();
+      info.scratchData.deviceAddress = totalScratch;
+      totalScratch += align(sizeInfo.updateScratchSize + m_scratchAlignment, m_scratchAlignment);
+
+      blas->refitCount++;
+      blas->noteBuilt(currentFrame);
+      blas->frameLastTouched = currentFrame;
+      m_buildStats.dynamicRefit++;
+      ctx->getCommandList()->trackResource<DxvkAccess::Write>(blas->accelStructure);
+      trackBlasBuildResources(ctx, execBarriers, blasEntry, true, false);
+      copyAccelerationStructureBuildGeometryInfo(info, blas->buildInfo);
+      infos.push_back(info);
+      ranges.push_back(&blasEntry->buildRanges[0]);
+    }
+
+    m_scratchBuffer = getScratchMemory(align(totalScratch, m_scratchAlignment));
+    m_scratchRequiredThisFrame = std::max(m_scratchRequiredThisFrame, VkDeviceSize(totalScratch));
+    // Read and write: last frame's builds used the same buffer (as buildBlases).
+    execBarriers.accessBuffer(
+      m_scratchBuffer->getSliceHandle(),
+      VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+      VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_NV | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
+      VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+      VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_NV);
+    ctx->getCommandList()->trackResource<DxvkAccess::Write>(m_scratchBuffer);
+    execBarriers.recordCommands(ctx->getCommandList());
+
+    for (VkAccelerationStructureBuildGeometryInfoKHR& info : infos) {
+      info.scratchData.deviceAddress += m_scratchBuffer->getDeviceAddress();
+    }
+    ctx->vkCmdBuildAccelerationStructuresKHR(uint32_t(infos.size()), infos.data(), ranges.data());
+
+    execBarriers.accessBuffer(
+      m_scratchBuffer->getSliceHandle(),
+      VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+      VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_NV,
+      VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+      VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_NV);
+    ctx->getCommandList()->trackResource<DxvkAccess::Read>(m_scratchBuffer);
+
+    // The TLAS is rebuilt or refit this frame (rtx.skipUnchangedTlasBuild must not skip it).
+    m_blasBuiltThisFrame = true;
+    m_windStats.unchangedWithWind++;
+    m_windStats.unchangedWindRefits += uint32_t(infos.size());
+    m_windRefits.clear();
   }
 
   // Every 8 frames, marks the micromaps held by the merged buckets' BLASes as in use in the OMM cache.

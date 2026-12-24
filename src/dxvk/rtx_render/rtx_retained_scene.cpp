@@ -32,6 +32,8 @@
 #include "graph/rtx_graph_instance.h"
 #include "rtx_asset_replacer.h"
 #include "rtx_fork_hooks.h"
+#include "rtx_fork_sccr_shell.h"
+#include "rtx_geometry_utils.h"
 #include "rtx_game_capturer.h"
 #include "rtx_objectpicking.h"
 #include "rtx_opacity_micromap_manager.h"
@@ -1351,6 +1353,66 @@ namespace dxvk {
       blas.frameLastUpdated = blas.frameLastTouched;
       m_scene.m_instanceManager.notifySceneChanged();
     }
+  }
+
+  bool RetainedScene::windInPlaceReady(const Geometry& geometry, uint32_t frame) const {
+    const BlasEntry& blas = geometry.blas;
+    const RaytraceGeometry& geo = blas.modifiedGeometryData;
+    const SkinningData& skinning = blas.input.getSkinningState();
+    if (geometry.retired || geometry.key.owner == 0 || geometry.frameUpdated == frame || !skinning.wind.has_value() ||
+        skinning.numBones != 0 || blas.frameLastUpdated == kInvalidFrameIndex || blas.frameTopologyChanged == frame ||
+        blas.dynamicBlas.ptr() == nullptr) {
+      return false;
+    }
+    const Rc<DxvkBuffer>& current = geo.historyBuffer[0];
+    const Rc<DxvkBuffer>& previous = geo.historyBuffer[1];
+    if (current == nullptr || previous == nullptr || isAliasableGeometryBuffer(*current) || isAliasableGeometryBuffer(*previous) ||
+        current->info().size != previous->info().size || geo.positionBuffer.buffer().ptr() != current.ptr()) {
+      return false;
+    }
+    WindDeformArgs args;
+    return RtxGeometryUtils::windDeformArgs(blas.input, geo, args) &&
+           RtxGeometryUtils::canReadRestPose(blas.input.getGeometryData(), geo);
+  }
+
+  bool RetainedScene::updateWindInPlace(Geometry& geometry, const WindDeformState& wind) {
+    const uint32_t frame = m_scene.device()->getCurrentFrameId();
+    BlasEntry& blas = geometry.blas;
+    RaytraceGeometry& geo = blas.modifiedGeometryData;
+    // Drawn last frame: its current positions are last frame's pose and become the previous ones. Otherwise they hold
+    // some older pose, and no motion is better than motion from it (as processGeometryInfo does).
+    const bool continues = blas.frameLastTouched == frame || blas.frameLastTouched + 1 == frame;
+    blas.input.replaceWind(wind);
+    RtxGeometryUtils& geometryUtils = m_scene.device()->getCommon()->metaGeometryUtils();
+    if (!geometryUtils.queueWindDeform(blas.input, geo, &blas.input.getGeometryData(),
+                                       continues ? WIND_DEFORM_PREVIOUS_COPY : WIND_DEFORM_PREVIOUS_RESET)) {
+      ONCE(Logger::warn("[WindDeform] the wind-only update could not queue a geometry; it keeps its pose"));
+      return false;
+    }
+    geo.lastBoneHash = blas.input.getSkinningState().boneHash;
+    // As processGeometryInfo on a vertex update: new vertices are a new SCCR shell cache key.
+    SccrShellManager::onGeometryVerticesChanged(geo);
+    // The preserve path releases the previous positions of geometry it did not see updated; they are needed again.
+    if (!geo.previousPositionBuffer.defined()) {
+      geo.previousPositionBuffer = RaytraceBuffer(DxvkBufferSlice(geo.historyBuffer[1], 0, geo.positionBuffer.length()),
+                                                  geo.positionBuffer.offsetFromSlice(), geo.positionBuffer.stride(),
+                                                  geo.positionBuffer.vertexFormat());
+      m_scene.updateBufferCache(&blas);
+      // A new bindless slot for the instance's surface, which only the full path uploads.
+      m_scene.m_instanceManager.notifySceneChanged();
+    }
+    // Updated this frame: the BLAS is refit (AccelManager), the instance's motion vectors read the previous positions,
+    // and the preserve stamp of this frame (the transient lane's keep) leaves them in place.
+    blas.frameLastUpdated = frame;
+    blas.frameLastTouched = frame;
+    geometry.frameUpdated = frame;
+    m_scene.m_accelManager.queueWindRefit(&blas);
+    ++m_scene.m_windRetainedUpdates;
+    return true;
+  }
+
+  void RetainedScene::notifySceneChanged() {
+    m_scene.m_instanceManager.notifySceneChanged();
   }
 
   void RetainedScene::releaseGeometry(Geometry* geometry) {

@@ -391,6 +391,26 @@ public:
     // Own-BLAS windows widened because geometry moved again after rejoining
     uint32_t moverBackoffs = 0;
   };
+  // rtx.wind.retainedUpdate: a wind BLAS whose vertices the wind-only path moved this frame
+  // (RetainedScene::updateWindInPlace). On a frame whose scene is otherwise unchanged it is refit without leaving the
+  // unchanged-scene path; the full path refits it as any updated geometry. Dropped at frame end (SceneManager).
+  void queueWindRefit(BlasEntry* blasEntry) { m_windRefits.push_back(blasEntry); }
+  void dropWindRefits() { m_windRefits.clear(); }
+  // [WindDeform]: BLAS build frames, how many took the unchanged-scene path, how many of those refit wind BLASes
+  // (and how many), and how many left it because a wind BLAS could not be refit there.
+  struct WindStats {
+    uint32_t frames = 0;
+    uint32_t unchangedFrames = 0;
+    uint32_t unchangedWithWind = 0;
+    uint32_t unchangedWindRefits = 0;
+    uint32_t fallbacks = 0;
+  };
+  WindStats takeWindStats() {
+    const WindStats s = m_windStats;
+    m_windStats = {};
+    return s;
+  }
+
   BuildStats takeBuildStats() {
     BuildStats s = m_buildStats;
     uint64_t now[8];
@@ -784,6 +804,12 @@ private:
   // Ends this frame's BLAS, TLAS and opacity micromap builds: releases (or keeps, with rtx.keepAccelScratchBuffer)
   // their scratch buffer, so the rest of the frame can reuse the memory.
   void releaseScratchMemory(const Rc<DxvkContext>& ctx);
+
+  // rtx.wind.retainedUpdate (queueWindRefit).
+  std::vector<BlasEntry*> m_windRefits;
+  WindStats m_windStats;
+  bool canRefitWindInPlace(const BlasEntry& blasEntry, uint32_t currentFrame) const;
+  void refitWindInPlace(Rc<DxvkContext> ctx, DxvkBarrierSet& execBarriers);
   Rc<PooledBlas> createPooledBlas(size_t bufferSize, const char* name) const;
 
   // The recorder currently lives here because it only captures acceleration

@@ -1837,6 +1837,23 @@ namespace dxvk {
                  "Off: the wind is ignored and the image is unchanged.");
     };
 
+    // How rtx.windDeform runs. Each switch only changes speed, not the pose. Off is the way without it, for comparisons.
+    struct Wind {
+      RTX_OPTION("rtx.wind", bool, fastTraceBlas, true,
+                 "Builds the BLAS of an instance that sways in the wind (rtx.windDeform) for fast ray tracing, at its "
+                 "rest pose, and refits it from then on. Off: it is built for fast builds, which traces slower, and "
+                 "rebuilt at its first sway pose.");
+      RTX_OPTION("rtx.wind", bool, batchedDeform, true,
+                 "Moves every swaying instance of a frame in one compute dispatch, reading the rest pose from the mesh "
+                 "instead of copying it into the instance's buffer each frame. Needs buffer device addresses and 64-bit "
+                 "shader integers (every ray tracing GPU has them). Off: one copy and one dispatch per instance.");
+      RTX_OPTION("rtx.wind", bool, retainedUpdate, true,
+                 "When only the wind of a swaying instance changed since its last frame, its vertices are moved and its "
+                 "BLAS refit without updating the instance or its geometry, and the rest of the scene counts as "
+                 "unchanged (static BLAS buckets are kept as they are). Needs rtx.wind.batchedDeform. Off: the "
+                 "instance is updated like any changed draw, every frame.");
+    };
+
     // Textures a native D3D11 host imports with remixapi_PrepareD3D11Texture / ImportD3D11TextureEx.
     struct HostImport {
       RTX_OPTION("rtx.hostImport", bool, shareImmutableTextures, true,

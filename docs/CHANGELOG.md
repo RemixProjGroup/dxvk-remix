@@ -28,6 +28,17 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-24
+
+### Trees that sway in the wind cost much less
+With `rtx.windDeform.enable`, each swaying instance cost a vertex copy, a compute dispatch, an update of its draw and a scene change every frame, and the scene change made the whole scene's BLAS bookkeeping run again. Now one compute dispatch moves all of a frame's wind geometry and reads the rest pose straight from the mesh. A draw that repeats with only its wind changed is updated in place, so the rest of the scene counts as unchanged and only the wind BLASes are refit, and the TLAS rebuilt. A wind BLAS is built for fast tracing at its rest pose. Before, it was rebuilt for fast building at the first sway pose, which traces slower for as long as it sways. The previous positions are no longer reset into a mesh buffer shared with static geometry (`rtx.hostImport.deviceLocalStaticMeshes`). A BLAS that holds an opacity micromap is still never refit.
+- Options: added `rtx.wind.batchedDeform`, `rtx.wind.retainedUpdate` and `rtx.wind.fastTraceBlas` (all default on, and only read while `rtx.windDeform.enable` is on, which stays off by default; off is the old way, for a comparison). No graphics preset sets them, because the picture stays the same.
+- Logs: `[WindDeform]` also counts dispatches, wind-only and full updates, and refits on unchanged frames; new `[PerfGpu]` stage `WindDeform`; `[PerfCpu]` counts `wind` draws.
+- Measured: not on dev yet.
+- Commits: the commit that adds this entry (Fallout 4 line dbbaf0308fc, f07ac33d573, dfdf9bd09ec, 344b7ed060d, e541ca9bfd1).
+- Docs: [RemixApi.md](RemixApi.md), "Instance wind (1.15)"
+- Tests: `tests/rtx/unit/test_wind_deform.cpp`
+
 ## 2026-12-23
 
 ### Point instancers out of range cost nothing on the GPU

@@ -23,11 +23,14 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
+#include <vector>
 
 #include "../../test_utils.h"
 #include "../../../src/dxvk/shaders/rtx/utility/shader_types.h"
 #include "../../../src/dxvk/shaders/rtx/pass/wind_deform_binding_indices.h"
+#include "../../../src/dxvk/rtx_render/rtx_wind_deform_jobs.h"
 #include "../../../src/dxvk/shaders/rtx/pass/instance_culling/point_instancer_culling_binding_indices.h"
 #include "../../../public/include/remix/remix_c.h"
 
@@ -39,6 +42,9 @@
 // shaders/rtx/pass/instance_culling/point_instancer_culling.comp.slang against wind_ref.grass_wind, on meshes whose
 // weights (alpha^2 / 2) are exactly affine in the position, fed as FO4-Remix sends them (FoliageWind::MakeGrassWind,
 // batched draw, render origin). Vectors: deploy gen_grass_vectors.py, seed 20261215.
+// Also covers rtx.wind.batchedDeform: a C++ mirror of shaders/rtx/pass/wind_deform_batched.comp.slang, run on jobs
+// built by the runtime's own rtx_wind_deform_jobs.h over host memory (addresses are host pointers), must give every
+// instance the per-instance pass's pose bit for bit, write each vertex once, and handle the previous positions.
 namespace dxvk {
   Logger Logger::s_instance("test_wind_deform.log");
 
@@ -104,6 +110,7 @@ namespace dxvk {
       if (w <= 0.f) {
         return p;
       }
+      const V3 rest = p;
       const float ampMin = cb.direction.w;
       const float ampHalf = cb.ampHalf;
       const float nl = length(n);
@@ -127,7 +134,7 @@ namespace dxvk {
       const V3 c0 = cross(r1, r2), c1 = cross(r2, r0), c2 = cross(r0, r1);
       const float det = dot(r0, c0);
       if (std::abs(det) < 1e-20f) {
-        return p;
+        return rest;
       }
       return (c0 * dd.x + c1 * dd.y + c2 * dd.z) * (1.f / det);
     }
@@ -371,8 +378,229 @@ namespace dxvk {
       }
     }
 
+    // An interleaved vertex as a Remix API mesh holds it (remixapi_HardcodedVertex: position, normal, texcoord, color).
+    struct MeshVertex {
+      float pos[3];
+      float normal[3];
+      float uv[2];
+      uint32_t color;  // B8G8R8A8: alpha in the top byte
+    };
+    // The same with a float4 color (WIND_DEFORM_FLAG_COLOR_FLOAT4).
+    struct MeshVertexF {
+      float pos[3];
+      float normal[3];
+      float color[4];
+    };
+
+    template<typename T>
+    uint64_t addressOf(const T* p) {
+      return uint64_t(reinterpret_cast<uintptr_t>(p));
+    }
+
+    V3 loadPosition(uint64_t address) {
+      const float* v = reinterpret_cast<const float*>(uintptr_t(address));
+      return { v[0], v[1], v[2] };
+    }
+
+    void storePosition(uint64_t address, V3 p) {
+      float* v = reinterpret_cast<float*>(uintptr_t(address));
+      v[0] = p.x;
+      v[1] = p.y;
+      v[2] = p.z;
+    }
+
+    // wind_deform_batched.comp.slang, every workgroup and thread of one dispatch.
+    void runBatched(const std::vector<WindDeformJob>& jobs, uint32_t totalGroups, std::vector<uint32_t>& visits) {
+      const uint32_t jobCount = uint32_t(jobs.size());
+      for (uint32_t group = 0; group < totalGroups; ++group) {
+        for (uint32_t thread = 0; thread < WIND_DEFORM_BATCH_GROUP_SIZE; ++thread) {
+          const WindDeformJob& job = jobs[wind_batch::findJob(jobs.data(), jobCount, group)];
+          const uint32_t idx = (group - job.firstGroup) * WIND_DEFORM_BATCH_GROUP_SIZE + thread;
+          if (idx >= job.args.numVertices) {
+            continue;
+          }
+          ++visits[&job - jobs.data()];
+          const uint64_t positionAddress = job.positionAddress + uint64_t(idx) * job.args.positionStride;
+          const V3 p = loadPosition(job.restAddress + uint64_t(idx) * job.restStride);
+          if (job.previousMode == WIND_DEFORM_PREVIOUS_COPY) {
+            storePosition(job.previousAddress + uint64_t(idx) * job.args.positionStride, loadPosition(positionAddress));
+          }
+          const uint64_t colorAddress = job.colorAddress + uint64_t(idx) * job.args.colorStride;
+          float alpha = 0.f;
+          if ((job.args.flags & WIND_DEFORM_FLAG_COLOR_UNORM8) != 0) {
+            alpha = float(*reinterpret_cast<const uint32_t*>(uintptr_t(colorAddress)) >> 24) / 255.f;
+          } else if ((job.args.flags & WIND_DEFORM_FLAG_COLOR_FLOAT4) != 0) {
+            alpha = reinterpret_cast<const float*>(uintptr_t(colorAddress))[3];
+          }
+          const V3 n = loadPosition(job.normalAddress + uint64_t(idx) * job.args.normalStride);
+          const V3 o = deform(job.args, p, n, alpha);
+          storePosition(positionAddress, o);
+          if (job.previousMode == WIND_DEFORM_PREVIOUS_RESET) {
+            storePosition(job.previousAddress + uint64_t(idx) * job.args.positionStride, o);
+          }
+        }
+      }
+    }
+
+    bool sameBits(V3 a, V3 b) {
+      return std::memcmp(&a, &b, sizeof(V3)) == 0;
+    }
+
+    void testBatchedMatchesPerInstance() {
+      // Vertex counts around the workgroup size, so jobs start and end inside and at the edges of workgroups.
+      const uint32_t counts[] = { 1, 63, 64, 65, 150, 7, 128, 200 };
+      constexpr size_t kInstances = sizeof(counts) / sizeof(counts[0]);
+      const uint32_t modes[] = { WIND_DEFORM_PREVIOUS_COPY, WIND_DEFORM_PREVIOUS_RESET, WIND_DEFORM_PREVIOUS_KEEP };
+
+      struct Instance {
+        std::vector<MeshVertex> mesh;      // the rest pose (the API mesh's buffer)
+        std::vector<MeshVertex> current;   // the instance's current buffer: last frame's pose
+        std::vector<MeshVertex> previous;  // the instance's previous buffer
+        std::vector<MeshVertex> expected;  // the per-instance pass: rest pose copied in, moved in place
+        std::vector<MeshVertex> lastPose;
+        WindDeformArgs args;
+        uint32_t mode;
+        bool inPlace;
+      };
+      std::vector<Instance> instances(kInstances);
+      std::vector<WindDeformJob> jobs;
+      for (size_t i = 0; i < kInstances; ++i) {
+        Instance& inst = instances[i];
+        const Case& c = kCases[i % (sizeof(kCases) / sizeof(kCases[0]))];
+        const bool swap = (i & 1) != 0;
+        const float scale = (i % 3) == 2 ? 1.f / 70.f : 1.f;
+        inst.args = toArgs(fromGame(c, swap, scale), c.world, swap, scale);
+        inst.args.flags = WIND_DEFORM_FLAG_COLOR_UNORM8;
+        inst.args.numVertices = counts[i];
+        inst.mode = modes[i % 3];
+        // The last job moves its buffer in place (the full path after cacheVertexDataOnGPU), previous untouched.
+        inst.inPlace = i + 1 == kInstances;
+        if (inst.inPlace) {
+          inst.mode = WIND_DEFORM_PREVIOUS_KEEP;
+        }
+        inst.mesh.resize(counts[i]);
+        for (uint32_t v = 0; v < counts[i]; ++v) {
+          const Vertex& src = c.v[v % 4];
+          MeshVertex& m = inst.mesh[v];
+          for (int k = 0; k < 3; ++k) {
+            m.pos[k] = src.pos[k] + float(v) * 0.37f * float(k + 1);
+            m.normal[k] = src.normal[k];
+          }
+          m.uv[0] = float(v);
+          m.uv[1] = float(i);
+          // Alpha 0 to 255, including 0 (no wind) and 255.
+          const uint32_t alpha = (v * 37u + uint32_t(i) * 11u) % 256u;
+          m.color = (alpha << 24) | 0x00808080u;
+        }
+        // Last frame's pose: anything but the rest pose.
+        inst.lastPose = inst.mesh;
+        for (MeshVertex& m : inst.lastPose) {
+          m.pos[0] += 1.5f;
+          m.pos[2] -= 0.25f;
+        }
+        inst.current = inst.inPlace ? inst.mesh : inst.lastPose;
+        inst.previous = inst.mesh;
+        for (MeshVertex& m : inst.previous) {
+          m.pos[1] += 9.f;
+        }
+        inst.expected = inst.mesh;
+        for (MeshVertex& m : inst.expected) {
+          const V3 o = deform(inst.args, { m.pos[0], m.pos[1], m.pos[2] }, { m.normal[0], m.normal[1], m.normal[2] },
+                              float(m.color >> 24) / 255.f);
+          m.pos[0] = o.x;
+          m.pos[1] = o.y;
+          m.pos[2] = o.z;
+        }
+
+        wind_batch::JobBuffers b;
+        b.position = addressOf(&inst.current[0].pos[0]);
+        b.positionStride = sizeof(MeshVertex);
+        b.normal = addressOf(&inst.current[0].normal[0]);
+        b.normalStride = sizeof(MeshVertex);
+        b.color = addressOf(&inst.current[0].color);
+        b.colorStride = sizeof(MeshVertex);
+        b.rest = inst.inPlace ? b.position : addressOf(&inst.mesh[0].pos[0]);
+        b.restStride = sizeof(MeshVertex);
+        b.previous = inst.mode != WIND_DEFORM_PREVIOUS_KEEP ? addressOf(&inst.previous[0].pos[0]) : 0;
+        jobs.push_back(wind_batch::makeJob(inst.args, b, inst.mode));
+      }
+      const uint32_t totalGroups = wind_batch::assignGroups(jobs.data(), jobs.size());
+      uint32_t expectedGroups = 0;
+      for (uint32_t n : counts) {
+        expectedGroups += (n + WIND_DEFORM_BATCH_GROUP_SIZE - 1) / WIND_DEFORM_BATCH_GROUP_SIZE;
+      }
+      require(totalGroups == expectedGroups, "Each job takes its own run of whole workgroups.");
+
+      std::vector<uint32_t> visits(jobs.size(), 0);
+      runBatched(jobs, totalGroups, visits);
+
+      for (size_t i = 0; i < kInstances; ++i) {
+        const Instance& inst = instances[i];
+        require(visits[i] == counts[i], "The batched pass must write every vertex of every job exactly once.");
+        for (uint32_t v = 0; v < counts[i]; ++v) {
+          const V3 cur { inst.current[v].pos[0], inst.current[v].pos[1], inst.current[v].pos[2] };
+          const V3 exp { inst.expected[v].pos[0], inst.expected[v].pos[1], inst.expected[v].pos[2] };
+          require(sameBits(cur, exp), "The batched pass must give the per-instance pass's pose bit for bit.");
+          require(std::memcmp(inst.current[v].normal, inst.mesh[v].normal, sizeof(float) * 3) == 0 &&
+                  inst.current[v].color == inst.mesh[v].color && inst.current[v].uv[0] == inst.mesh[v].uv[0],
+                  "The batched pass writes positions only.");
+          const V3 prev { inst.previous[v].pos[0], inst.previous[v].pos[1], inst.previous[v].pos[2] };
+          if (inst.mode == WIND_DEFORM_PREVIOUS_COPY) {
+            const V3 last { inst.lastPose[v].pos[0], inst.lastPose[v].pos[1], inst.lastPose[v].pos[2] };
+            require(sameBits(prev, last), "COPY: the previous positions must be last frame's pose.");
+          } else if (inst.mode == WIND_DEFORM_PREVIOUS_RESET) {
+            require(sameBits(prev, exp), "RESET: the previous positions must be the new pose (no motion).");
+          } else {
+            const V3 untouched { inst.mesh[v].pos[0], inst.mesh[v].pos[1] + 9.f, inst.mesh[v].pos[2] };
+            require(sameBits(prev, untouched), "KEEP: the previous positions must not be written.");
+          }
+        }
+      }
+
+      // The float4 color path and a job whose previous buffer is missing (makeJob drops the mode to KEEP).
+      std::vector<MeshVertexF> mesh(70), current(70);
+      const Case& c = kCases[0];
+      WindDeformArgs args = toArgs(fromGame(c, false, 1.f), c.world, false, 1.f);
+      args.flags = WIND_DEFORM_FLAG_COLOR_FLOAT4;
+      args.numVertices = 70;
+      for (uint32_t v = 0; v < 70; ++v) {
+        const Vertex& src = c.v[v % 4];
+        for (int k = 0; k < 3; ++k) {
+          mesh[v].pos[k] = src.pos[k] - float(v);
+          mesh[v].normal[k] = src.normal[k];
+        }
+        // Weights outside 0..1 are clamped, as the shader's saturate.
+        const float w = float(v) / 35.f - 0.5f;
+        mesh[v].color[0] = mesh[v].color[1] = mesh[v].color[2] = 0.5f;
+        mesh[v].color[3] = w;
+      }
+      current = mesh;
+      wind_batch::JobBuffers b;
+      b.position = addressOf(&current[0].pos[0]);
+      b.positionStride = sizeof(MeshVertexF);
+      b.normal = addressOf(&current[0].normal[0]);
+      b.normalStride = sizeof(MeshVertexF);
+      b.color = addressOf(&current[0].color[0]);
+      b.colorStride = sizeof(MeshVertexF);
+      b.rest = addressOf(&mesh[0].pos[0]);
+      b.restStride = sizeof(MeshVertexF);
+      std::vector<WindDeformJob> one { wind_batch::makeJob(args, b, WIND_DEFORM_PREVIOUS_COPY) };
+      require(one[0].previousMode == WIND_DEFORM_PREVIOUS_KEEP, "A job without previous buffer must not write one.");
+      std::vector<uint32_t> oneVisit(1, 0);
+      runBatched(one, wind_batch::assignGroups(one.data(), one.size()), oneVisit);
+      for (uint32_t v = 0; v < 70; ++v) {
+        const V3 o = deform(args, { mesh[v].pos[0], mesh[v].pos[1], mesh[v].pos[2] },
+                            { mesh[v].normal[0], mesh[v].normal[1], mesh[v].normal[2] }, mesh[v].color[3]);
+        require(sameBits({ current[v].pos[0], current[v].pos[1], current[v].pos[2] }, o),
+                "The float4 color path must give the per-instance pass's pose bit for bit.");
+      }
+      Logger::info(str::format("test_wind_deform: batched pass, ", kInstances + 1, " jobs, ", totalGroups,
+                               " workgroups: same pose as the per-instance pass"));
+    }
+
     void testLayout() {
       static_assert(sizeof(WindDeformArgs) == 112, "The push constants are 112 bytes.");
+      static_assert(sizeof(WindDeformJob) == 176, "The batched job matches wind_deform_batched.comp.slang's layout.");
       static_assert(offsetof(remixapi_InstanceInfoWindEXT, time) - offsetof(remixapi_InstanceInfoWindEXT, bodySize) == 64,
                     "The body of revision 1 is 64 bytes.");
       static_assert(sizeof(remixapi_InstanceInfoWindEXT) - offsetof(remixapi_InstanceInfoWindEXT, bodySize) == 104,
@@ -396,6 +624,7 @@ int main() {
     dxvk::testAgainstReference();
     dxvk::testGrassOff();
     dxvk::testGrassAgainstReference();
+    dxvk::testBatchedMatchesPerInstance();
   } catch (const dxvk::DxvkError& error) {
     dxvk::Logger::err(error.message());
     return -1;
