@@ -420,8 +420,8 @@ namespace dxvk {
 
     // The grid levels are measured from the camera, and the resolve pass reprojects a cell age
     // against where the camera was last frame, so both positions live with the cache rather than
-    // being derived from args.
-    const Vector3 position = ctx.getSceneManager().getCamera().getPosition();
+    // being derived from args. They are in cache space (rtx_render_origin.h), so last frame's stays valid.
+    const Vector3 position = ctx.getSceneManager().getCamera().getCachePosition();
 
     m_args.cameraPositionPrev = m_clearedThisFrame
       ? vec3(position.x, position.y, position.z)

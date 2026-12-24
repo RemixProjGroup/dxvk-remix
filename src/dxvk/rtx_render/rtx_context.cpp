@@ -1660,6 +1660,7 @@ namespace dxvk {
     const uint32_t frameIdx = m_device->getCurrentFrameId();
 
     constants.camera = camera.getShaderConstants();
+    constants.renderToCacheOffset = Vector3 { getSceneManager().renderOrigin().renderToCacheOffset() };
 
     // Set the Raytraced Render Target camera matrices
     auto const& renderTargetCamera { getSceneManager().getCameraManager().getCamera(CameraType::RenderToTexture) };

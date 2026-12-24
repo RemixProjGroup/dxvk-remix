@@ -24,6 +24,7 @@
 #include "rtx/pass/sharc/sharc_sdk.slangh"
 #include "rtx/pass/sharc/sharc_binding_indices.h"
 #include "rtx/utility/debug_view_indices.h"
+#include "rtx/utility/render_origin.slangh"
 
 layout(binding = SHARC_BINDING_HASH)
 RWStructuredBuffer<HashGridKey> SharcHash;
@@ -70,6 +71,7 @@ uint sharcPortalSpaceBand(uint portalSpace) {
 // portalSpace defaults to main space. Callers that only touch existing entries by index (the
 // deferred flush, miss accumulation, deposits) never compute a spatial key, so the value is
 // unused there. Callers that do compute a key use makeSharcParametersAt.
+// The camera position and every position given to the SDK are in cache space (render_origin.slangh).
 SharcParameters makeSharcParameters(uint portalSpace = PORTAL_SPACE_NONE) {
   SharcParameters p;
   p.hashGridParameters.cameraPosition = cb.sharcArgs.cameraPosition;

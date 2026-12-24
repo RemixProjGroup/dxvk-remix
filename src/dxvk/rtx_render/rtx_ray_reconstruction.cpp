@@ -306,7 +306,8 @@ namespace dxvk {
       auto normalsInput = &rtOutput.m_primaryWorldShadingNormalDLSSRR.resource(Resources::AccessType::Read);
       // Note: Texture contains specular albedo in this case as DLSS happens after demodulation
       auto specularAlbedoInput = &rtOutput.m_primarySpecularAlbedo.resource(Resources::AccessType::Read);
-      m_rayReconstructionContext->setWorldToViewMatrix(camera.getWorldToView());
+      // In cache space, a move of the render origin is no camera move (rtx_render_origin.h).
+      m_rayReconstructionContext->setWorldToViewMatrix(camera.getCacheWorldToView());
       m_rayReconstructionContext->setViewToProjectionMatrix(camera.getViewToProjection());
 
       // Note: Add texture inputs added here to the pInputs array above to properly access the images.

@@ -702,7 +702,8 @@ namespace dxvk {
 
       // Note: this is set around initial camera for now, REMIX-3186 will generalize this 
       if (m_initSceneBounds) {
-        const Vector3 cameraPos = ctx->getCommonObjects()->getSceneManager().getCamera().getPosition();
+        // The bounds are in cache space (rtx_render_origin.h), so they hold when the render origin moves.
+        const Vector3 cameraPos = ctx->getCommonObjects()->getSceneManager().getCamera().getCachePosition();
         AxisAlignedBoundingBox sceneAabb;
 
         // Note, the maximum span is doubled, i.e. added around the camera 

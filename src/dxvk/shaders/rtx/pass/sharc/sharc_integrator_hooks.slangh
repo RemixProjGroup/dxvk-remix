@@ -115,14 +115,15 @@ void sharcDebugVertex(PathState pathState, SurfaceInteraction surfaceInteraction
   case DEBUG_VIEW_SHARC_GRID_CELLS:
   case DEBUG_VIEW_SHARC_CELL_AGE:
   {
-    SharcParameters p = makeSharcParametersAt(pathState.portalSpace, surfaceInteraction.position);
+    const vec3 cachePosition = renderToCachePosition(surfaceInteraction.position);
+    SharcParameters p = makeSharcParametersAt(pathState.portalSpace, cachePosition);
     if (cb.debugView == DEBUG_VIEW_SHARC_GRID_CELLS)
     {
-      storeInDebugView(pixel, HashGridDebugColoredHash(surfaceInteraction.position, surfaceInteraction.geometryNormal, p.hashGridParameters));
+      storeInDebugView(pixel, HashGridDebugColoredHash(cachePosition, surfaceInteraction.geometryNormal, p.hashGridParameters));
     }
     else
     {
-      const HashGridKey key = HashGridComputeSpatialHash(surfaceInteraction.position, surfaceInteraction.geometryNormal, p.hashGridParameters);
+      const HashGridKey key = HashGridComputeSpatialHash(cachePosition, surfaceInteraction.geometryNormal, p.hashGridParameters);
       HashGridIndex index;
       uint bucketOffset;
       if (HashGridFind(p.hashGridData, key, HashGridGetBaseSlot(key, p.hashGridData.capacity), HASH_GRID_HASH_MAP_BUCKET_SIZE, index, bucketOffset))
@@ -330,7 +331,7 @@ void sharcOnPathStart(inout PathState pathState, uvec2 pixel, GeometryFlags geom
   }
 
   SharcHitData sharcHit = (SharcHitData)0;
-  sharcHit.positionWorld = primary.position;
+  sharcHit.positionWorld = renderToCachePosition(primary.position);
   sharcHit.normalWorld = primary.geometryNormal;
   // The weight of the segment leaving the primary is the launch throughput the direct pass stored,
   // which is BSDF times cosine over the lobe and direction pdfs, with any POM attenuation.
@@ -497,9 +498,9 @@ bool sharcOnResolvedVertex(
   // from portal space safe and lets portal-only geometry be cached at all.
   if (sharcEligible)
   {
-    SharcParameters sharcParameters = makeSharcParametersAt(pathState.portalSpace, surfaceInteraction.position);
     SharcHitData sharcHit = (SharcHitData)0;
-    sharcHit.positionWorld = surfaceInteraction.position;
+    sharcHit.positionWorld = renderToCachePosition(surfaceInteraction.position);
+    SharcParameters sharcParameters = makeSharcParametersAt(pathState.portalSpace, sharcHit.positionWorld);
     sharcHit.normalWorld = surfaceInteraction.geometryNormal;
 
 #if SHARC_UPDATE

@@ -24,6 +24,7 @@
 #include "rtx/algorithm/nee_cache_light.slangh"
 #include "rtx/algorithm/nee_cache_data.h"
 #include "rtx/algorithm/rtxdi/rtxdi.slangh"
+#include "rtx/utility/render_origin.slangh"
 
 #ifdef UPDATE_NEE_CACHE
 #define NEE_CACHE_WRITE_SAMPLE 1
@@ -54,7 +55,8 @@ struct NEESample
   NeeCache_PackedSample pack()
   {
     NeeCache_PackedSample packed;
-    packed.hitGeometry.xyz = asuint(position);
+    // Stored in cache space, so a sample from before a shift of the render origin is read back at its place.
+    packed.hitGeometry.xyz = asuint(renderToCachePosition(position));
     packed.hitGeometry.w = float2x32ToSnorm2x16(sphereDirectionToSignedOctahedral(normal));
     packed.lightInfo.x = f32tof16(radiance.x) | (f32tof16(radiance.y) << 16);
     packed.lightInfo.y = f32tof16(radiance.z);
@@ -65,7 +67,7 @@ struct NEESample
 
   [mutating] void unpack(const NeeCache_PackedSample packed)
   {
-    position = asfloat(packed.hitGeometry.xyz);
+    position = cacheToRenderPosition(asfloat(packed.hitGeometry.xyz));
     normal = signedOctahedralToSphereDirection(snorm2x16ToFloat2x32(packed.hitGeometry.w));
     radiance.x = f16tof32(packed.lightInfo.x & 0xffff);
     radiance.y = f16tof32(packed.lightInfo.x >> 16);
@@ -816,13 +818,16 @@ struct NEECache
 #endif
   }
 
-  static uint getSpatialHashValue(float3 position, vec3 normal, uint jitterRnd)
+  static uint getSpatialHashValue(float3 renderPosition, vec3 normal, uint jitterRnd)
   {
+    // The cells are keyed in cache space.
+    const vec3 position = renderToCachePosition(renderPosition);
+    const vec3 center = renderToCachePosition(getCenter());
     float resolution = cb.neeCacheArgs.resolution;
     float minDistance = cb.neeCacheArgs.minRange;
     int4 spatialHash = computeLogGridPos(position,
-                                    getCenter(),
-                                    max(minDistance, length(position - getCenter())),// const float distance /*Euclidean*/,
+                                    center,
+                                    max(minDistance, length(position - center)),     // const float distance /*Euclidean*/,
                                     0.0,                                             //const float base,
                                     1.0,                                             //const float baseLog,
                                     resolution,                                      //const float resolution,

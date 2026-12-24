@@ -31,6 +31,7 @@
 #if ENABLE_NRC
 
 #include "rtx/utility/packing.slangh"
+#include "rtx/utility/render_origin.slangh"
 
 #endif
 
@@ -142,7 +143,8 @@ NrcSurfaceAttributes createNrcSurfaceAttributes(
           gBufferMemoryPolymorphicSurfaceMaterialInteractionCreate(polymorphicSurfaceMaterialInteraction);
   const uint8_t materialType = polymorphicSurfaceMaterialInteractionGetTypeHelper(polymorphicSurfaceMaterialInteraction);
 
-  surfaceAttributes.encodedPosition = NrcEncodePosition(surfacePosition, cb.nrcArgs.nrcConstants);
+  // The scene bounds are in cache space.
+  surfaceAttributes.encodedPosition = NrcEncodePosition(renderToCachePosition(surfacePosition), cb.nrcArgs.nrcConstants);
   surfaceAttributes.roughness = gBufferMemoryPolymorphicSurfaceMaterialInteraction.perceptualRoughness;
   surfaceAttributes.specularF0 = gBufferMemoryPolymorphicSurfaceMaterialInteraction.baseReflectivity;
   surfaceAttributes.diffuseReflectance = gBufferMemoryPolymorphicSurfaceMaterialInteraction.albedo;

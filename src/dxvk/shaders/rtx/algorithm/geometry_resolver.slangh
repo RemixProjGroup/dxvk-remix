@@ -29,6 +29,7 @@
 #include "rtx/utility/froxel.slangh"
 #include "rtx/utility/gbuffer_helpers.slangh"
 #include "rtx/utility/debug_view_helpers.slangh"
+#include "rtx/utility/render_origin.slangh"
 #include "rtx/algorithm/sky_provider.slangh"
 #include "rtx/concept/camera/camera.slangh"
 #include "rtx/concept/ray/ray.slangh"
@@ -1448,8 +1449,9 @@ void geometryResolverVertexOutputDebugView(
     storeInDebugView(pixelCoordinate, vec3(relativePosition > cb.debugKnob.xyz * 0.5f));
     break;
   case DEBUG_VIEW_NRC_IS_OUTSIDE_SCENE_AABB:
-    bool isOutsideAabb = any(surfaceInteraction.position < cb.nrcArgs.sceneBoundsMin)
-                      || any(surfaceInteraction.position > cb.nrcArgs.sceneBoundsMax);
+    const vec3 cachePosition = renderToCachePosition(surfaceInteraction.position);
+    bool isOutsideAabb = any(cachePosition < cb.nrcArgs.sceneBoundsMin)
+                      || any(cachePosition > cb.nrcArgs.sceneBoundsMax);
       accumulateInDebugViewMax(pixelCoordinate, vec4(isOutsideAabb, 0, 0, 0));
     break;
   case DEBUG_VIEW_IS_THIN_OPAQUE:
