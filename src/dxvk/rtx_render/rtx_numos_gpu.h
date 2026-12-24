@@ -47,13 +47,9 @@ namespace dxvk {
     // True while every pass's SPIR-V loaded (false: the library and the deployed shaders disagree).
     bool shadersValid() const { return !m_shaderLoadFailed; }
 
-    // Creates the shader of every pass a frame can dispatch. Creating a shader registers it for compilation on the
-    // state cache workers. Of the cloud render variants only `cloudRender` is created, the one the settings select.
-    // Another variant is created when the settings first select it.
-    void prewarmShaders(numos::PassId cloudRender);
-
-    // The pass's shader, created on first use. Its pipeline compiles in the background
-    // (DxvkShader::markBackgroundCompile), so RtxNumos checks that it is ready before a frame dispatches the pass.
+    // The pass's shader, created on first use. Creating it registers it for compilation on the state cache workers.
+    // Its pipeline compiles in the background (DxvkShader::markBackgroundCompile), so RtxNumos checks that it is ready
+    // before a frame dispatches the pass.
     // Returns null when the pass's SPIR-V did not load.
     Rc<DxvkShader> shaderFor(uint32_t pass);
 

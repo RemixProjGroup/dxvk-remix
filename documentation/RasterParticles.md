@@ -244,11 +244,14 @@ by its alpha, the in-scatter it covers, and a distant plume fades into the haze 
 Additive particles take only the transmittance. A point behind the camera, or a frame without the near field,
 falls back to the far field and fog along the ray (`numosAerialPerspectiveAlongRay`). Nothing is applied while the
 camera is inside a medium, or while the host overrides the sky, as in the composite. Particles only read the media.
+The composite's dither of the haze grid (`rtx.atmosphere.hazeNearJitter`) is left out, since the particles are drawn
+after the upscaler that would resolve it.
 
 Host particles take the haze v3 near field at every pixel, in the fragment shader (`rasterHostNearAir`,
 `raster_particles_host_air.slangh`), at the interpolated world position: one trilinear tap of the integrated near
 field at the particle's slice (in-scatter, and the residual optical depth added to the mean medium's) gives its
-in-scatter and transmittance. A large fog card near the camera would otherwise take the haze of its corners, and a
+in-scatter and transmittance (`hazeIntegratedRead`, with a second tap while `rtx.atmosphere.hazeSunPhasePerPixel` keeps
+the sun's glow apart). A large fog card near the camera would otherwise take the haze of its corners, and a
 corner behind the camera or off screen reads the far field alone or the wrong pixel's froxels, so the card cut
 through the haze. The composite's partial-slice extrapolation (two more slices) is left out, and so is everything
 past the froxel range: smoke is drawn with heavy overdraw, and the whole composite in the fragment shader cost

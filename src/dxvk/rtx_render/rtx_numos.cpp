@@ -2,6 +2,7 @@
 #include "rtx_host_calibration.h"
 #include "rtx_pre_exposure.h"
 #include "rtx_numos.h"
+#include "rtx_numos_features.h"
 #include "rtx_numos_game_fog.h"
 
 #include <algorithm>
@@ -83,7 +84,7 @@ namespace dxvk {
       if (settings.cloudProfilingMode == 9) {
         return numos::PassId::cloud_render_reference;
       }
-      return settings.cloudPerformancePreset == 1 ? numos::PassId::cloud_render_fast : numos::PassId::cloud_render;
+      return numos_features::usesFastCloudMarch(settings) ? numos::PassId::cloud_render_fast : numos::PassId::cloud_render;
     }
 
     // Passes NUMOS renders without while their pipelines compile: RtxNumos::holdBackUncompiledPasses switches off
@@ -98,7 +99,19 @@ namespace dxvk {
       case numos::PassId::cloud_secondary_lut:
         return true;
       default:
-        return false;
+        return numos_features::isFeaturePass(pass);
+      }
+    }
+
+    // Whether a frame with these settings can dispatch the pass.
+    bool canDispatch(numos::PassId pass, const numos::Settings& settings) {
+      switch (pass) {
+      case numos::PassId::cloud_render:
+      case numos::PassId::cloud_render_fast:
+      case numos::PassId::cloud_render_reference:
+        return pass == cloudRenderPass(settings);
+      default:
+        return !numos_features::isFeaturePass(pass) || numos_features::needsPass(pass, settings);
       }
     }
   }
@@ -123,6 +136,7 @@ namespace dxvk {
     bool coreWaitLogged = false;
     bool cloudRenderHeldBack = false;
     bool secondaryLutHeldBack = false;
+    bool featureHeldBack[numos_features::kFeatureCount] = {};
 
     explicit Impl(DxvkDevice* device) : gpu(device, env::getDllDirectory() + "/numos/spirv") { }
   };
@@ -176,8 +190,14 @@ namespace dxvk {
   }
 
   void RtxNumos::prewarmShaders() {
-    if (RtxOptions::skyMode() == SkyMode::Numos) {
-      m_impl->gpu.prewarmShaders(cloudRenderPass(NumosSettings::resolved()));
+    if (RtxOptions::skyMode() != SkyMode::Numos) {
+      return;
+    }
+    const numos::Settings& settings = NumosSettings::resolved();
+    for (uint32_t pass = 0; pass < numos::passCount(); ++pass) {
+      if (canDispatch(numos::PassId(pass), settings)) {
+        m_impl->gpu.shaderFor(pass);
+      }
     }
   }
 
@@ -249,6 +269,28 @@ namespace dxvk {
         Logger::info(heldBack
           ? "[NUMOS] The cloud dome pass (cloud_secondary_lut) is compiling in the background. Until it is ready, reflections show no clouds."
           : "[NUMOS] The cloud dome pass is compiled, and reflections show clouds.");
+      }
+    }
+
+    // The features that are off by default. Without its passes a feature stays off, and NUMOS renders at the full cost.
+    for (uint32_t i = 0; i < numos_features::kFeatureCount; ++i) {
+      const numos_features::Feature feature = numos_features::Feature(i);
+      if (!numos_features::isOn(feature, settings)) {
+        m_impl->featureHeldBack[i] = false;
+        continue;
+      }
+      // Every pass is asked, so that all of them are queued for compilation together.
+      bool ready = true;
+      numos_features::forEachPass(feature, settings, [&](numos::PassId pass) { ready = pipelineReady(ctx, pass) && ready; });
+      const bool heldBack = !ready;
+      if (heldBack) {
+        numos_features::switchOff(feature, settings);
+      }
+      if (heldBack != m_impl->featureHeldBack[i]) {
+        m_impl->featureHeldBack[i] = heldBack;
+        Logger::info(str::format("[NUMOS] ", numos_features::optionName(feature), heldBack
+          ? ": its shaders are compiling in the background. Until they are ready, the sky is drawn without it."
+          : ": its shaders are compiled, and the sky uses it from this frame on."));
       }
     }
   }
@@ -585,6 +627,9 @@ namespace dxvk {
     in.hostLocalLightInjection = false;
     in.debugViewActive = ctx.getCommonObjects()->metaDebugView().getDebugViewIndex() != DEBUG_VIEW_DISABLED;
     in.weather = nullptr;
+    // Every reader of FrameOutputs::apNearScatter goes through NUMOS's helpers, so the volume may hold the sun's lobes
+    // in a second half (rtx.atmosphere.hazeSunPhasePerPixel).
+    in.hostReadsSunLobe = true;
 
     m_impl->fogVolumes.clear();
     scene.getZoneManager().appendFogVolumes(m_impl->fogVolumes);

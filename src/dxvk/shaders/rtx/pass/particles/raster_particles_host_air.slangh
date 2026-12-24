@@ -94,8 +94,10 @@ vec3 rasterHostNearAir(vec3 position, vec2 screenUv, out vec3 transmittance)
   // Slice k's texel holds the near field at the slice's far edge (slice coordinate k + 1), as hazeGlow reads it.
   const float n = float(max(skyArgs.apFroxelSlices, 1u));
   const float slice = apFroxelDepthToSlice(forward, skyArgs) * n;
-  const vec4 near = SkyApNearScatter.SampleLevel(SkyApSampler, vec3(screenUv, (clamp(slice, 1.0f, n) - 0.5f) / n), 0)
-                  * min(slice, 1.0f);
+  // NUMOS's helper finds the slice also while the volume holds the sun's lobes in a second half, and adds them with
+  // this pixel's phase (rtx.atmosphere.hazeSunPhasePerPixel).
+  const vec4 near = hazeIntegratedRead(SkyApNearScatter, SkyApSampler, skyArgs, screenUv, (clamp(slice, 1.0f, n) - 0.5f) / n,
+                                       dirYUp) * min(slice, 1.0f);
   const float lengthKm = numosWorldToAirKm(forward / forwardPerDistance, skyArgs);
   transmittance = exp(-max(hazeTauMean(dirYUp, lengthKm, skyArgs) + near.a, vec3(0.0f)));
   return max(near.rgb, vec3(0.0f));

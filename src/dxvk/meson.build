@@ -451,6 +451,7 @@ dxvk_src = files([
   'rtx_render/rtx_sky_ui.cpp',
   'rtx_render/rtx_sky_ui.h',
   'rtx_render/rtx_software_omm.h',
+  'rtx_render/rtx_numos_features.h',
   'rtx_render/rtx_numos_game_fog.h',
   'rtx_render/rtx_numos_gpu.cpp',
   'rtx_render/rtx_numos_gpu.h',

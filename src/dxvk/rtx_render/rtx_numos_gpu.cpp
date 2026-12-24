@@ -460,17 +460,6 @@ namespace dxvk {
     return p.shader;
   }
 
-  void NumosGpu::prewarmShaders(numos::PassId cloudRender) {
-    for (uint32_t pass = 0; pass < numos::passCount(); ++pass) {
-      const numos::PassId id = numos::PassId(pass);
-      const bool cloudRenderVariant = id == numos::PassId::cloud_render || id == numos::PassId::cloud_render_fast ||
-                                      id == numos::PassId::cloud_render_reference;
-      if (!cloudRenderVariant || id == cloudRender) {
-        shaderFor(pass);
-      }
-    }
-  }
-
   void NumosGpu::dispatch(const numos::DispatchDesc& desc) {
     if (desc.pass >= numos::passCount()) {
       return;

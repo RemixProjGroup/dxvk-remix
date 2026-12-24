@@ -80,7 +80,7 @@ namespace dxvk {
     static bool hazeReplacesVolumetrics();
 
     // Registers every NUMOS pass the settings can dispatch for compilation while rtx.skyMode selects NUMOS
-    // (RtxInitializer's shader prewarm). Only the selected cloud render variant is registered.
+    // (RtxInitializer's shader prewarm). A pass of a feature that is off is registered when the feature is turned on.
     void prewarmShaders();
 
     void beginFrame(RtxContext& ctx, RaytraceArgs& constants);
@@ -113,7 +113,7 @@ namespace dxvk {
     bool pipelineReady(RtxContext& ctx, numos::PassId pass);
     // Whether every pass NUMOS cannot render without has its pipeline compiled.
     bool corePipelinesReady(RtxContext& ctx);
-    // Switches off, in this frame's settings, the optional passes whose pipelines are still compiling.
+    // Switches off, in this frame's settings, the optional passes and features whose pipelines are still compiling.
     void holdBackUncompiledPasses(RtxContext& ctx, numos::Settings& settings);
     void syncLights(RtxContext& ctx, const numos::FrameOutputs& outputs);
     void dropLights();
