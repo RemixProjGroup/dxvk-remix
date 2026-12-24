@@ -716,12 +716,22 @@ private:
   void syncGlobalGraphs(Rc<DxvkContext> ctx);
 
   // Preserve path: minimal work to keep replacement meshes, lights, and graphs alive (buffer cache, textures, light touch, bbox).
+  // geometryStays: the geometry buffers of the draw live as long as its instances, as those of an API mesh do.
+  // BlasEntry::input then stays valid, and no draw state is built for the parts of the replacement.
   // Returns `input` (the draw state to keep reading from).
   const SceneDraw& preserveReplacementInstance(
       Rc<DxvkContext> ctx,
       const SceneDraw& input,
       const std::shared_ptr<const ReplacementBucket>& pReplacements,
-      ReplacementInstance* replacementInstance);
+      ReplacementInstance* replacementInstance,
+      bool geometryStays = false);
+
+  // A hash of what the instances of an API draw are built from, besides the draw's identity and its mesh replacement.
+  // descriptionHash is ExternalDrawState::computeDescriptionHash of the state as the host described it.
+  XXH64_hash_t computeExternalDrawInputsHash(
+      const ExternalDrawState& state,
+      const std::vector<RasterGeometry>& submeshes,
+      XXH64_hash_t descriptionHash) const;
 
   void trackObjectPickingMeta(const SceneDraw& drawCallState, ObjectPickingValue objectPickingValue);
   void trackObjectPickingMeta(XXH64_hash_t textureHash, ObjectPickingValue objectPickingValue);

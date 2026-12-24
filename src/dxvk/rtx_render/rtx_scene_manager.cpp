@@ -2127,7 +2127,8 @@ namespace dxvk {
       Rc<DxvkContext> ctx,
       const SceneDraw& input,
       const std::shared_ptr<const ReplacementBucket>& pReplacements,
-      ReplacementInstance* replacementInstance) {
+      ReplacementInstance* replacementInstance,
+      bool geometryStays) {
     ScopedCpuProfileZone();
     // Refresh BlasEntry::input with this frame's draw state BEFORE dispatching preserveInstance.
     // refreshBillboardsForCurrentFrame -> createBeams / createBillboards consult
@@ -2137,7 +2138,9 @@ namespace dxvk {
     // in the bridge), giving zero-fill positions and tripping the normalize() assert in
     // createBeams. Refreshing here keeps the dynamic and preserve paths feeding the same
     // frame's geometry into billboard / beam creation.
-    if (pReplacements != nullptr) {
+    if (geometryStays) {
+      // The input of the last full update still describes the geometry.
+    } else if (pReplacements != nullptr) {
       syncPreservedReplacementMeshesState(input, pReplacements.get(), replacementInstance);
     } else if (replacementInstance->prims.size() > 0) {
       RtInstance* inst = replacementInstance->prims[0].getInstance();
@@ -5291,11 +5294,77 @@ namespace dxvk {
     return materialData;
   }
 
+  XXH64_hash_t SceneManager::computeExternalDrawInputsHash(
+      const ExternalDrawState& state,
+      const std::vector<RasterGeometry>& submeshes,
+      XXH64_hash_t descriptionHash) const {
+    struct {
+      XXH64_hash_t description;
+      // The transform of a retained draw, whose identity is its handle.
+      XXH64_hash_t retainedTransform;
+      // A host that refreshes or registers the mesh again changes its vertices or its submesh list.
+      XXH64_hash_t vertexPositions;
+      uint64_t submeshes;
+      // The draw's own material, which also shades the parts of a mesh replacement that bring none.
+      XXH64_hash_t material;
+      uint64_t materialHandle;
+      // Counts mod, variant and secret replacement changes, which can replace that material.
+      uint64_t assetEpoch;
+    } data {};
+    data.description = descriptionHash;
+    if (state.retainedHandle != 0) {
+      const Matrix4& objectToWorld = state.drawCall.getTransformData().objectToWorld;
+      data.retainedTransform = XXH3_64bits(&objectToWorld, sizeof(objectToWorld));
+    }
+    data.vertexPositions = submeshes[0].hashes[HashComponents::VertexPosition];
+    data.submeshes = reinterpret_cast<uint64_t>(submeshes.data());
+    if (const MaterialData* material = resolveExternalDrawMaterial(state, submeshes[0])) {
+      data.material = material->getHash();
+      data.materialHandle = material->getLiveHandle();
+    }
+    data.assetEpoch = m_pReplacer->getExternalAssetGlobalEpoch();
+    return XXH3_64bits(&data, sizeof(data));
+  }
+
+  namespace {
+    // Whether an instance and its geometry can be used again as they are.
+    // Geometry that another draw rebuilt this frame needs a full update of all its instances.
+    bool canKeepInstance(const RtInstance* instance, uint32_t frameId) {
+      return instance != nullptr && instance->getBlas() != nullptr && instance->getBlas()->frameLastUpdated != frameId;
+    }
+
+    // Whether every mesh of a replacement still has an instance that can be used again.
+    // A part without one, such as a mesh whose geometry could not be created yet, gets another try from the full path.
+    bool canKeepReplacementMeshes(const ReplacementInstance& replacementInstance, const ReplacementBucket& bucket, uint32_t frameId) {
+      if (replacementInstance.root.getInstance() == nullptr || replacementInstance.prims.size() != bucket.replacements.size()) {
+        return false;
+      }
+      for (size_t i = 0; i < bucket.replacements.size(); i++) {
+        const AssetReplacement& replacement = bucket.replacements[i];
+        if (!replacement.includeOriginal && replacement.type != AssetReplacement::eMesh) {
+          continue;
+        }
+        const RtInstance* instance = replacementInstance.prims[i].getInstance();
+        // InstanceManager moves player model instances every frame, from the place the full path puts them.
+        if (!canKeepInstance(instance, frameId) || instance->isPlayerModelInstance()) {
+          return false;
+        }
+      }
+      return true;
+    }
+  }
+
   void SceneManager::submitExternalDraw(const Rc<DxvkContext>& ctx, std::unique_ptr<ExternalDrawState> pstate) {
     ScopedCpuProfileZone();
     m_lastExternalDrawIdentityHash = 0;
 
     auto& state = *pstate;
+
+    // A frontend-resolved draw always takes the full path, because the preserve path would replace its own cull mode with
+    // the API's.
+    const bool externalPreserveEnabled =
+      !state.frontendResolved && RtxOptions::enableExternalPreservePath() && RtxOptions::enablePreservePath();
+    const XXH64_hash_t descriptionHash = externalPreserveEnabled ? state.computeDescriptionHash() : kEmptyHash;
 
     prepareExternalDrawCall(state);
 
@@ -5325,18 +5394,11 @@ namespace dxvk {
     const XXH64_hash_t matHash = state.drawCall.getMaterialData().getHash();
     const Vector3 worldPos = xform[3].xyz();
 
-    // With the preserve path on, the vertex-position hash is part of the lookup, so a host rewriting a mesh's
-    // vertices in place (RefreshGeometryEXT, skinning, foliage wind) drifts the key and sets
-    // DirtyFlag::VertexPosHash, which the preserve path below relies on. Submesh 0 stands for the draw, since
-    // that path is single-submesh only.
-    // Without the option the hash stays kEmptyHash: the L2 lookup also matches candidates on it
-    // (DrawCallTracker::findOrCreateReplacementInstance), and a real hash would send vertex-rewriting hosts
-    // into the nearest-neighbour search and could create a new instance every frame.
-    const XXH64_hash_t vertexPositionHash = RtxOptions::enableExternalPreservePath()
-      ? submeshes[0].hashes[HashComponents::VertexPosition]
-      : kEmptyHash;
-
-    const ReplacementInstance::LookupKey externalKey { identityHash, spatialMapHash, matHash, vertexPositionHash, worldPos, xform };
+    // The vertex-position hash stays kEmptyHash: the L2 lookup also matches candidates on it
+    // (DrawCallTracker::findOrCreateReplacementInstance), and a real hash would send hosts that rewrite vertices in place
+    // (RefreshGeometryEXT, skinning, foliage wind) into the nearest-neighbour search and could create a new instance
+    // every frame. The preserve path below finds rewritten vertices through computeExternalDrawInputsHash.
+    const ReplacementInstance::LookupKey externalKey { identityHash, spatialMapHash, matHash, kEmptyHash, worldPos, xform };
     ReplacementInstance* replacementInstance = m_drawCallTracker.findOrCreateReplacementInstance(externalKey);
 
     // A frontend-resolved description has no mesh replacement here: the frontend resolved it, and its `mesh` only keys
@@ -5351,38 +5413,64 @@ namespace dxvk {
       replacementInstance->clear();
     }
 
+    const uint32_t currentFrameId = m_device->getCurrentFrameId();
+    const XXH64_hash_t inputsHash = externalPreserveEnabled
+      ? computeExternalDrawInputsHash(state, submeshes, descriptionHash)
+      : kEmptyHash;
+
     // An external draw that has not drifted since its last full submission reuses the instances it produced
     // instead of re-deriving their draw state, as submitDrawState does for D3D9 draws.
-    // The conditions mirror submitDrawState's, minus those that cannot arise here (no legacy material to hash,
-    // no terrain cascades, no ray-portal conversion). It is single-submesh only: preserveReplacementInstance
-    // refreshes one BlasEntry::input from one SceneDraw, which is wrong for several prims. A frontend-resolved draw always
-    // takes the full path, because the preserve path would replace its own cull mode with the API's.
-    RtInstance* firstPrim = (replacementInstance->prims.size() == 1)
-      ? replacementInstance->prims[0].getInstance() : nullptr;
-
-    const bool externalPreserveEligible =
-        RtxOptions::enableExternalPreservePath() &&
-        RtxOptions::enablePreservePath() &&
-        pReplacements == nullptr &&
-        !state.frontendResolved &&
+    // The transient lane keeps plain DrawInstance draws itself. This path is for the draws it declines, above all those
+    // with a mesh replacement, and for retained draws.
+    bool externalPreserveEligible =
+        externalPreserveEnabled &&
         !state.forceFullUpdate &&
-        submeshes.size() == 1 &&
-        firstPrim != nullptr &&
-        firstPrim->getBlas() != nullptr &&
-        // A retained draw's identity ignores its transform, so the L1 lookup above
-        // clears the drift flags even when the instance moved. Check the transform.
-        (state.retainedHandle == 0 || firstPrim->surface.objectToWorld == xform) &&
-        replacementInstance->dirtyFlags.isClear() &&
-        !RtxOptionManager::isDrawcallTranslationInvalid() &&
         !state.optionalParticleDesc.has_value() &&
+        // A second submission of the same draw this frame is merged into the instance by the full path.
+        replacementInstance->frameLastSeen != currentFrameId &&
+        replacementInstance->dirtyFlags.isClear() &&
+        // The L1 lookup clears the drift flags without looking at these inputs, which the identity does not hold.
+        replacementInstance->externalInputsHash == inputsHash &&
+        !RtxOptionManager::isDrawcallTranslationInvalid() &&
         m_device->getCommon()->getTextureManager().getTextureCacheGeneration() ==
             m_textureCacheGenerationValidForPreserve;
+
+    RtInstance* firstPrim = nullptr;
+    if (externalPreserveEligible) {
+      if (pReplacements != nullptr) {
+        externalPreserveEligible = replacementInstance->activeReplacements == pReplacements &&
+          canKeepReplacementMeshes(*replacementInstance, *pReplacements, currentFrameId);
+      } else {
+        // Single-submesh only: preserveReplacementInstance refreshes one BlasEntry::input from one SceneDraw.
+        firstPrim = (submeshes.size() == 1 && replacementInstance->prims.size() == 1)
+          ? replacementInstance->prims[0].getInstance() : nullptr;
+        externalPreserveEligible = canKeepInstance(firstPrim, currentFrameId) &&
+          (state.retainedHandle == 0 || firstPrim->surface.objectToWorld == xform) &&
+          // The full path creates the light of a converted draw every frame.
+          !shouldConvertDrawToLight(firstPrim->getBlas()->input);
+      }
+    }
+
+    // Read after prepareExternalDrawCall, which moves the host's list into the transforms.
+    const DrawCallTransforms& stateTransforms = state.drawCall.getTransformData();
+    const bool hostInstancedReplacement = pReplacements != nullptr && !retainedOwnMap && stateTransforms.instancesFromHost &&
+      stateTransforms.instancesToObject != nullptr && !stateTransforms.instancesToObject->empty();
 
     // Dynamic-feature bits are cleared only when entering the dynamic path; a preserved
     // draw has not run processDrawCallState and must keep whatever the last full
     // submission left set.
     if (!externalPreserveEligible) {
       replacementInstance->dirtyFlags.clr(ReplacementInstance::kDynamicFeatureMask);
+    }
+
+    if (externalPreserveEligible && pReplacements != nullptr) {
+      // The bounds of the original geometry are read from the draw.
+      state.drawCall.overrideGeometryData(
+        std::shared_ptr<const RasterGeometry>(submeshesRef, &submeshes[0]));
+      preserveReplacementInstance(ctx, state.drawCall, pReplacements, replacementInstance, true);
+      markExternalDrawSeen(*replacementInstance, state.drawCall, currentFrameId, hostInstancedReplacement);
+      reportExternalPreserveOutcome(true);
+      return;
     }
 
     if (externalPreserveEligible) {
@@ -5405,13 +5493,16 @@ namespace dxvk {
 
       preserveReplacementInstance(ctx, state.drawCall, nullptr, replacementInstance);
 
-      replacementInstance->frameLastSeen = m_device->getCurrentFrameId();
+      replacementInstance->frameLastSeen = currentFrameId;
 
       reportExternalPreserveOutcome(true);
       return;
     }
 
     reportExternalPreserveOutcome(false);
+
+    // Any RtxOption read inside the full update should force another one when changed.
+    RTX_OPTION_INVALIDATION_SCOPE(RtxOptionFlags::InvalidatesDrawcallTranslation);
 
     if (pReplacements) {
       // Copy the SceneDraw so we don't mutate the caller's state. Point geometryData
@@ -5440,10 +5531,8 @@ namespace dxvk {
 
       // Unmarked, the instance would be collected with all its prims before this frame's TLAS build, and a second
       // replaced draw of the same mesh this frame could take it over through the tracker's nearest-neighbour match.
-      const DrawCallTransforms& transforms = replacementDrawCall.getTransformData();
-      const bool hostInstanced = !retainedOwnMap && transforms.instancesFromHost &&
-        transforms.instancesToObject != nullptr && !transforms.instancesToObject->empty();
-      markExternalDrawSeen(*replacementInstance, replacementDrawCall, m_device->getCurrentFrameId(), hostInstanced);
+      markExternalDrawSeen(*replacementInstance, replacementDrawCall, currentFrameId, hostInstancedReplacement);
+      replacementInstance->externalInputsHash = inputsHash;
       return;
     }
 
@@ -5478,7 +5567,8 @@ namespace dxvk {
       geometryBBox.unionWith(submeshes[i].boundingBox);
     }
 
-    markExternalDrawSeen(*replacementInstance, state.drawCall, m_device->getCurrentFrameId(), false);
+    markExternalDrawSeen(*replacementInstance, state.drawCall, currentFrameId, false);
+    replacementInstance->externalInputsHash = inputsHash;
 
     if (geometryBBox.isValid()) {
       replacementInstance->geometryBoundingBox = geometryBBox;

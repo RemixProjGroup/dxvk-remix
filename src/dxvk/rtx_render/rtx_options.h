@@ -1436,12 +1436,13 @@ namespace dxvk {
                "the D3D11 path emits no sleep and no simulation or present markers.");
 
     RTX_OPTION("rtx", bool, enableExternalPreservePath, false,
-               "Lets draws submitted through the Remix API reuse the instances they produced on earlier frames when "
-               "nothing about them has changed, instead of processing every draw again each frame. Saves CPU time in "
-               "API hosts.\n"
-               "Only applies to single-submesh draws without USD replacements or particles. A wrong reuse shows as "
-               "frozen or stale geometry, so confirm it per game. The [ExternalPreserve] log line shows the preserved "
-               "and resubmitted counts.");
+               "Lets draws submitted through the Remix API whose mesh a mod replaces reuse the instances they produced on "
+               "earlier frames when nothing about them has changed, instead of processing every part of the replacement "
+               "again each frame. Saves CPU time in API hosts that draw their scene every frame, above all with mods "
+               "that replace many meshes.\n"
+               "Draws with particles, lights converted from textures or changing geometry are still processed every "
+               "frame. A wrong reuse shows as frozen or stale geometry, so confirm it per game. The [ExternalPreserve] "
+               "log line shows the preserved and resubmitted counts.");
 
     RTX_OPTION("rtx", bool, splitBlasBucketsByPreserveState, true,
                "Keeps instances that were preserved this frame in separate merged BLAS buckets from instances that were "

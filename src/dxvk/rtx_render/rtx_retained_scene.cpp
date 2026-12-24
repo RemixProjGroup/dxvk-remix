@@ -1613,7 +1613,7 @@ namespace dxvk {
         }
         m_services[kept++] = service;
         ++stats.serviced;
-        m_scene.preserveReplacementInstance(ctx, entry.replacementInput, entry.bucket, entry.replacement.get());
+        m_scene.preserveReplacementInstance(ctx, entry.replacementInput, entry.bucket, entry.replacement.get(), true);
         continue;
       }
       RtInstance* instance = service.instance;

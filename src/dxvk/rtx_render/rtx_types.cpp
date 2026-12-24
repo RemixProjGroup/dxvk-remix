@@ -133,6 +133,7 @@ namespace dxvk {
     root = PrimInstance();
     activeReplacements.reset();
     legacyMaterialIdentityHash = kEmptyHash;
+    externalInputsHash = kEmptyHash;
     geometryBoundingBox.invalidate();
     lightBoundingBox.invalidate();
     boundingBoxDirty = true;

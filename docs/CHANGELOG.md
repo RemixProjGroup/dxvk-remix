@@ -30,6 +30,13 @@ Entry format:
 
 ## 2026-12-24
 
+### Per-frame draws that a mod replaces can be kept
+A `DrawInstance` draw whose mesh a mod replaces was built again from every part of the replacement each frame, although nothing had changed. `rtx.enableExternalPreservePath` now covers these draws, also when the host GPU-instances them. The option had lost its use, since plain `DrawInstance` draws are kept without it. The comparison behind it covers the whole draw state, the mesh's vertices, the draw's own material and changes of the loaded mods. Mod replacements of retained instances, which were kept already, no longer build a draw state for every part each frame.
+- Options: `rtx.enableExternalPreservePath` keeps replaced draws (default off, as before).
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md).
+- Tests: `remix_testhost --replaced-draws N`.
+
 ### Objects that stand still follow a changed tint, fade or alpha test
 A draw submitted every frame with `DrawInstance` keeps its instance while nothing about it changed. That comparison left out the draw's blend state, so an object that did not move kept its first tint (`remixapi_InstanceTintEXT`), texture factor and alpha test (`remixapi_InstanceInfoBlendEXT`), its first ray visibility and its first clip plane. The comparison now covers them. Draws of the D3D9 frontend that are submitted one by one get the same fix.
 - Commits: the commit that adds this entry.
