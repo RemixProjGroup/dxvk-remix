@@ -454,6 +454,7 @@ namespace dxvk {
       ommRetryAfterFrame = 0;
       needsToCalculateNumTexelsPerMicroTriangle = false;
       ommBuildRequested = false;
+      skippedWhileSwaying = false;
     }
   private:
     XXH64_hash_t ommSrcHash = kEmptyHash;
@@ -465,6 +466,8 @@ namespace dxvk {
     bool usesOMM : 1;
     bool needsToCalculateNumTexelsPerMicroTriangle : 1;
     bool ommBuildRequested : 1;
+    // Counts as requested without a request, because its BLAS follows the wind.
+    bool skippedWhileSwaying : 1;
     OmmCoverageRules::NotUserReason notUserReason = OmmCoverageRules::NotUserReason::None;
   };
 
@@ -1027,6 +1030,8 @@ namespace dxvk {
     OmmResult buildSoftwareOmm(Rc<DxvkContext> ctx, XXH64_hash_t ommSrcHash, OpacityMicromapCacheItem& ommCacheItem);
     // Hands an item's bindless slot to the release queue (destroyOmmData, clear).
     void queueSoftwareSlotRelease(OpacityMicromapCacheItem& ommCacheItem);
+    // Makes a registered instance a candidate again, for the next frame.
+    void requestAgain(const RtInstance& instance);
     // rtx.opacityMicromap.rerequestLostMicromaps for an instance whose registered micromap is no longer in the cache.
     void rerequestLostMicromap(const RtInstance& instance, XXH64_hash_t ommSrcHash);
     // The same for instances whose request was dropped before a BLAS could miss it, spread over frames.

@@ -28,6 +28,18 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-24
+
+### Geometry that follows the wind no longer asks for opacity micromaps
+With `rtx.windDeform.enable`, leaves with holes had a micromap baked that their swaying BLAS never binds, because a BLAS with a micromap cannot be refit. It took bake time and memory from geometry that needs one. Such an instance now asks once its geometry stands still. The picture does not change.
+- Swaying geometry in a merged BLAS and software micromaps (`rtx.alphaBake.softwareOmm`) keep theirs, because both work while it sways.
+- Log: `[OmmCoverage]` counts these triangles as `notUser` with the reason `sways`.
+- Options: none.
+- Measured: not yet.
+- Commits: the commit that adds this entry.
+- Docs: [D3D9-Performance.md](D3D9-Performance.md)
+- Tests: `tests/rtx/unit/test_omm_coverage_rules.cpp`.
+
 ## 2026-12-23
 
 ### Opacity micromaps: waiting requests are no longer thrown away

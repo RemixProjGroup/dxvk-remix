@@ -523,7 +523,7 @@ In `[OmmChurn]`, `requestsDropped` counts requests that ended before their micro
   - `queued` waits for bake budget. `waitTexels` waits for its texel footprints, which only frames that draw the instance compute. `parked` is partly baked and has no instance at the moment.
   - `filtered` has not passed the request filter yet (`buildRequests.minNumRequests`, `minNumFramesRequested`), and `notRequested` has no request yet.
   - `blacklisted` failed or was rejected, and is not tried again.
-  - `notUser` is excluded, with the reason in `notUser tris`. Examples are `animated` for sprite-sheet animation while `buildRequests.enableAnimatedInstances` is off, and `scrolling` for a texture that scrolls.
+  - `notUser` is excluded, with the reason in `notUser tris`. Examples are `animated` for sprite-sheet animation while `buildRequests.enableAnimatedInstances` is off, `scrolling` for a texture that scrolls, and `sways` for geometry that follows the wind (`rtx.windDeform`).
 - `pending tris by mesh size` says whether the waiting triangles belong to small or large meshes.
 - `new meshes per level` gives the subdivision levels picked since the last line. `loweredForSize` counts the meshes `cache.maxItemSizeMB` lowered, and `heldAtTapFloor` those it stopped lowering because the mesh would have been rejected.
 - `bake:` gives the meshes and triangles baked since the last line, the share of the bake budget spent, how many frames spent all of it, and the share that went to the request that had waited longest. The queue is ordered by mesh size, and that share keeps new small meshes from holding a large one back.

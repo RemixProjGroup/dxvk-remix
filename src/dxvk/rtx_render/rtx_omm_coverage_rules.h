@@ -137,6 +137,7 @@ namespace OmmCoverageRules {
     TFactorOpaque,      // tFactor alpha decides the test: no per-texel data needed
     SoftwareBillboard,  // rtx.alphaBake.softwareOmm does not support split billboards
     ViewModelCopy,      // view-model copy of an instance that has its own micromap
+    SwaysInWind,        // its own BLAS follows the wind (rtx.windDeform), and a BLAS with a micromap cannot be refit
     Count
   };
 
@@ -189,6 +190,7 @@ namespace OmmCoverageRules {
     case NotUserReason::TFactorOpaque: return "tFactor";
     case NotUserReason::SoftwareBillboard: return "softwareBillboard";
     case NotUserReason::ViewModelCopy: return "viewModelCopy";
+    case NotUserReason::SwaysInWind: return "sways";
     default: return "?";
     }
   }

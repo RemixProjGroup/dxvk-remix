@@ -57,6 +57,16 @@ const VkDeviceSize kBufferAlignment = 16;
 const VkDeviceSize kBufferInBlasUsageAlignment = 256;
 
 namespace dxvk {
+  namespace {
+    // Returns whether the instance has a BLAS of its own that follows the wind (rtx.windDeform).
+    // The accel manager binds no micromap to such a BLAS, because a BLAS with one cannot be refit.
+    // A merged BLAS is built in full every time, so swaying geometry in one can still use a micromap.
+    bool swaysInOwnBlas(const RtInstance& instance) {
+      const BlasEntry* blasEntry = instance.getBlas();
+      return blasEntry != nullptr && blasEntry->dynamicBlas != nullptr && blasEntry->input.getSkinningState().wind.has_value();
+    }
+  }
+
   DxvkOpacityMicromap::DxvkOpacityMicromap(DxvkDevice& device) : m_vkd(device.vkd()) { }
 
   DxvkOpacityMicromap::~DxvkOpacityMicromap() {
@@ -946,7 +956,8 @@ namespace dxvk {
   OpacityMicromapInstanceData::OpacityMicromapInstanceData()
     : usesOMM(false)
     , needsToCalculateNumTexelsPerMicroTriangle(false)
-    , ommBuildRequested(false) { }
+    , ommBuildRequested(false)
+    , skippedWhileSwaying(false) { }
 
   OpacityMicromapInstanceData& OpacityMicromapManager::getOmmInstanceData(const RtInstance& instance) {
     // OMM Instance Data is managed by OMM manager but stored in an instance to avoid indirect lookups. 
@@ -1997,6 +2008,18 @@ namespace dxvk {
         }
       }
 
+      // A micromap for swaying geometry would never be bound.
+      // The instance asks for it once a BLAS that could bind it looks for it (see bindOpacityMicromapWithRequest).
+      // Software micromaps are not bound to a BLAS, so they work on swaying geometry.
+      ommInstanceData.skippedWhileSwaying = !m_software && swaysInOwnBlas(*inst);
+      if (ommInstanceData.skippedWhileSwaying) {
+        ommInstanceData.ommBuildRequested = true;
+        ommInstanceData.ommRegistrationGeneration = m_ommGeneration;
+        noteGate(inst, D3d9Alpha::OmmGate::NotUser);
+        m_ommCandidates.erase(inst);
+        continue;
+      }
+
       // Textures not resident yet — defer.
       if (!areInstanceTexturesResident(*inst, textures)) {
         noteGate(inst, D3d9Alpha::OmmGate::TexturesNotResident);
@@ -2187,8 +2210,9 @@ namespace dxvk {
 
   std::optional<OmmRequest> OpacityMicromapManager::prepareOpacityMicromapBind(const RtInstance& instance, uint32_t billboardIndex,
                                                                              const InstanceManager& instanceManager) const {
-    // The conditions under which tryBindOpacityMicromap returns before building its request.
-    if (m_memoryManager.getBudget() == 0 || m_software || !usesOpacityMicromap(instance) || !OpacityMicromapOptions::enableBinding()) {
+    // The conditions under which tryBindOpacityMicromap returns before building its request, or is not called.
+    if (m_memoryManager.getBudget() == 0 || m_software || !usesOpacityMicromap(instance) || !OpacityMicromapOptions::enableBinding() ||
+        swaysInOwnBlas(instance)) {
       return std::nullopt;
     }
     billboardIndex =
@@ -2358,6 +2382,10 @@ namespace dxvk {
     if (evaluated && instance.isViewModelNonReference()) {
       return;
     }
+    if (evaluated && !m_software && swaysInOwnBlas(instance)) {
+      tally.add(Stage::NotUser, prims, prims, OmmCoverageRules::NotUserReason::SwaysInWind);
+      return;
+    }
 
     const XXH64_hash_t hash = data.ommSrcHash;
     const auto found = hash != kEmptyHash ? m_ommCache.find(hash) : m_ommCache.end();
@@ -2434,6 +2462,10 @@ namespace dxvk {
 
   XXH64_hash_t OpacityMicromapManager::bindOpacityMicromapWithRequest(Rc<DxvkContext> ctx, const OmmRequest& ommRequest,
                                                                       VkAccelerationStructureGeometryKHR& targetGeometry) {
+    if (ommRequest.instance.getOpacityMicromapInstanceData().skippedWhileSwaying) {
+      requestAgain(ommRequest.instance);
+    }
+
     auto ommCacheItemIter = m_ommCache.find(ommRequest.ommSrcHash);
 
     // OMM is not available in the cache
@@ -2492,17 +2524,26 @@ namespace dxvk {
     return boundOMM ? ommRequest.ommSrcHash : kEmptyHash;
   }
 
-  void OpacityMicromapManager::rerequestLostMicromap(const RtInstance& instance, XXH64_hash_t ommSrcHash) {
+  void OpacityMicromapManager::requestAgain(const RtInstance& instance) {
+    if (instance.isMarkedForGC() || instance.isCreatedByRenderer()) {
+      return;
+    }
     OpacityMicromapInstanceData& ommInstanceData = getOmmInstanceData(instance);
+    ommInstanceData.ommBuildRequested = false;
+    ommInstanceData.skippedWhileSwaying = false;
+    // The retained scene has to update the instance before a bake looks at it, or the bake unlinks it as idle.
+    ommInstanceData.ommRetryAfterFrame = m_device->getCurrentFrameId() + 1;
+    m_ommCandidates.insert(const_cast<RtInstance*>(&instance));
+    m_rerequestedInstances.insert(const_cast<RtInstance*>(&instance));
+  }
+
+  void OpacityMicromapManager::rerequestLostMicromap(const RtInstance& instance, XXH64_hash_t ommSrcHash) {
+    const OpacityMicromapInstanceData& ommInstanceData = instance.getOpacityMicromapInstanceData();
     if (OpacityMicromapOptions::rerequestLostMicromaps() &&
-        ommInstanceData.ommBuildRequested && ommInstanceData.ommRegistrationGeneration == m_ommGeneration &&
+        ommInstanceData.isOmmBuildRequested(m_ommGeneration) &&
         !instance.isMarkedForGC() && !instance.isCreatedByRenderer() &&
         m_blackListedList.find(ommSrcHash) == m_blackListedList.end()) {
-      ommInstanceData.ommBuildRequested = false;
-      // The retained scene has to update the instance before a bake looks at it, or the bake unlinks it as idle.
-      ommInstanceData.ommRetryAfterFrame = m_device->getCurrentFrameId() + 1;
-      m_ommCandidates.insert(const_cast<RtInstance*>(&instance));
-      m_rerequestedInstances.insert(const_cast<RtInstance*>(&instance));
+      requestAgain(instance);
       ++m_churn.lostRerequests;
     }
   }
