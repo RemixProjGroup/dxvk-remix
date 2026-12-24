@@ -105,6 +105,7 @@ public final class MainActivity extends Activity {
       case "cancel": app.cancel(); break;
       case "forget": app.forget(a); break;
       case "play": app.play(a, b.equals("Unity")); break;
+      case "devices": app.devices(); break;
       case "root": app.grantWithRoot(); break;
       case "copy": ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("command", a)); break;
       case "allowInstalls": startActivity(new Intent("android.settings.MANAGE_UNKNOWN_APP_SOURCES", Uri.parse("package:" + getPackageName()))); break;

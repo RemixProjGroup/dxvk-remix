@@ -18,12 +18,16 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /** Finds the installed games and decides what can be done with each. */
 final class Games {
   /** Raise this when the detection changes, so that stored results are made again. */
-  private static final int RULES = 1;
+  private static final int RULES = 2;
+
+  /** These show games that run on another device. */
+  private static final List<String> STREAMING = Arrays.asList("com.valvesoftware.steamlink", "com.limelight", "com.nvidia.geforcenow", "com.playstation.remoteplay");
 
   private final Context context;
   private final PackageManager packages;
@@ -101,6 +105,9 @@ final class Games {
       }
       if (own.hasWrapper) {
         return g.put("status", "installed");
+      }
+      if (STREAMING.contains(p.packageName)) {
+        return g.put("status", "unsupported").put("reason", "It streams games from another device.");
       }
       for (AntiCheat.Finding f : AntiCheat.scan(p.packageName, files)) {
         findings.put(new JSONObject().put("product", f.product).put("evidence", f.evidence));

@@ -41,6 +41,7 @@ public class FlowTest {
     pm.put("com.arena", "Arena", 0, 0, PatcherSamples.zip(new File(t, "f1.zip"), "lib/arm64-v8a/libunity.so", "lib/arm64-v8a/libtersafe2.so"));
     pm.put("com.mail", "Mail", 0, 4, PatcherSamples.zip(new File(t, "f2.zip"), "classes.dex"));
     pm.put("com.untagged", "Untagged", 0, -1, PatcherSamples.zip(new File(t, "f3.zip"), "lib/arm64-v8a/libgodot_android.so"));
+    pm.put("com.valvesoftware.steamlink", "Steam Link", 0, 0, PatcherSamples.zip(new File(t, "f4.zip"), "lib/arm64-v8a/libSDL2.so"));
     pm.put("com.gone", "Unreadable", 0, 0, new File(t, "nothing.apk"));
     pm.put("com.android.game", "Preloaded", ApplicationInfo.FLAG_SYSTEM, 0, base);
     app = App.get(new Context()); app.show(screen); app.resumed(); settle();
@@ -48,8 +49,16 @@ public class FlowTest {
     check(status("com.mail").equals("none") && status("com.android.game").equals("none"), "leaves other apps and system apps out");
     check(status("com.arena").equals("blocked") && status("com.gone").equals("unsupported"), "blocks anti-cheat and anything it cannot read");
 
+    app.install("com.maze"); settle();
+    check(state().isNull("task") && opened().isEmpty() && state().getString("message").contains("ray trace") && !new File(app(), "originals/com.maze").exists(), "changes nothing on a phone that cannot ray trace");
+    app.devices(); check(opened().equals("android.intent.action.VIEW"), "opens the list of devices");
+    screen.opened.clear(); Phone.graphics()[1] = "";
+
     app.install("com.arena"); settle();
-    check(state().isNull("task") && opened().isEmpty() && state().getBoolean("messageIsError"), "refuses a blocked game even when asked directly: " + state().getString("message"));
+    check(state().isNull("task") && opened().isEmpty() && state().getString("message").contains("anti-cheat"), "refuses a blocked game even when asked directly: " + state().getString("message"));
+
+    app.install("com.valvesoftware.steamlink"); settle();
+    check(status("com.valvesoftware.steamlink").equals("unsupported") && state().isNull("task") && state().getString("message").contains("streams"), "does not offer or change a streaming app");
 
     app.install("com.maze"); settle();
     check(opened().equals("uninstall") && pm.all.containsKey("com.maze") && new File(app(), "originals/com.maze/split_1.apk").isFile(), "keeps the original before it asks to uninstall");

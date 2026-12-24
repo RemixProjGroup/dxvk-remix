@@ -1,6 +1,7 @@
 package remixplus.mobile.app;
 
 import android.app.ActivityManager;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
@@ -22,6 +23,7 @@ import java.util.concurrent.Executors;
 /** The app's state, apart from the screen that shows it. Long work runs on one background thread. */
 final class App {
   static final int UNINSTALL = 1;
+  private static final String DEVICES = "https://github.com/Murray2k6/dxvk-remix/blob/feat/20261224-remix-plus-mobile/mobile/docs/Compatibility.md";
   private static App only;
 
   private final Context context;
@@ -210,6 +212,9 @@ final class App {
     }
     run("Making a copy with Remix Plus", new Work() {
       @Override public void run() throws Exception {
+        if (!Phone.graphics()[1].isEmpty()) {
+          throw new IOException("This phone cannot ray trace, so nothing was changed.");
+        }
         installer.prepare(packageName, new Patcher.Progress() {
           @Override public void at(int n) {
             busy("Making a copy with Remix Plus", n);
@@ -355,6 +360,17 @@ final class App {
         }
       }
     }, 600);
+  }
+
+  /** Opens the list of devices in the browser. */
+  void devices() {
+    try {
+      if (screen != null) {
+        screen.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(DEVICES)));
+      }
+    } catch (ActivityNotFoundException e) {
+      say("No browser was found. The list is at " + DEVICES, true);
+    }
   }
 
   String icon(String packageName) {

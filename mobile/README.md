@@ -10,11 +10,11 @@ Path tracing for Android games through the Remix Plus API. It lives in this fold
 
 ![The same program without and with the wrapper](docs/compare.png)
 
-Status: 0.1, not yet run on a phone. The app was tested with stand-in Android classes. It was tested on Linux, where Mesa drew the games and a software Vulkan driver traced them, through the same layer entry points Android calls.
+Status: 0.2. The app has opened on one phone, whose GPU cannot ray trace. No game has run with the wrapper on a phone yet. The wrapper was tested on Linux, where Mesa drew the games and a software Vulkan driver traced them, through the same layer entry points Android calls.
 
 ## What it needs
 
-- A phone GPU with `VK_KHR_ray_query`, for example Adreno 740, Immortalis-G715, Xclipse 920 or newer. Without it the game renders as usual and the log says why.
+- A phone GPU with `VK_KHR_ray_query`, for example Adreno 740, Immortalis-G715, Xclipse 920. [Which devices work](docs/Compatibility.md) has a list, and the app opens it too. Without it the game renders as usual and the log says why.
 - Android 13 or later is the safe choice. The layer interface exists since Android 10, but the Vulkan loader has to offer version 1.2.
 - A game that renders with OpenGL ES 2 or 3. **Vulkan games are not covered.** Many Unity and Unreal games use Vulkan; a build of your own can be switched to GLES.
 - A game that lets Android load the wrapper. The app takes care of that by installing a changed copy. A debuggable build of your own works without a change, see "Without the app".
@@ -34,7 +34,7 @@ Change only games you are allowed to change, and keep changed copies away from o
 
 **What installing does.** The app keeps the game's original files, makes a copy with the wrapper and one manifest flag, signs it with a key made on the phone, and asks Android to swap the two. Android does not update an app to another signature, so the game is uninstalled first. **That deletes its saves and settings on the phone.** "Put the original back" reverses it, with the same loss. Uninstalling the app deletes the stored originals.
 
-**What it blocks.** A game cannot be selected when its files or its name match a known anti-cheat or tamper protection product (`AntiCheat.java`), or when its files cannot be read. The check knows products by the files they ship. It can miss a new one, so it is not a guarantee.
+**What it blocks.** Nothing can be installed on a phone that cannot ray trace. Apps that only stream games are not offered. A game cannot be selected when its files or its name match a known anti-cheat or tamper protection product (`AntiCheat.java`), or when its files cannot be read. The check knows products by the files they ship. It can miss a new one, so it is not a guarantee.
 
 **What can go wrong.** Games that check their own signature, Play licensing or Play Integrity may refuse to start. Purchases may stop working. The Play Store no longer updates the copy. Unity games are asked to use OpenGL when started from the app. Games that only have Vulkan look the same as before.
 

@@ -58,7 +58,7 @@ label.check input { width: 22px; height: 22px; margin: 0; accent-color: var(--ac
 'use strict';
 const act = (what, a, b) => phone.act(what, a || '', b || '');
 const main = document.getElementById('main'), sheet = document.getElementById('sheet'), icons = new Map();
-let state = {}, shown = null, drawn = '';
+let state = {}, shown = null, drawn = '', recheck = null;
 
 // el('p.dim', 'text' or children, { onclick })
 function el(tag, content, props) {
@@ -86,7 +86,7 @@ function refresh() {
   drawn = text;
   state = JSON.parse(text);
   draw();
-  if (shown && !document.activeElement?.closest?.('label.check')) openGame(shown, true);
+  if (shown && !document.activeElement?.closest?.('label.check')) openGame(shown, true); else recheck?.();
 }
 
 function draw() {
@@ -94,6 +94,7 @@ function draw() {
   if (state.gpuLacks == null) out.push(el('p.dim', 'Checking this phone…'));
   else if (state.gpuLacks) out.push(el('p.bad', `This phone cannot ray trace. ${state.gpu || 'Its GPU'} lacks ${state.gpuLacks}. Games would look the same as before.`));
   else out.push(el('p.dim', `${state.gpu} can ray trace.`));
+  out.push(buttons(button('See which devices work', () => act('devices'))));
 
   if (state.message) out.push(box(el(state.messageIsError ? 'p.bad' : 'p', state.message)));
   if (state.busy) {
@@ -102,11 +103,13 @@ function draw() {
     out.push(box(el('h2', state.busy), el('p.dim.small', 'Keep this app open.'), bar));
   } else if (state.task) out.push(taskBox(state.task));
 
-  if (!state.canTurnOn) {
+  // Setup is of no use on a phone that can neither get a game nor has one.
+  const needed = !state.gpuLacks || state.task || state.kept?.length || games.some(g => g.status === 'installed');
+  if (needed && !state.canTurnOn) {
     out.push(box(el('h2', 'One setup step on a PC'), el('p.dim.small', 'Android lets only a PC allow this app to turn the wrapper on. Connect the phone with USB debugging on, run this once, then come back here.'), el('code', state.command),
       buttons(button('Copy', () => act('copy', state.command)), state.root && button('Use root instead', () => act('root')))));
   }
-  if (!state.canInstall) out.push(box(el('h2', 'Allow installing games'), el('p.dim.small', 'Android needs your permission before this app can install a game.'), buttons(button('Open settings', () => act('allowInstalls'), true))));
+  if (needed && !state.canInstall) out.push(box(el('h2', 'Allow installing games'), el('p.dim.small', 'Android needs your permission before this app can install a game.'), buttons(button('Open settings', () => act('allowInstalls'), true))));
 
   const group = (title, status, note) => {
     const list = games.filter(g => g.status === status).sort(sameName);
@@ -116,7 +119,8 @@ function draw() {
     out.push(...list.map(row));
   };
   group('With Remix Plus', 'installed');
-  group('Can get Remix Plus', 'ready', 'No known anti-cheat was found in these. Tap one to install.');
+  if (state.gpuLacks) group('For a phone that can ray trace', 'ready', 'No known anti-cheat was found in these, but this phone cannot show Remix Plus.');
+  else group('Can get Remix Plus', 'ready', 'No known anti-cheat was found in these. Tap one to install.');
   group('Blocked: anti-cheat or tamper protection', 'blocked', 'Changing these could get your account banned, so they cannot be selected.');
   group('Not supported', 'unsupported');
   if (state.kept?.length) {
@@ -144,7 +148,7 @@ function row(g) {
   const sub = g.status === 'blocked' ? el('span.sub.bad', g.findings.map(f => f.product).join(', ')) : el('span.sub', g.status === 'unsupported' ? g.reason : about);
   sub.style.display = 'block';
   const name = el('span.name', g.name); name.style.display = 'block';
-  return el('button.game', [icon(g.package), el('span', [name, sub]), el('span.go', { ready: 'Install', installed: 'Play' }[g.status] || '')], { onclick: () => openGame(g.package) });
+  return el('button.game', [icon(g.package), el('span', [name, sub]), el('span.go', { ready: state.gpuLacks ? '' : 'Install', installed: 'Play' }[g.status] || '')], { onclick: () => openGame(g.package) });
 }
 
 function openGame(p, update) {
@@ -158,6 +162,8 @@ function openGame(p, update) {
     out.push(points(...g.findings.map(f => `${f.product}, found by: ${f.evidence}`)), el('p.dim', 'This game stays as it is.'), buttons(button('Close', close)));
   } else if (g.status === 'unsupported') {
     out.push(el('p', g.reason, { style: 'margin-top:14px' }), buttons(button('Close', close)));
+  } else if (g.status === 'ready' && state.gpuLacks) {
+    out.push(el('p', 'This phone cannot ray trace, so the game would look the same. Installing would only delete its saves.', { style: 'margin-top:14px' }), buttons(button('See which devices work', () => act('devices')), button('Close', close)));
   } else if (g.status === 'installed') {
     if (g.engine === 'Unity') out.push(el('p.dim', 'The game is asked to use OpenGL, which the wrapper needs.', { style: 'margin-top:14px' }));
     out.push(el('p.dim', 'Start it from here. Started from the home screen, it may run without Remix Plus.', { style: 'margin-top:14px' }));
@@ -169,8 +175,8 @@ function openGame(p, update) {
       'Some games refuse to start when they were changed. You can put the original back at any time, as long as you keep this app.', g.engine === 'Unreal' && 'Unreal games often use Vulkan. The wrapper only works with OpenGL, so this one may look unchanged.'));
     out.push(el('p.dim', 'No known anti-cheat was found, but the check cannot prove there is none. Do not use the copy for online matches.', { style: 'margin-top:6px' }));
     const agree = el('input', null, { type: 'checkbox', id: 'agree', checked: !!agreed }), go = button('Install Remix Plus', () => { close(); act('install', p); }, true);
-    const update = () => { go.disabled = !agree.checked || waiting() || !state.canInstall; };
-    agree.onchange = update; update();
+    const update = () => { go.disabled = !agree.checked || waiting() || !state.canInstall || state.gpuLacks !== ''; };
+    agree.onchange = update; recheck = update; update();
     const label = el('label.check', [agree, el('span', 'I understand that this deletes the game\'s data on this phone.')]);
     out.push(label);
     if (!state.canInstall) out.push(el('p.bad.small', 'Allow installing games first. The button is on the main page.'));

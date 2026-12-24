@@ -31,10 +31,10 @@ Entry format:
 ## 2026-12-24
 
 ### Remix Plus Mobile: the Remix API and a game wrapper for Android
-`mobile/` is a separate library for Android. It implements the core of the Remix C API 1.13 with its own Vulkan ray query path tracer, and it wraps OpenGL ES games: it reads their draw calls, traces the scene and shows the result under the game's UI, with a touch menu that opens from the screen edge. An installer app finds the games on the phone, blocks those with known anti-cheat, and puts the wrapper into a chosen one. The desktop runtime and `remix_c.h` are unchanged. Tested on Linux with a software Vulkan driver, not yet on a phone.
+`mobile/` is a separate library for Android. It implements the core of the Remix C API 1.13 with its own Vulkan ray query path tracer, and it wraps OpenGL ES games: it reads their draw calls, traces the scene and shows the result under the game's UI, with a touch menu that opens from the screen edge. An installer app finds the games on the phone, blocks those with known anti-cheat, and puts the wrapper into a chosen one. It installs only on phones that can ray trace, and links to a list of devices. The desktop runtime and `remix_c.h` are unchanged. Tested on Linux with a software Vulkan driver, no game has run with it on a phone yet.
 - Options: none in the desktop runtime. The mobile settings are in `mobile/remix_mobile.conf`.
 - Commits: the commit that adds this entry.
-- Docs: [mobile/README.md](../mobile/README.md), [mobile/docs/MobileApi.md](../mobile/docs/MobileApi.md)
+- Docs: [mobile/README.md](../mobile/README.md), [mobile/docs/MobileApi.md](../mobile/docs/MobileApi.md), [mobile/docs/Compatibility.md](../mobile/docs/Compatibility.md)
 
 ## 2026-12-11
 
