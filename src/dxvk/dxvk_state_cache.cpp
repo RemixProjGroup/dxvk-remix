@@ -332,19 +332,7 @@ namespace dxvk {
       if (!workerLock)
         workerLock = std::unique_lock<dxvk::mutex>(m_workerLock);
 
-      // NV-DXVK start: do not compile same shader multiple times
-      if (m_workerItemsInFlight.count(item.inFlightKey()) == 0) {
-        if (item.isBackground) {
-          ++m_workerCompilingBackgroundShaders;
-        } else if (item.isRemixShader) {
-          ++m_workerCompilingRemixShaders;
-          ++m_remixItemsQueued;
-        }
-
-        m_workerQueue.push(item);
-        m_workerItemsInFlight.insert(item.inFlightKey());
-      }
-      // NV-DXVK end
+      queueWorkerItem(item);
     };
 
     // Add a worker item for either the shader or entire set of shaders in a pipeline associated with the shader
@@ -358,6 +346,7 @@ namespace dxvk {
         item.cp.forceNoSpecConstants = true;
         item.isRemixShader = true;
         item.isBackground = shader->compilesInBackground();
+        item.isAhead = m_compilesAhead.load();
 
         addWorkerItem(item);
     } else {
@@ -393,22 +382,49 @@ namespace dxvk {
     WorkerItem item;
     item.rt = shaders;
     item.isRemixShader = true;
+    item.isAhead = m_compilesAhead.load();
 
     std::unique_lock<dxvk::mutex> workerLock(m_workerLock);
-
-    // Do not compile same shader multiple times
-    if (m_workerItemsInFlight.count(item.inFlightKey()) == 0) {
-      assert(item.isRemixShader);
-      ++m_workerCompilingRemixShaders;
-      ++m_remixItemsQueued;
-
-      m_workerQueue.push(item);
-      m_workerItemsInFlight.insert(item.inFlightKey());
-
-      m_workerCond.notify_all();
-    }
+    queueWorkerItem(item);
+    m_workerCond.notify_all();
   }
   // NV-DXVK end
+
+  std::atomic<uint32_t>* DxvkStateCache::unfinishedCount(const WorkerItem& item) {
+    if (item.isBackground) {
+      return &m_workerCompilingBackgroundShaders;
+    }
+    if (!item.isRemixShader) {
+      return nullptr;
+    }
+    return item.isAhead ? &m_workerCompilingAheadShaders : &m_workerCompilingRemixShaders;
+  }
+
+  void DxvkStateCache::queueWorkerItem(const WorkerItem& item) {
+    if (!m_workerItemsInFlight.insert(item.inFlightKey()).second) {
+      return;
+    }
+    if (std::atomic<uint32_t>* count = unfinishedCount(item)) {
+      ++*count;
+    }
+    if (item.isRemixShader && !item.isBackground) {
+      ++m_remixItemsQueued;
+    }
+    (item.isAhead ? m_workerAheadQueue : m_workerQueue).push(item);
+  }
+
+  void DxvkStateCache::dropQueuedPipelines() {
+    std::lock_guard<dxvk::mutex> workerLock(m_workerLock);
+    for (std::queue<WorkerItem>* queue : { &m_workerQueue, &m_workerAheadQueue }) {
+      for (; !queue->empty(); queue->pop()) {
+        const WorkerItem& item = queue->front();
+        if (std::atomic<uint32_t>* count = unfinishedCount(item)) {
+          --*count;
+        }
+        m_workerItemsInFlight.erase(item.inFlightKey());
+      }
+    }
+  }
 
   void DxvkStateCache::stopWorkerThreads() {
     { std::lock_guard<dxvk::mutex> workerLock(m_workerLock);
@@ -1082,22 +1098,27 @@ namespace dxvk {
 
       { std::unique_lock<dxvk::mutex> lock(m_workerLock);
 
-        if (m_workerQueue.empty()) {
+        const auto hasWork = [this] () {
+          return !m_workerQueue.empty() || !m_workerAheadQueue.empty();
+        };
+
+        if (!hasWork()) {
           m_workerBusy -= 1;
-          m_workerCond.wait(lock, [this] () {
-            return m_workerQueue.size()
+          m_workerCond.wait(lock, [&] () {
+            return hasWork()
                 || m_stopThreads.load();
           });
 
-          if (!m_workerQueue.empty())
+          if (hasWork())
             m_workerBusy += 1;
         }
 
-        if (m_workerQueue.empty())
+        if (!hasWork())
           break;
         
-        item = m_workerQueue.front();
-        m_workerQueue.pop();
+        std::queue<WorkerItem>& queue = m_workerQueue.empty() ? m_workerAheadQueue : m_workerQueue;
+        item = queue.front();
+        queue.pop();
       }
 
       if (item.isRemixShader && !item.isBackground)
@@ -1105,13 +1126,9 @@ namespace dxvk {
       compilePipelines(item);
       m_workerRemixStartMs[workerIndex].store(0, std::memory_order_relaxed);
 
-// NV-DXVK start
-      if (item.isBackground) {
-        --m_workerCompilingBackgroundShaders;
-      } else if (item.isRemixShader) {
-        --m_workerCompilingRemixShaders;
+      if (std::atomic<uint32_t>* count = unfinishedCount(item)) {
+        --*count;
       }
-// NV-DXVK end
 
       // NV-DXVK start: do not compile same shader multiple times
       { std::unique_lock<dxvk::mutex> lock(m_workerLock);

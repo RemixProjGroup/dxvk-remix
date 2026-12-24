@@ -708,7 +708,7 @@ namespace dxvk {
     if (!m_stepReady) {
       // Background compiles count too, so a step measures with every pass its settings run.
       const DxvkPipelineManager& pipelineManager = ctx.getCommonObjects()->pipelineManager();
-      const uint32_t compiles = pipelineManager.remixShaderCompilationCount() + pipelineManager.backgroundShaderCompilationCount();
+      const uint32_t compiles = pipelineManager.allShaderCompilationCount();
       if (compiles > 0) {
         m_sawCompile = true;
         m_peakCompiles = std::max(m_peakCompiles, compiles);

@@ -589,8 +589,7 @@ namespace dxvk {
     common->getRtxInitializer().refreshPrewarm();
     common->getRtxInitializer().updateBsdfLayersPrewarm();
     const auto isRaytracingEnabled = RtxOptions::enableRaytracing();
-    const auto asyncShaderCompilationActive = RtxOptions::Shader::enableAsyncCompilation() && common->pipelineManager().remixShaderCompilationCount() > 0 &&
-      !common->getRtxInitializer().compilesOnlyBsdfLayers();
+    const auto asyncShaderCompilationActive = RtxOptions::Shader::enableAsyncCompilation() && common->pipelineManager().remixShaderCompilationCount() > 0;
 
     // Whether a ray-traced scene is actually being rendered this frame.
     const bool isCameraValid = getSceneManager().getCamera().isValid(m_device->getCurrentFrameId());
@@ -747,8 +746,7 @@ namespace dxvk {
       // The persisted pipeline cache (dxvk_pipecache.h): summary and background save once compiles settle.
       // Background compiles count too: the save waits for every pipeline in creation, and holds up new ones meanwhile.
       DxvkPipelineManager& pipelineManager = m_device->getCommon()->pipelineManager();
-      pipelineManager.pipelineCache()->onFrame(
-        pipelineManager.remixShaderCompilationCount() + pipelineManager.backgroundShaderCompilationCount());
+      pipelineManager.pipelineCache()->onFrame(pipelineManager.allShaderCompilationCount());
       m_device->getCommon()->getRtxInitializer().onRaytracedFrame();
 
       // Update all the GPU buffers needed to describe the scene

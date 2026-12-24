@@ -77,11 +77,6 @@ namespace dxvk {
     // False while frames keep the kernels without the layer code. Render thread only.
     bool bsdfLayersReady() const { return m_bsdfLayersPrewarm == BsdfLayersPrewarm::Ready; }
 
-    // Every shader in compilation is a layers kernel that no frame needs yet, so ray tracing can go on. Render thread only.
-    bool compilesOnlyBsdfLayers() const {
-      return m_bsdfLayersPrewarm == BsdfLayersPrewarm::Compiling && !m_otherShadersQueued;
-    }
-
     // Called once per ray traced frame on the render thread.
     // Logs the pipelines compiled in the first kFirstFramesReportSeconds of ray traced frames.
     void onRaytracedFrame();
@@ -112,7 +107,6 @@ namespace dxvk {
     // Set by refreshPrewarm, which registers only the kernels frames use at that time: options changed since the layers
     // kernels were registered, and that change queued shaders.
     std::atomic<bool> m_bsdfLayersOutdated { false };
-    std::atomic<bool> m_otherShadersQueued { false };
 
     bool m_raytracedFrameSeen = false;
     bool m_firstFramesReported = false;
@@ -125,7 +119,7 @@ namespace dxvk {
     void startPrewarmShaders();
     bool prewarmEnabled() const;
     void registerPrewarmShaders();
-    uint32_t registerBsdfLayersShaders();
+    uint32_t registerBsdfLayersShaders(bool ahead);
     void setBsdfLayersPrewarm(BsdfLayersPrewarm state);
 
     dxvk::thread m_asyncAssetLoadThread;

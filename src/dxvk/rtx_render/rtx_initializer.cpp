@@ -63,6 +63,8 @@ namespace dxvk {
       replacer->cancelLoading();
     }
 
+    // Pipelines that are still queued would only delay the end.
+    m_device->getCommon()->pipelineManager().dropQueuedPipelines();
     waitForShaderPrewarm();
 
     if (m_asyncAssetLoadThread.joinable()) {
@@ -163,6 +165,7 @@ namespace dxvk {
 
   void RtxInitializer::release() {
     if (asyncShaderFinalizing()) {
+      m_device->getCommon()->pipelineManager().dropQueuedPipelines();
       // Wait for all prewarming to complete 
       waitForShaderPrewarm();
     }
@@ -328,7 +331,6 @@ namespace dxvk {
     if (queued == 0) {
       return;
     }
-    m_otherShadersQueued = true;
     Logger::info(str::format("[ShaderPrewarm] options changed (", changed, "): ", queued, " pipelines queued for the new settings",
                              m_raytracedFrameSeen ? "" : ", before the first 3D frame"));
 
@@ -338,13 +340,21 @@ namespace dxvk {
     }
   }
 
-  uint32_t RtxInitializer::registerBsdfLayersShaders() {
+  uint32_t RtxInitializer::registerBsdfLayersShaders(bool ahead) {
     DxvkPipelineManager& pipelineManager = m_device->getCommon()->pipelineManager();
-    const uint32_t queuedBefore = pipelineManager.remixShaderQueuedCount();
     m_bsdfLayersOutdated = false;
+    if (ahead) {
+      // An option change that is not registered yet can add kernels that the next frame needs. They must not wait
+      // among those compiled ahead.
+      registerPrewarmShaders();
+    }
+
+    const uint32_t queuedBefore = pipelineManager.remixShaderQueuedCount();
+    pipelineManager.setCompilesAhead(ahead);
     ShaderManager::getInstance()->setTwinSuffix("layers");
     registerPrewarmShaders();
     AutoShaderPipelinePrewarmer::prewarmComputePipelines(pipelineManager);
+    pipelineManager.setCompilesAhead(false);
     return pipelineManager.remixShaderQueuedCount() - queuedBefore;
   }
 
@@ -362,12 +372,11 @@ namespace dxvk {
     DxvkPipelineManager& pipelineManager = m_device->getCommon()->pipelineManager();
 
     if (m_bsdfLayersPrewarm == BsdfLayersPrewarm::Compiling) {
-      if (pipelineManager.remixShaderCompilationCount() > 0) {
+      if (pipelineManager.aheadShaderCompilationCount() > 0) {
         return;
       }
       std::lock_guard<dxvk::mutex> lock(m_prewarmMutex);
-      m_otherShadersQueued = false;
-      if (m_bsdfLayersOutdated && registerBsdfLayersShaders() > 0) {
+      if (m_bsdfLayersOutdated && registerBsdfLayersShaders(true) > 0) {
         setBsdfLayersPrewarm(BsdfLayersPrewarm::Compiling);
         return;
       }
@@ -386,15 +395,13 @@ namespace dxvk {
 
     std::lock_guard<dxvk::mutex> lock(m_prewarmMutex);
     const uint32_t queuedBefore = pipelineManager.remixShaderQueuedCount();
-    // Shaders of the startup prewarm or of an option change that are still compiling, which the frame needs.
-    m_otherShadersQueued = pipelineManager.remixShaderCompilationCount() > 0;
-    const uint32_t queued = registerBsdfLayersShaders();
     // Without async compilation or its worker threads, frames compile what they bind.
-    const bool compilesAside = m_raytracedFrameSeen && queued > 0 && RtxOptions::Shader::enableAsyncCompilation() &&
-                               pipelineManager.hasStateCache();
-    setBsdfLayersPrewarm(compilesAside ? BsdfLayersPrewarm::Compiling : BsdfLayersPrewarm::Ready);
+    const bool ahead = m_raytracedFrameSeen && RtxOptions::Shader::enableAsyncCompilation() && pipelineManager.hasStateCache();
+    const uint32_t queued = registerBsdfLayersShaders(ahead);
+    const bool compiling = ahead && queued > 0;
+    setBsdfLayersPrewarm(compiling ? BsdfLayersPrewarm::Compiling : BsdfLayersPrewarm::Ready);
     Logger::info(str::format("[ShaderPrewarm] first material with BSDF layers: ", queued, " pipelines queued",
-                             compilesAside ? ", and frames show it without its layers until they are ready" :
+                             compiling ? ", and frames show it without its layers until they are ready" :
                              m_raytracedFrameSeen ? "" : ", before the first 3D frame"));
 
     // Before the first 3D frame, the wait screen covers these like the startup prewarm.

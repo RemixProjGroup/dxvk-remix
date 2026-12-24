@@ -148,6 +148,20 @@ namespace dxvk {
       return m_workerCompilingBackgroundShaders.load();
     }
 
+    // While on, registered Remix pipelines count as compiled ahead: no frame needs them yet.
+    // Workers take them when nothing else is queued.
+    void setCompilesAhead(bool ahead) {
+      m_compilesAhead.store(ahead);
+    }
+
+    // Pipelines compiled ahead that are queued or compiling. remixShaderCompilationCount leaves them out.
+    uint32_t aheadShaderCompilationCount() const {
+      return m_workerCompilingAheadShaders.load();
+    }
+
+    // Drops every pipeline that no worker has started.
+    void dropQueuedPipelines();
+
   private:
 
     using WriterItem = DxvkStateCacheEntry;
@@ -164,6 +178,8 @@ namespace dxvk {
       // NV-DXVK end
       // A Remix compute shader marked with DxvkShader::markBackgroundCompile.
       bool isBackground = false;
+      // Registered while setCompilesAhead was on.
+      bool isAhead = false;
 
       // NV-DXVK start: do not compile same shader multiple times
       size_t hash() const {
@@ -218,6 +234,7 @@ namespace dxvk {
     dxvk::mutex                       m_workerLock;
     dxvk::condition_variable          m_workerCond;
     std::queue<WorkerItem>            m_workerQueue;
+    std::queue<WorkerItem>            m_workerAheadQueue;  // Served when m_workerQueue is empty.
     // NV-DXVK start: do not compile same shader multiple times
     std::unordered_set<size_t>        m_workerItemsInFlight;  // stores hashes for work items in the queue
     // NV-DXVK end
@@ -227,6 +244,8 @@ namespace dxvk {
     // NV-DXVK end
     std::atomic<uint32_t>             m_remixItemsQueued = { 0 };
     std::atomic<uint32_t>             m_workerCompilingBackgroundShaders = { 0 };
+    std::atomic<uint32_t>             m_workerCompilingAheadShaders = { 0 };
+    std::atomic<bool>                 m_compilesAhead = { false };
     std::vector<dxvk::thread>         m_workerThreads;
     // Per worker, the steady_clock time (ms) its current Remix pipeline started, 0 when idle.
     std::unique_ptr<std::atomic<int64_t>[]> m_workerRemixStartMs;
@@ -251,6 +270,14 @@ namespace dxvk {
     void mapShaderToPipeline(
       const DxvkShaderKey&            shader,
       const DxvkStateCacheKey&        key);
+
+    // The count of unfinished pipelines the item belongs to, or null for the game's own shaders.
+    std::atomic<uint32_t>* unfinishedCount(
+      const WorkerItem&               item);
+
+    // Queues the item unless it is queued or compiling already. The caller holds m_workerLock.
+    void queueWorkerItem(
+      const WorkerItem&               item);
 
     void compilePipelines(
       const WorkerItem&               item);
