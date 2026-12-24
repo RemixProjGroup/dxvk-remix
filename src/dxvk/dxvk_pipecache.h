@@ -92,6 +92,9 @@ namespace dxvk {
     // `background` is true on a state cache worker, false when the creating frame waited for it.
     void notePipelineCreated(int hit, double milliseconds, bool remix, bool compiled, bool background);
 
+    // A frame waited for a pipeline that a state cache worker was creating.
+    void noteBackgroundWait(double milliseconds);
+
     // Running totals for the startup prewarm and first-frames reports.
     struct CompileCounts {
       uint32_t remixCreated = 0;
@@ -101,6 +104,7 @@ namespace dxvk {
       uint64_t onDemandMicroseconds = 0;
       uint32_t backgroundCompiled = 0;
       uint64_t backgroundMicroseconds = 0;
+      uint64_t backgroundWaitMicroseconds = 0;
     };
     CompileCounts compileCounts() const;
 
@@ -171,6 +175,7 @@ namespace dxvk {
     std::atomic<uint64_t>   m_onDemandMicroseconds { 0 };
     std::atomic<uint32_t>   m_backgroundCompiled { 0 };
     std::atomic<uint64_t>   m_backgroundMicroseconds { 0 };
+    std::atomic<uint64_t>   m_backgroundWaitMicroseconds { 0 };
 
     void computeIdentity(DxvkDevice* device);
     std::vector<uint8_t> load();

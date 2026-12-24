@@ -194,7 +194,16 @@ namespace dxvk {
   void DxvkRaytracingPipeline::compilePipeline() {
     ScopedCpuProfileZone();
 
-    std::lock_guard<dxvk::mutex> lock(m_mutex);
+    std::unique_lock<dxvk::mutex> lock(m_mutex, std::try_to_lock);
+    if (!lock.owns_lock()) {
+      // Another thread is creating this pipeline.
+      const auto waitStart = std::chrono::steady_clock::now();
+      lock.lock();
+      if (!RtxPipelineStats::onBackgroundThread()) {
+        m_pipeMgr->m_cache->noteBackgroundWait(
+          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - waitStart).count());
+      }
+    }
 
     if (!m_isCompiled) {
       if (WAR4000939::shouldApply(m_pipeMgr->m_device)) {

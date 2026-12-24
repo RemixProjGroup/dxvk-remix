@@ -156,6 +156,20 @@ namespace dxvk {
     // remixShaderCompilationCount leaves them out.
     uint32_t backgroundShaderCompilationCount() const;
 
+    // While on, registered Remix pipelines count as compiled ahead: no frame needs them yet, and workers take them last.
+    void setCompilesAhead(bool ahead) const;
+
+    // Pipelines compiled ahead that are queued or compiling. remixShaderCompilationCount leaves them out.
+    uint32_t aheadShaderCompilationCount() const;
+
+    // Every Remix pipeline that is queued or compiling, whether a frame needs it or not.
+    uint32_t allShaderCompilationCount() const {
+      return remixShaderCompilationCount() + backgroundShaderCompilationCount() + aheadShaderCompilationCount();
+    }
+
+    // Drops every pipeline that no worker has started, for the end of the device.
+    void dropQueuedPipelines() const;
+
     // The pipeline cache every pipeline is created through (persisted, dxvk_pipecache.h).
     DxvkPipelineCache* pipelineCache() const { return m_cache.ptr(); }
 // NV-DXVK end

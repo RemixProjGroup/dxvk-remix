@@ -19,6 +19,7 @@ struct RaytraceArgs;
 namespace dxvk {
 
   class RtxContext;
+  class SceneManager;
 
   struct RtFrameFeatures {
     // Scene content of this frame.
@@ -100,6 +101,9 @@ namespace dxvk {
     bool bsdfLayers() const { return has(kSceneBsdfLayers); }
     bool hasMode(ModeBit bit) const { return (mode & bit) != 0; }
   };
+
+  // The scene's materials select the layers kernels (kSceneBsdfLayers).
+  bool selectsBsdfLayersKernels(const SceneManager& sceneManager);
 
   // Builds this frame's mask from `args` (this frame's RaytraceArgs) and the scene, accel and instance managers.
   RtFrameFeatures computeFrameFeatures(RtxContext& ctx, const RaytraceArgs& args);

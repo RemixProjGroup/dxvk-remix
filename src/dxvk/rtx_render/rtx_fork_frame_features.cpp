@@ -109,6 +109,18 @@ namespace dxvk {
     }
   }
 
+  bool selectsBsdfLayersKernels(const SceneManager& sceneManager) {
+    if (sceneManager.hasCreatedBsdfLayersMaterial()) {
+      return true;
+    }
+    // A thin-film material (sticky, or the thickness override) also selects the layers kernels outside Legacy: the
+    // OpenPBR thin film is compiled there only, so its look never depends on an unrelated layered material. So does a
+    // thin-opaque material (sticky), for thin-walled transmission.
+    return EnergyConservingBsdfOptions::mode() != EnergyConservingBsdfMode::Legacy &&
+      (sceneManager.hasCreatedThinFilmMaterial() || sceneManager.hasCreatedThinOpaqueMaterial() ||
+       OpaqueMaterialOptions::enableThinFilmOverride());
+  }
+
   RtFrameFeatures computeFrameFeatures(RtxContext& ctx, const RaytraceArgs& args) {
     RtFrameFeatures f;
     const SceneManager& sceneManager = ctx.getSceneManager();
@@ -152,12 +164,8 @@ namespace dxvk {
     scene |= args.pomMode != DisplacementMode::Off ? RtFrameFeatures::kScenePom : 0u;
     scene |= sceneManager.getInstanceManager().hasTranslucentDynamicInstance(frameId) ? RtFrameFeatures::kSceneTranslucentDynamic : 0u;
     scene |= sceneManager.getAccelManager().isUnorderedTlasEmpty() ? RtFrameFeatures::kSceneUnorderedEmpty : 0u;
-    // A thin-film material (sticky, or the thickness override) also selects the layers kernels outside Legacy: the
-    // OpenPBR thin film is compiled there only, so its look never depends on an unrelated layered material. So does a
-    // thin-opaque material (sticky), for thin-walled transmission.
-    scene |= (sceneManager.hasCreatedBsdfLayersMaterial() ||
-              ((f.counts.stickyThinFilm || f.counts.stickyThinOpaque || args.opaqueMaterialArgs.enableThinFilmOverride) &&
-               args.opaqueMaterialArgs.energyConservingBsdfMode != ENERGY_CONSERVING_BSDF_MODE_LEGACY))
+    // Until the layers kernels are compiled, the frames keep the ones without (RtxInitializer::updateBsdfLayersPrewarm).
+    scene |= selectsBsdfLayersKernels(sceneManager) && ctx.getCommonObjects()->getRtxInitializer().bsdfLayersReady()
       ? RtFrameFeatures::kSceneBsdfLayers : 0u;
     // Material bits. The direct integrator's variant table reads kSceneRaytracedRenderTarget.
     scene |= f.counts.translucent > 0 ? RtFrameFeatures::kSceneTranslucentInstance : 0u;

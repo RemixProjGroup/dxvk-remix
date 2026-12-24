@@ -587,6 +587,7 @@ namespace dxvk {
     // Shaders an option change made reachable are queued before this frame decides whether to ray trace,
     // so a frame that would need them skips ray tracing while they compile instead of waiting for them.
     common->getRtxInitializer().refreshPrewarm();
+    common->getRtxInitializer().updateBsdfLayersPrewarm();
     const auto isRaytracingEnabled = RtxOptions::enableRaytracing();
     const auto asyncShaderCompilationActive = RtxOptions::Shader::enableAsyncCompilation() && common->pipelineManager().remixShaderCompilationCount() > 0;
 
@@ -745,8 +746,7 @@ namespace dxvk {
       // The persisted pipeline cache (dxvk_pipecache.h): summary and background save once compiles settle.
       // Background compiles count too: the save waits for every pipeline in creation, and holds up new ones meanwhile.
       DxvkPipelineManager& pipelineManager = m_device->getCommon()->pipelineManager();
-      pipelineManager.pipelineCache()->onFrame(
-        pipelineManager.remixShaderCompilationCount() + pipelineManager.backgroundShaderCompilationCount());
+      pipelineManager.pipelineCache()->onFrame(pipelineManager.allShaderCompilationCount());
       m_device->getCommon()->getRtxInitializer().onRaytracedFrame();
 
       // Update all the GPU buffers needed to describe the scene
