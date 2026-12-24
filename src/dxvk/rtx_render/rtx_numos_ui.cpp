@@ -395,15 +395,21 @@ namespace dxvk {
       }
       setting("cloudSecondaryLutEnable", "Fast Cloud Reflections");
       {
-        static const int values[] = { 0, 1, 2, 3 };
-        static const char* names[] = { "Auto", "Full", "Quarter", "Sixteenth" };
-        choice("cloudMarchRate", "March Rate", values, names, 4);
+        static const int values[] = { 0, 1, 4, 2, 3 };
+        static const char* names[] = { "Auto", "Full", "Half", "Quarter", "Sixteenth" };
+        choice("cloudMarchRate", "March Rate", values, names, 5);
         const uint32_t stride = g_numosOutputs ? g_numosOutputs->cloudMarchStride : 0u;
-        ImGui::TextDisabled("In use: %s", stride >= 4u ? "Sixteenth (4x4)" : stride == 2u ? "Quarter (2x2)"
-                                          : stride == 1u ? "Full" : "-");
+        const bool half = g_numosOutputs && g_numosOutputs->cloudMarchHalf;
+        ImGui::TextDisabled("In use: %s", half ? "Half (every other pixel)" : stride >= 4u ? "Sixteenth (4x4)"
+                                          : stride == 2u ? "Quarter (2x2)" : stride == 1u ? "Full" : "-");
         RemixGui::SetTooltipToLastWidgetOnHover("Auto marches sparsely only where it cannot show: native or DLSS Quality-like "
                                                 "upscaling with at least 720 render lines get the quarter march, coarser "
-                                                "upscaling the full rate (submodules/numos/docs/cloud-temporal-filter.md).");
+                                                "upscaling the full rate (submodules/numos/docs/cloud-temporal-filter.md). "
+                                                "Half traces every other pixel each frame: about half the cost of Full, "
+                                                "a little coarser while the camera turns.");
+        ImGui::BeginDisabled(intValue("cloudMarchRate") != 0);
+        setting("cloudMarchHalfAuto", "Auto Uses Half Rate With Coarse Upscaling");
+        ImGui::EndDisabled();
       }
       setting("cloudTemporalHistoryWeight", "Temporal History", 0.005f, 0.0f, 0.98f, "%.3f");
       {
@@ -626,6 +632,28 @@ namespace dxvk {
         setting("hazeFogOctaveAnisotropy", "Order Forward Scattering", 0.01f, 0.0f, 1.0f, "%.2f");
         setting("hazeFogDiffusion", "Fog Diffusion", 0.01f, 0.0f, 4.0f, "%.2f");
         setting("fogDropletSizeMicrons", "Fog Droplet Size", 0.1f, 0.0f, 50.0f, "%.1f um");
+        if (ImGui::TreeNode("Speed and smoothness")) {
+          setting("hazeFogLightTable", "Look Up the Fog's Sky Light (Faster)");
+          setting("hazeSkyFogLut", "Look Up the Fog in Front of the Sky (Faster)");
+          ImGui::BeginDisabled(!boolValue("hazeSkyFogLut"));
+          setting("hazeSkyFogLutSize", "Sky Fog Directions", 16.0f, 16.0f, 2048.0f);
+          ImGui::EndDisabled();
+          setting("hazeCloudFogShortcut", "Clouds Share the Sky's Fog (Faster)");
+          {
+            static const int values[] = { 1, 2 };
+            static const char* names[] = { "Every frame", "Every other frame (faster, softer in motion)" };
+            choice("hazeLitMediumInterval", "Light Every Other Haze Slice", values, names, 2);
+          }
+          setting("hazeNearJitter", "Smooth Haze Grid Edges", 0.01f, 0.0f, 0.5f, "%.2f cells");
+          setting("hazeSunPhasePerPixel", "Smooth Sun Glow Per Pixel");
+          ImGui::BeginDisabled(!boolValue("hazeFogLightTable"));
+          setting("hazeFogLightTableCheck", "Log Fog Light Differences (Testing)");
+          ImGui::EndDisabled();
+          ImGui::BeginDisabled(!boolValue("hazeSkyFogLut"));
+          setting("hazeSkyFogLutCheck", "Log Sky Fog Differences (Testing)");
+          ImGui::EndDisabled();
+          ImGui::TreePop();
+        }
         if (ImGui::TreeNode("Rolling fog")) {
           setting("hazeRollTurbulence", "Turbulence", 0.01f, 0.0f, 1.0f, "%.2f");
           setting("hazeRollWispGaps", "Wisp Gaps", 0.01f, 0.0f, 1.0f, "%.2f");
@@ -635,6 +663,8 @@ namespace dxvk {
           setting("hazeRollWindSpeed", "Wind Speed", 0.05f, 0.0f, 50.0f, "%.1f m/s");
           setting("hazeRollWindDirection", "Wind Direction", 1.0f, -360.0f, 360.0f, "%.0f deg");
           setting("hazeRollFollowCloudWind", "Follow Cloud Wind");
+          setting("hazeRollSkipThinFog", "Skip Wisps Where the Fog Is Very Thin");
+          setting("hazeRollNoiseTexture", "Wisps From a Stored Pattern (Faster, 16 MB)");
           ImGui::TreePop();
         }
         if (ImGui::TreeNode("Interior")) {
@@ -701,6 +731,50 @@ namespace dxvk {
         setting("aerialPerspectiveSceneShadow", "Scene Shadows");
         ImGui::BeginDisabled(!boolValue("aerialPerspectiveSceneShadow"));
         setting("aerialPerspectiveFarCarryVisibility", "Shadow Beyond Froxel Range");
+        // The rest applies to the v3 haze only.
+        ImGui::BeginDisabled(intValue("hazeMode") == 0);
+        setting("aerialPerspectiveSunFilterRadius", "Soften Light Shaft Edges", 0.05f, 0.0f, 2.0f);
+        setting("hazeSunRaysEveryFrame", "Check Sun Every Frame");
+        setting("hazeFarSunHalfRays", "Fewer Distant Shadow Checks");
+        {
+          static const int values[] = { 1, 2, 3, 4 };
+          static const char* names[] = { "Every frame", "Every 4th frame", "Every 9th frame", "Every 16th frame" };
+          choice("hazeFarSunInterval", "Distant Shadow Check per Column", values, names, 4);
+        }
+        {
+          static const int values[] = { 0, 1, 2, 3 };
+          static const char* names[] = { "Traced per haze cell", "Shadow map", "Shadow map on large haze grids", "Compare (testing)" };
+          choice("hazeSunShadowMap", "Sun Shadows in Haze", values, names, 4);
+        }
+        {
+          static const char* states[] = {
+            "Each spot of the haze checks the sun with its own ray.",
+            "The haze reads the sun's shadows from a map traced over a few frames.",
+            "The haze reads a shadow map while its grid has 2 million cells or more, and checks with rays below that.",
+            "The haze checks the sun with rays, and the log counts where the shadow map would differ."
+          };
+          ImGui::TextWrapped("%s", states[std::clamp(intValue("hazeSunShadowMap"), 0, 3)]);
+        }
+        ImGui::BeginDisabled(intValue("hazeSunShadowMap") == 0);
+        {
+          static const int values[] = { 512, 1024, 2048 };
+          static const char* names[] = { "512", "1024", "2048" };
+          choice("hazeSunShadowMapResolution", "Shadow Map Size", values, names, 3);
+        }
+        {
+          static const int values[] = { 1, 2, 4, 8, 16 };
+          static const char* names[] = { "1 frame", "2 frames", "4 frames", "8 frames", "16 frames" };
+          choice("hazeSunShadowMapFrames", "Shadow Map Built Over", values, names, 5);
+        }
+        setting("hazeSunShadowMapSamples", "Shadow Map Reads per Spot", 1.0f, 1.0f, 4.0f);
+        setting("hazeSunShadowMapRayMeters", "Keep Rays Near the Camera", 0.5f, 0.0f, 1000.0f, "%.1f m");
+        ImGui::EndDisabled();
+        setting("hazeSkyVisibilityCellPixels", "Sky Light Check Cell Size", 1.0f, 0.0f, 64.0f, "%.0f px");
+        setting("hazeSkyVisibilitySlices", "Sky Light Check Depth Slices", 1.0f, 0.0f, 256.0f);
+        ImGui::BeginDisabled(intValue("hazeSkyVisibilityCellPixels") == 0 && intValue("hazeSkyVisibilitySlices") == 0);
+        setting("hazeSkyVisibilityCellFilter", "Smooth Sky Light Between Cells");
+        ImGui::EndDisabled();
+        ImGui::EndDisabled();
         ImGui::EndDisabled();
         ImGui::TreePop();
       }
@@ -726,8 +800,16 @@ namespace dxvk {
         setting("aerialPerspectiveFroxelRangeMeters", "Near Field Range", 10.0f, 10.0f, 50000.0f, "%.0f m");
         setting("aerialPerspectiveFroxelSizePixels", "Froxel Size (pixels)", 0.1f, 2.0f, 64.0f);
         setting("aerialPerspectiveFroxelDepthSlices", "Depth Slices", 1.0f, 16.0f, 256.0f);
+        setting("aerialPerspectiveFroxelLinearDepthMeters", "Evenly Thin Slices Up To", 0.5f, 0.0f, 1000.0f, "%.1f m");
+        setting("aerialPerspectiveFroxelMaxColumns", "Most Grid Columns Across the Screen", 1.0f, 0.0f, 4096.0f);
+        setting("aerialPerspectiveUpsampleDepthTolerance", "Outline Depth Tolerance (0 = Off)", 0.005f, 0.0f, 1.0f, "%.3f");
         setting("aerialPerspectiveHistoryFrames", "History Frames", 1.0f, 1.0f, 255.0f);
         setting("aerialPerspectiveMieAnisotropyMax", "Forward Scatter Cap", 0.01f, -1.0f, 1.0f, "%.2f");
+        {
+          static const int values[] = { 1, 2, 3, 4 };
+          static const char* names[] = { "Every frame", "Over 2 frames", "Over 3 frames", "Over 4 frames" };
+          choice("aerialPerspectiveFarLutInterval", "Distant Air Light Updated", values, names, 4);
+        }
         ImGui::TreePop();
       }
     }
@@ -1079,15 +1161,20 @@ namespace dxvk {
                  values, names, 2);
     }
     {
-      static const int values[] = { 0, 1, 2, 3 };
-      static const char* names[] = { "Auto", "Full", "Quarter", "Sixteenth" };
+      static const int values[] = { 0, 1, 4, 2, 3 };
+      static const char* names[] = { "Auto", "Full", "Half", "Quarter", "Sixteenth" };
       userChoice("cloudMarchRate", "Cloud Resolution",
                  "How many cloud pixels are traced each frame. The rest are rebuilt from their neighbors and earlier "
                  "frames. Auto chooses from your resolution and upscaling. Full traces every pixel and costs the most. "
+                 "Half traces every other pixel: about half the cost of Full, a little coarser while you turn. "
                  "Quarter costs about a quarter and looks the same when the view is still. Sixteenth is the cheapest, "
                  "but noisy and soft in motion.",
-                 values, names, 4);
+                 values, names, 5);
     }
+    userSetting("cloudRandomStart", "New Clouds Each Session",
+                "Starts each session at a random place in the cloud field, so the sky differs every time the game "
+                "starts. Turn it off for the same clouds on every start. Switching it off returns the clouds to that "
+                "fixed start, and switching it on picks a new random place.");
     ImGui::EndDisabled();
   }
 

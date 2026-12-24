@@ -33,8 +33,12 @@ struct CompositeArgs;
 
 namespace dxvk {
   class Config;
+  class RtxContext;
   class SceneManager;
   class DxvkDevice;
+  namespace numos_features {
+    enum class CompositeHaze : uint32_t;
+  }
 
   class CompositePass : public RtxPass {
 
@@ -69,6 +73,12 @@ namespace dxvk {
     void showDenoiseImguiSettings();
     void showStochasticAlphaBlendImguiSettings();
     void showDepthBasedFogImguiSettings();
+
+    // Whether the sky provider variant with this haze code has its pipeline compiled. Asking queues it for compilation
+    // in the background.
+    static bool skyVariantReady(RtxContext& ctx, numos_features::CompositeHaze haze);
+    // Queues the sky provider variant that the options ask for. With inBackground no frame waits for it.
+    static void prewarmShaders(bool inBackground);
 
   private:
     Rc<DxvkBuffer> getCompositeConstantsBuffer();

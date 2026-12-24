@@ -50,11 +50,24 @@ vec3 rasterParticleAir(vec3 position, vec3 cameraPosition, bool hostSkyOverride,
   vec3 surface = vec3(0.0f);
   if (allowHazeV3 && skyArgs.apHazeMode != kHazeModeLegacy)
   {
+    // The composite's dither of the haze grid (rtx.atmosphere.hazeNearJitter) needs an upscaler after it. The particles
+    // are drawn after the upscaler, and the dither would make them flicker.
+    AtmosphereArgs airArgs = skyArgs;
+    airArgs.hazeNearJitter = 0.0f;
+    HazeBufferVolumes volumes;
+    volumes.list = SkyHazeVolumes;
+    volumes.blockMask = SkyHazeVolumeMask;
+    // The composite leaves grid columns out whose surfaces are far from its pixel. A particle floats in front of the
+    // surfaces, so it takes all columns around it.
+    HazeNoColumnDepth allColumns;
+    const bool farSunBound = true;
+    const bool froxelAuxBound = true;
     vec3 nearInScatter;
-    numosApplyHaze(cb.camera, skyArgs, false, SkyApNearScatter, SkyHazeReference, false, SkyApFarScatter,
-                   SkyApFarTransmittance, SkyHazeFarSun, SkyApFroxelAux, SkyApSampler, SkyApLights, SkyApLightClusters,
-                   SkyHazeShapingAtlas, SkyHazeShapingSampler, pixel, false, distance, vec3(1.0f), vec3(1.0f),
-                   vec4(0.0f), surface, inScatter, transmittance, nearInScatter);
+    numosApplyHazeWith(volumes, allColumns, cb.camera, airArgs, false, SkyApNearScatter, SkyHazeReference, false,
+                       SkyApFarScatter, SkyApFarTransmittance, SkyHazeFarSun, farSunBound, SkyApFroxelAux, froxelAuxBound,
+                       SkyApSampler, SkyApLights, SkyApLightClusters, SkyHazeShapingAtlas, SkyHazeShapingSampler, pixel,
+                       false, distance, vec3(1.0f), vec3(1.0f), vec4(0.0f), surface, inScatter, transmittance,
+                       nearInScatter);
   }
   else
   {

@@ -64,7 +64,7 @@
 #define COMPOSITE_ACTIVE_LOCAL_PIXEL_COORDS_INPUT                   28
 #define COMPOSITE_PIXEL_SAMPLING_RATE_INPUT                         58
 // 64-69: free (59 is COMPOSITE_DLSS_NR_CONTROL_MASK_OUTPUT and 60-63 are the cloud motion vector
-// targets below). The sky provider's (NUMOS) composite inputs are at 72-89.
+// targets below). The sky provider's (NUMOS) composite inputs are at 72-104.
 #define COMPOSITE_ATMOSPHERE_FOREGROUND_INPUT                      70
 // Virtual hit distance of the secondary (PSR) surface, -1 on a miss. Aerial perspective on PSR pixels.
 #define COMPOSITE_SECONDARY_HIT_DISTANCE_INPUT                     71
@@ -95,7 +95,8 @@
 #define COMPOSITE_SKY_NIGHT_SKY_MILKY_WAY_INPUT                    92
 #define COMPOSITE_SKY_NIGHT_SKY_STARLIGHT_LOW_INPUT                93
 #define COMPOSITE_SKY_NIGHT_SKY_MOON_INPUT                         94
-// The near field's deepest surface per froxel column (FrameOutputs::apTileDepth), for the depth-aware upsample.
+// The near field's deepest and nearest surface per froxel column (FrameOutputs::apTileDepth), for the depth-aware
+// upsample.
 #define COMPOSITE_SKY_AP_TILE_DEPTH_INPUT                          95
 // The haze reference's accumulation (FrameOutputs::hazeReference): in-scatter sum and sample count per pixel.
 #define COMPOSITE_SKY_HAZE_REFERENCE_INPUT                         96
@@ -104,6 +105,14 @@
 #define COMPOSITE_SKY_HAZE_SHAPING_SAMPLER                         98
 // Haze v3: the sun's visibility of the air past the froxel range (FrameOutputs::hazeFarSun), per froxel column.
 #define COMPOSITE_SKY_HAZE_FAR_SUN_INPUT                           99
+// Haze v3's fog volumes (FrameOutputs::hazeVolumes) and which of them touch each block of froxels (hazeVolumeMask), for
+// the per-pixel glow.
+#define COMPOSITE_SKY_HAZE_VOLUMES_INPUT                           100
+// Haze v3's lookups (FrameOutputs::hazeFogLightTable, hazeRollNoise and hazeSkyFogLut), for the variants that read them.
+#define COMPOSITE_SKY_HAZE_FOG_LIGHT_TABLE_INPUT                   101
+#define COMPOSITE_SKY_HAZE_ROLL_NOISE_INPUT                        102
+#define COMPOSITE_SKY_HAZE_SKY_FOG_LUT_INPUT                       103
+#define COMPOSITE_SKY_HAZE_VOLUME_MASK_INPUT                       104
 
 // Inputs/Outputs
 

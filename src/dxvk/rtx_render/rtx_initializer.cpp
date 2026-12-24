@@ -43,6 +43,7 @@
 #include "rtx_neural_radiance_cache.h"
 #include "rtx_ray_reconstruction.h"
 #include "rtx_auto_exposure.h"
+#include "rtx_composite.h"
 #include "rtx_numos.h"
 #include "rtx_numos_settings.h"
 #include "rtx_opacity_micromap_manager.h"
@@ -259,6 +260,8 @@ namespace dxvk {
     pCommon->metaNeuralRadianceCache().prewarmShaders(pCommon->pipelineManager());
     pCommon->metaRayReconstruction().prewarmShaders(pCommon->pipelineManager());
     pCommon->metaNumos().prewarmShaders();
+    // Once the game runs, the sky keeps drawing with the variant it has.
+    CompositePass::prewarmShaders(/*inBackground=*/m_raytracedFrameSeen);
 
     prewarmLightBvhSelectSlim();
   }

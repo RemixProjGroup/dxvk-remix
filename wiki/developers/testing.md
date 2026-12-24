@@ -70,6 +70,10 @@ makes a bug in an API game reproducible on any machine, and makes A/B comparison
   compares two images.
 - **Benchmark.** [`bench.py`](../../tools/remix_replay/bench.py) replays a marker, holds the last frame, and reports
   per-pass GPU times and a PSNR check against a saved baseline.
+- **Same sky every run.** A NUMOS sky starts its clouds at a random place each session
+  (`rtx.atmosphere.cloudRandomStart`, on by default). For image comparisons, pin it with
+  `--set rtx.atmosphere.cloudRandomStart=False` or the same option in the runtime's `rtx.conf`; `bench.py` pins it
+  by itself.
 
 A recording holds the game's assets. Share it only privately, for example with a maintainer for a bug report.
 Replays can underestimate gains that depend on how long a session runs; the

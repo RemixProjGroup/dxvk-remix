@@ -26,6 +26,7 @@
 #include "rtx/utility/shader_types.h"
 #include "numos/lib/atmosphere_args.h"
 #include "numos/lib/aerial_perspective_light.h"
+#include "numos/lib/haze_v3_volume.h"
 
 // Constants
 
@@ -67,7 +68,7 @@ layout(binding = COMPOSITE_SKY_AP_FROXEL_AUX_INPUT)
 Texture3D<float4> SkyApFroxelAux;
 
 layout(binding = COMPOSITE_SKY_AP_TILE_DEPTH_INPUT)
-Texture2D<float> SkyApTileDepth;
+Texture2D<float2> SkyApTileDepth;
 
 layout(binding = COMPOSITE_SKY_HAZE_REFERENCE_INPUT)
 Texture2D<float4> SkyHazeReference;
@@ -80,6 +81,12 @@ SamplerState SkyHazeShapingSampler;
 
 layout(binding = COMPOSITE_SKY_HAZE_FAR_SUN_INPUT)
 Texture3D<float4> SkyHazeFarSun;
+
+layout(binding = COMPOSITE_SKY_HAZE_VOLUMES_INPUT)
+ConstantBuffer<HazeFogVolumeList> SkyHazeVolumes;
+
+layout(binding = COMPOSITE_SKY_HAZE_VOLUME_MASK_INPUT)
+StructuredBuffer<uint2> SkyHazeVolumeMask;
 
 layout(binding = COMPOSITE_SKY_AP_LIGHTS_INPUT)
 StructuredBuffer<AerialPerspectiveLight> SkyApLights;
@@ -113,6 +120,26 @@ SamplerState AtmosphereCloudNoise3DSampler;
 
 layout(binding = COMPOSITE_SKY_CLOUD_SECONDARY_LUT_INPUT)
 Texture2D<float4> AtmosphereCloudSecondaryLut;
+
+// Haze v3's lookups, each an option of its own, in the variants that read them. While NUMOS publishes one of them, its
+// AtmosphereArgs or the texture's size say so, and the rest stay unread.
+#if COMPOSITE_HAZE_LOOKUPS
+layout(binding = COMPOSITE_SKY_HAZE_FOG_LIGHT_TABLE_INPUT)
+Texture2D<float4> AtmosphereFogLightTable;
+
+layout(binding = COMPOSITE_SKY_HAZE_ROLL_NOISE_INPUT)
+Texture3D<float> AtmosphereHazeRollNoise;
+
+layout(binding = COMPOSITE_SKY_HAZE_SKY_FOG_LUT_INPUT)
+Texture2D<float4> AtmosphereHazeSkyFogLut;
+
+#define ATMOSPHERE_FOG_LIGHT_TABLE_AVAILABLE
+#define ATMOSPHERE_HAZE_ROLL_NOISE_AVAILABLE
+#define ATMOSPHERE_HAZE_SKY_FOG_LUT_AVAILABLE
+#endif
+#if COMPOSITE_HAZE_CLOUD_FOG_SHORTCUT
+#define ATMOSPHERE_HAZE_CLOUD_FOG_SHORTCUT
+#endif
 
 #define ATMOSPHERE_AVAILABLE
 

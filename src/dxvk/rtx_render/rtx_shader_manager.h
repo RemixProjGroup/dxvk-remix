@@ -59,6 +59,9 @@ public: \
 
 #define BINDLESS_ENABLED() static const bool requiresGlobalExtraLayout() { return true; }
 
+// For shaders that nothing waits for, see DxvkShader::markBackgroundCompile.
+#define BACKGROUND_COMPILE() static const bool compilesInBackground() { return true; }
+
 #define BEGIN_PARAMETER() \
 private: \
   inline static std::vector<dxvk::DxvkResourceSlot> resourceSlotList = {
@@ -161,6 +164,7 @@ namespace dxvk {
   class ManagedShader {
   public:
     static const bool requiresGlobalExtraLayout() { return false; }
+    static const bool compilesInBackground() { return false; }
     static const uint32_t getPushBufferSize() { return 0; }
     static const uint32_t getInterfaceInputSlots() { return 0; }
     static const uint32_t getInterfaceOutputSlots() { return 0; }
@@ -269,6 +273,7 @@ namespace dxvk {
         info.m_shaderType = stage;
         info.m_pushBufferSize = T::getPushBufferSize();
         info.m_requiresExtraLayout = T::requiresGlobalExtraLayout();
+        info.m_compilesInBackground = T::compilesInBackground();
         info.m_slots = T::getResourceSlots();
         info.m_staticCode = SpirvCodeBuffer(uint32_t(codeSize / sizeof(uint32_t)), staticCode);
         info.m_interfaceInputs = T::getInterfaceInputSlots();
@@ -321,6 +326,7 @@ namespace dxvk {
       const char* m_name;
       uint32_t m_pushBufferSize;
       bool m_requiresExtraLayout;
+      bool m_compilesInBackground;
       VkShaderStageFlagBits m_shaderType;
       uint32_t m_interfaceInputs;
       uint32_t m_interfaceOutputs;
@@ -342,6 +348,9 @@ namespace dxvk {
 
       shader->setDebugName(info.m_name);
       shader->generateShaderKey();
+      if (info.m_compilesInBackground) {
+        shader->markBackgroundCompile();
+      }
       m_device->registerShader(shader, true);
 
       return shader;

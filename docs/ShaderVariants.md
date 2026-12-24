@@ -33,6 +33,8 @@ return useFeature
 
 If the entry point already has a complex variant matrix (many axes), adding one more doubles the compiled variant count. Prefer this cost over unconditional compilation: the shader cache takes the hit once at build time, whereas unconditional code runs in every dispatch even when the feature is disabled.
 
+A compute variant that is optional can compile while the game runs. Give it a shader class with `BACKGROUND_COMPILE()` and bind a variant that is already compiled until `RtxContext::isComputeShaderPipelineReady` finds the optional one compiled. Its compile then holds up neither ray traced frames nor the wait screen of a first start. `BackgroundCompositeShader` in `rtx_composite.cpp` is an example.
+
 For the full variant system syntax and C++ integration pattern, see `src/dxvk/shaders/rtx/README.md`.
 
 ## Twins: one variant axis for a scene feature

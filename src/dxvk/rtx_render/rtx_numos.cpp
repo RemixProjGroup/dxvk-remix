@@ -2,6 +2,7 @@
 #include "rtx_host_calibration.h"
 #include "rtx_pre_exposure.h"
 #include "rtx_numos.h"
+#include "rtx_numos_features.h"
 #include "rtx_numos_game_fog.h"
 
 #include <algorithm>
@@ -13,6 +14,7 @@
 #include "numos/renderer.h"
 #include "numos/weather.h"
 
+#include "rtx_composite.h"
 #include "rtx_context.h"
 #include "rtx_numos_gpu.h"
 #include "rtx_numos_settings.h"
@@ -83,7 +85,7 @@ namespace dxvk {
       if (settings.cloudProfilingMode == 9) {
         return numos::PassId::cloud_render_reference;
       }
-      return settings.cloudPerformancePreset == 1 ? numos::PassId::cloud_render_fast : numos::PassId::cloud_render;
+      return numos_features::usesFastCloudMarch(settings) ? numos::PassId::cloud_render_fast : numos::PassId::cloud_render;
     }
 
     // Passes NUMOS renders without while their pipelines compile: RtxNumos::holdBackUncompiledPasses switches off
@@ -98,7 +100,19 @@ namespace dxvk {
       case numos::PassId::cloud_secondary_lut:
         return true;
       default:
-        return false;
+        return numos_features::isFeaturePass(pass);
+      }
+    }
+
+    // Whether a frame with these settings can dispatch the pass.
+    bool canDispatch(numos::PassId pass, const numos::Settings& settings) {
+      switch (pass) {
+      case numos::PassId::cloud_render:
+      case numos::PassId::cloud_render_fast:
+      case numos::PassId::cloud_render_reference:
+        return pass == cloudRenderPass(settings);
+      default:
+        return !numos_features::isFeaturePass(pass) || numos_features::needsPass(pass, settings);
       }
     }
   }
@@ -123,6 +137,10 @@ namespace dxvk {
     bool coreWaitLogged = false;
     bool cloudRenderHeldBack = false;
     bool secondaryLutHeldBack = false;
+    bool hazeModeHeldBack = false;
+    bool featureHeldBack[numos_features::kFeatureCount] = {};
+    // Per variant, whether the composite's pipeline was found compiled.
+    bool compositeReady[uint32_t(numos_features::CompositeHaze::Count)] = {};
 
     explicit Impl(DxvkDevice* device) : gpu(device, env::getDllDirectory() + "/numos/spirv") { }
   };
@@ -175,9 +193,19 @@ namespace dxvk {
     return RtxOptions::skyMode() == SkyMode::Numos && NumosSettings::resolved().hazeMode != 0;
   }
 
+  numos_features::CompositeHaze RtxNumos::configuredCompositeHaze() {
+    return numos_features::compositeHaze(NumosSettings::resolved());
+  }
+
   void RtxNumos::prewarmShaders() {
-    if (RtxOptions::skyMode() == SkyMode::Numos) {
-      m_impl->gpu.prewarmShaders(cloudRenderPass(NumosSettings::resolved()));
+    if (RtxOptions::skyMode() != SkyMode::Numos) {
+      return;
+    }
+    const numos::Settings& settings = NumosSettings::resolved();
+    for (uint32_t pass = 0; pass < numos::passCount(); ++pass) {
+      if (canDispatch(numos::PassId(pass), settings)) {
+        m_impl->gpu.shaderFor(pass);
+      }
     }
   }
 
@@ -192,12 +220,19 @@ namespace dxvk {
     return m_impl->passPipelineReady[index];
   }
 
+  bool RtxNumos::compositeReady(RtxContext& ctx, numos_features::CompositeHaze haze) {
+    bool& ready = m_impl->compositeReady[uint32_t(haze)];
+    ready = ready || CompositePass::skyVariantReady(ctx, haze);
+    return ready;
+  }
+
   bool RtxNumos::corePipelinesReady(RtxContext& ctx) {
     if (m_impl->corePipelinesReady) {
       return true;
     }
     // Every core pass is asked, so that each one's shader is created and queued for compilation.
-    bool ready = true;
+    // From here on one variant of the composite is always compiled (holdBackUncompiledPasses).
+    bool ready = compositeReady(ctx, configuredCompositeHaze());
     for (uint32_t pass = 0; pass < numos::passCount(); ++pass) {
       if (!isOptionalPass(numos::PassId(pass))) {
         ready = pipelineReady(ctx, numos::PassId(pass)) && ready;
@@ -249,6 +284,45 @@ namespace dxvk {
         Logger::info(heldBack
           ? "[NUMOS] The cloud dome pass (cloud_secondary_lut) is compiling in the background. Until it is ready, reflections show no clouds."
           : "[NUMOS] The cloud dome pass is compiled, and reflections show clouds.");
+      }
+    }
+
+    // The composite's variant is asked for before the features below, so that it compiles beside their passes.
+    const numos_features::CompositeHaze compositeHaze = numos_features::compositeHaze(settings);
+    const bool isCompositeReady = compositeReady(ctx, compositeHaze);
+    m_compositeHaze = numos_features::compositeStandIn(compositeHaze, m_impl->compositeReady);
+    // Without a stand-in only the Legacy variant is compiled, so the haze stays Legacy.
+    const bool hazeModeHeldBack = m_compositeHaze == numos_features::CompositeHaze::Count;
+    if (hazeModeHeldBack) {
+      settings.hazeMode = 0;
+      m_compositeHaze = numos_features::CompositeHaze::Legacy;
+    }
+    if (hazeModeHeldBack != m_impl->hazeModeHeldBack) {
+      m_impl->hazeModeHeldBack = hazeModeHeldBack;
+      Logger::info(hazeModeHeldBack
+        ? "[NUMOS] rtx.atmosphere.hazeMode: its shader is compiling in the background. Until it is ready, the haze stays Legacy."
+        : "[NUMOS] rtx.atmosphere.hazeMode: its shader is compiled, and the haze uses it from this frame on.");
+    }
+
+    // The features that are off by default. Without its passes a feature stays off, and NUMOS renders at the full cost.
+    for (uint32_t i = 0; i < numos_features::kFeatureCount; ++i) {
+      const numos_features::Feature feature = numos_features::Feature(i);
+      if (!numos_features::isOn(feature, settings)) {
+        m_impl->featureHeldBack[i] = false;
+        continue;
+      }
+      // Every pass is asked, so that all of them are queued for compilation together.
+      bool ready = isCompositeReady || !numos_features::needsCompositeVariant(feature);
+      numos_features::forEachPass(feature, settings, [&](numos::PassId pass) { ready = pipelineReady(ctx, pass) && ready; });
+      const bool heldBack = !ready;
+      if (heldBack) {
+        numos_features::switchOff(feature, settings);
+      }
+      if (heldBack != m_impl->featureHeldBack[i]) {
+        m_impl->featureHeldBack[i] = heldBack;
+        Logger::info(str::format("[NUMOS] ", numos_features::optionName(feature), heldBack
+          ? ": its shaders are compiling in the background. Until they are ready, the sky is drawn without it."
+          : ": its shaders are compiled, and the sky uses it from this frame on."));
       }
     }
   }
@@ -585,6 +659,9 @@ namespace dxvk {
     in.hostLocalLightInjection = false;
     in.debugViewActive = ctx.getCommonObjects()->metaDebugView().getDebugViewIndex() != DEBUG_VIEW_DISABLED;
     in.weather = nullptr;
+    // Every reader of FrameOutputs::apNearScatter goes through NUMOS's helpers, so the volume may hold the sun's lobes
+    // in a second half (rtx.atmosphere.hazeSunPhasePerPixel).
+    in.hostReadsSunLobe = true;
 
     m_impl->fogVolumes.clear();
     scene.getZoneManager().appendFogVolumes(m_impl->fogVolumes);
@@ -794,6 +871,11 @@ namespace dxvk {
     ctx.bindResourceView(COMPOSITE_SKY_HAZE_SHAPING_ATLAS_INPUT, view(o ? o->hazeShapingAtlas : 0), nullptr);
     ctx.bindResourceSampler(COMPOSITE_SKY_HAZE_SHAPING_SAMPLER, sampler(o ? o->hazeShapingSampler : 0));
     ctx.bindResourceView(COMPOSITE_SKY_HAZE_FAR_SUN_INPUT, view(o ? o->hazeFarSun : 0), nullptr);
+    ctx.bindResourceBuffer(COMPOSITE_SKY_HAZE_VOLUMES_INPUT, buffer(o ? o->hazeVolumes : 0));
+    ctx.bindResourceBuffer(COMPOSITE_SKY_HAZE_VOLUME_MASK_INPUT, buffer(o ? o->hazeVolumeMask : 0));
+    ctx.bindResourceView(COMPOSITE_SKY_HAZE_FOG_LIGHT_TABLE_INPUT, view(o ? o->hazeFogLightTable : 0), nullptr);
+    ctx.bindResourceView(COMPOSITE_SKY_HAZE_ROLL_NOISE_INPUT, view(o ? o->hazeRollNoise : 0), nullptr);
+    ctx.bindResourceView(COMPOSITE_SKY_HAZE_SKY_FOG_LUT_INPUT, view(o ? o->hazeSkyFogLut : 0), nullptr);
     ctx.bindResourceBuffer(COMPOSITE_SKY_AP_LIGHTS_INPUT, buffer(o ? o->apLights : 0));
     ctx.bindResourceBuffer(COMPOSITE_SKY_AP_LIGHT_CLUSTERS_INPUT, buffer(o ? o->apLightClusters : 0));
     ctx.bindResourceSampler(COMPOSITE_SKY_AP_SAMPLER, sampler(o ? o->linearClampSampler : 0));

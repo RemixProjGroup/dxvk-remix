@@ -28,6 +28,101 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-24
+
+### Fix: rolling fog jumped when the world origin moved
+The wisps and banks of the v3 haze (`rtx.atmosphere.hazeRollTurbulence`, `hazeRollPatchiness`) were placed by the position relative to the render origin. Each time a host moved that origin, the whole pattern changed to another one while the player walked. NUMOS now adds the origin (`rtx.worldOrigin.enable`), as the clouds already did, so the fog stays in its place in the world. With `hazeRollFeatureMeters` at 0 the wisps are sized from the fog's visibility, so during a weather change they grow or shrink. They now do that around the camera, not around the world's zero point, so the fog does not race past a player who is far from it.
+- Options: none.
+- Commits: the commit that adds this entry, NUMOS d1d67b2 and d91e4aa.
+
+### The first start compiles only the sky composite it needs
+Every host compiled `composite_sky_provider` at its first start, the slowest shader of the sky module, also with Legacy haze or without the sky module. The startup prewarm now compiles the one variant the haze options ask for, and none while `rtx.skyMode` is not NUMOS.
+- Changing the haze options in the menu compiles the new variant in the background. A variant that is already compiled draws until then. From Legacy to the v3 haze only the Legacy one exists, so the haze stays Legacy until the v3 one is ready, and the log says so. Remix's own volumetrics are already off in that time.
+- Choosing NUMOS in the menu no longer stops the picture: the sky changes once the composite and the NUMOS passes are compiled.
+- Options: none.
+- Presets: nothing to set, because the picture does not change.
+- Measured per pipeline (RTX 5080, cold, median of 3 on a busy PC): the full variants take about 40 s each, the Legacy one 2 s. A first start with Legacy haze or without the sky module therefore saves the full variant, and one with haze lookups compiles one of them instead of two.
+- Commits: the commit that adds this entry.
+
+### Legacy haze has a sky composite of its own
+The sky composite held the code of both hazes, so `rtx.atmosphere.hazeMode` Legacy paid for the v3 haze's registers without using them. `composite_sky_provider_legacy` leaves the v3 haze out. The picture is the same.
+- Options: none.
+- Presets: nothing to set, because the picture does not change.
+- Commits: the commit that adds this entry.
+
+### v3 haze: the sky composite reads the haze lookups
+The sky composite takes its fog from `rtx.atmosphere.hazeFogLightTable` and its wisps from `rtx.atmosphere.hazeRollNoiseTexture` while they are on, and two more options now take effect: `hazeSkyFogLut` looks the fog in front of the sky up in a table made once a frame, and `hazeCloudFogShortcut` gives a cloud far above the fog the sky's fog, so a pixel does not work it out twice.
+- The code sits in two composite variants, `composite_sky_provider_haze_lookups` and `composite_sky_provider_haze_lookups_cloud_fog`. A host that uses none of the four options compiles neither, and its composite is the same as before. When an option is turned on in the menu, its variant compiles in the background and no frame waits for it.
+- Ray traced surfaces and raster particles keep the full calculation. The table is within 0.5 % of it.
+- Options: `rtx.atmosphere.hazeSkyFogLut`, `hazeSkyFogLutSize` (512), `hazeSkyFogLutCheck` and `hazeCloudFogShortcut` take effect. All are off by default and in the developer menu under Atmosphere > Haze > Haze renderer > Speed and smoothness.
+- Presets: not set, for the reasons of the entry on the haze and cloud speed options below.
+- Measured on the Fallout 4 line, not on this trunk (NUMOS viewer, RTX 5080, 1920x1080, a busy card): the composite in dense fog 4.9 → 1.9 ms with the sky fog table and the shortcut, in haze 5.3 → 2.5 ms, and 3.0 → 1.9 ms in fog when the fog light table is on as well. The table's own pass takes about 0.1 ms.
+- Commits: the commit that adds this entry.
+
+### v3 haze: clean outlines, and lamp halos that follow the fog volumes
+The sky composite and the raster particles now give NUMOS's v3 haze the surfaces of each haze grid column and the list of fog volumes. The haze in front of posts, roofs and the horizon no longer runs about one grid cell onto the sky or the scenery beside it, and a lamp's halo is as thick as the fog around the lamp: a lamp in a dense fog volume glows, and one in a volume that clears the fog has no halo.
+- Only `rtx.atmosphere.hazeMode` v3 changes. Legacy already kept its outlines apart, and it has no fog volumes.
+- Cost: up to four small texture reads per pixel, and a pixel beside an outline reads the haze grid four times instead of once. Lamp halos check at most eight volumes per point, and none where no volume touches the grid block.
+- Raster particles take the halo in the volumes too. They keep reading all grid columns around them, because they float in front of the surfaces.
+- Options: none added. The existing `rtx.atmosphere.aerialPerspectiveUpsampleDepthTolerance` (0.1) now applies to v3 as well, 0 turns the outline part off, and it has a control in the developer menu under Atmosphere > Haze > Quality & scattering limits.
+- Presets: they do not set it. It is a small fixed cost, and without it the picture is wrong and not only coarser.
+- Commits: the commit that adds this entry.
+- Docs: [RasterParticles.md](../documentation/RasterParticles.md)
+
+### NUMOS: ways to make the v3 haze and the clouds cheaper, all off
+NUMOS 0ff98fd → e814549 brings the haze and cloud speed work of the Fallout 4 line onto this trunk, with this trunk's fog volumes, clear zone and Ground Level: Auto kept. Every new option is off, and the shaders of an option are compiled only once it is on, so a host that uses none of them compiles, stores and draws nothing for them.
+- Fog light: `hazeFogLightTable` works the fog's sky light out once a frame per height and looks it up.
+- Rolling fog: `hazeRollNoiseTexture` reads the wisps from a stored 16 MB pattern (the same kind of wisps, not the same ones). `hazeRollSkipThinFog` skips them where the fog is too thin to show them.
+- Sun and sky shadows in the haze: `hazeSunShadowMap` reads a shadow map traced over a few frames instead of one ray per haze cell. The map keeps its place in the world when the host moves its world origin. `hazeSkyVisibilityCellPixels` checks the sky on a coarser grid, and `hazeSkyVisibilityCellFilter` smooths it. `hazeFarSunHalfRays`, `hazeFarSunInterval` and `hazeSunRaysEveryFrame` trace fewer rays.
+- Work spread over frames: `hazeLitMediumInterval` and `aerialPerspectiveFarLutInterval`.
+- Smoother pictures from a coarse grid: `hazeSunPhasePerPixel` draws the sun's glow per pixel, `hazeNearJitter` and `aerialPerspectiveSunFilterRadius` soften the grid's steps, `aerialPerspectiveFroxelLinearDepthMeters` and `aerialPerspectiveFroxelMaxColumns` spread and limit the grid.
+- Clouds: `cloudMarchRate` 4 traces every other pixel, and `cloudMarchHalfAuto` lets Auto choose it. In clear weather the cloud passes stop without a change in the picture.
+- Until the shaders of an option are compiled in the background, the sky is drawn without it, with one log line. The Low sky quality level now has the cloud shaders it uses compiled ahead.
+- Default picture: Legacy haze is identical. In v3, lamp halos are worked out with fewer points (0.4 % mean difference at night, at most 3 steps of 255) and follow the wisp at the lamp in rolling fog (up to about 16 % inside the halo), the edges of fog volumes differ by at most 1 step because each haze slice takes the volume's mean, and gaps in rolling fog no longer brighten. The levels of the cloud shadow map are rebuilt in the order of how long they have waited, and the wider ones wait until the sun has turned up to 0.25° (`cloudShadowMapMaxLagDegrees`) instead of 0.1°, so distant cloud shadows follow a moving sun a little later.
+- Options: added, all under `rtx.atmosphere.`: `hazeFogLightTable`, `hazeFogLightTableCheck`, `hazeRollNoiseTexture`, `hazeRollSkipThinFog`, `hazeSkyFogLut`, `hazeSkyFogLutCheck`, `hazeCloudFogShortcut`, `hazeSunPhasePerPixel`, `hazeFarSunHalfRays`, `hazeSkyVisibilityCellFilter`, `cloudMarchHalfAuto` (default off), `hazeSunShadowMap`, `hazeSunShadowMapRayMeters`, `hazeSkyVisibilityCellPixels`, `hazeSkyVisibilitySlices`, `hazeNearJitter`, `aerialPerspectiveFroxelLinearDepthMeters`, `aerialPerspectiveFroxelMaxColumns`, `aerialPerspectiveSunFilterRadius` (default 0, off), `hazeLitMediumInterval`, `hazeFarSunInterval`, `aerialPerspectiveFarLutInterval` (default 1, every frame), `hazeSunRaysEveryFrame` (default on, as before), and the settings of single options `hazeSkyFogLutSize`, `hazeSunShadowMapResolution`, `hazeSunShadowMapFrames`, `hazeSunShadowMapSamples`. `cloudMarchRate` takes 4. In the developer menu under Atmosphere > Haze and Clouds, and Half in the user menu's Cloud Resolution.
+- Presets: the graphics presets set none of them. High, Medium and Low already lower Sky Quality Level, whose coarser haze grid (at Medium and Low a twentieth of the cells the numbers below were measured with) leaves these options almost nothing to save, and they already trace a quarter of the cloud pixels. The options are for hosts that raise the haze grid's resolution.
+- Measured on the Fallout 4 line, not on this trunk (NUMOS viewer, RTX 5080, 1920x1080, haze cells 6 px / 160 slices, in brackets 4 px / 256 slices): lighting the haze with `hazeFogLightTable` 1.6 → 0.5-0.6 ms (5.7-5.9 → 1.8-2.3), with `hazeRollNoiseTexture` 0.5-1.0 ms less (1.9-2.2), with `hazeLitMediumInterval` 2 0.13-0.28 ms less for 220 MB (0.60-1.02). Sun and sky checks with `hazeSunShadowMap` 0.74 → 0.55 ms (2.6 → 1.9). `aerialPerspectiveFarLutInterval` 2 to 4 saves 0.10-0.15 ms, but the distant air lags behind a very fast sunrise. `cloudMarchRate` 4 takes 46-54 % of the full rate's time (Overcast at 1280x720 3.87 → 1.80 ms). Clear weather 0.33 → 0 ms.
+- Commits: NUMOS ed4cc91, 5fdcfbd, 249f70f, e814549, and this commit.
+- Docs: NUMOS `docs/aerial-perspective-v2.md` and `docs/cloud-temporal-filter.md`, [RtxOptions.md](../RtxOptions.md)
+
+### Fix: distant fog is no longer black from high above
+Seen from far above the fog, about 2 km up in clear weather and 5 km up in fog, the distant fog turned black. The fog's thickness along a ray that goes down through more than about 87 fog scale heights overflowed. It is now worked out from the ray's denser end, so it stays finite at any height, and far fog samples from high up sit at the right depth. At normal camera heights the picture differs by at most one 8-bit level on a few dozen pixels (NUMOS viewer, ten scenes, measured on the Fallout 4 line).
+- Options: none.
+- Commits: NUMOS 0ff98fd (from 48518c5 on the Fallout 4 line; pass table regenerated), and this commit.
+- Docs: NUMOS `docs/aerial-perspective-v2.md`
+
+### NUMOS: a different sky each session
+Every session started the clouds' wind drift and evolution at zero, so each launch opened on the same clouds in the same places. The first frame now moves both to a random place within 200 km. Switching the option off returns the clouds to the fixed start, and switching it on picks a new place, so a test route can pin the sky after loading. A seed with clocks still sets the clouds' place, and a GPU device reset no longer moves the clouds back to the start. Replays: `tools/remix_replay/bench.py` pins the start by itself; other image comparisons pass `--set rtx.atmosphere.cloudRandomStart=False` (or set it in `rtx.conf`).
+- Options: added `rtx.atmosphere.cloudRandomStart` (default on: changes the clouds of every NUMOS game at each start; `rtx.atmosphere.cloudRandomStart = False` in a game's `rtx.conf`, or the default `false` in NUMOS `include/numos/settings_fields.inl`, restores the fixed start). In the user menu: Cloud Settings > New Clouds Each Session. It costs nothing, so no graphics preset sets it.
+- Commits: NUMOS d227161, 1cf43ec, 1458ed0 (from efa7bcb, 82f70b1, 3ef633f on the Fallout 4 line), and this commit.
+- Docs: `wiki/developers/testing.md`, "API recording and replay"
+
+### Fix: no bands or stripes on backlit cumulus flanks at a low sun
+At a low sun, sunlit cumulus flanks showed horizontal bands about 50-100 m apart and, after a first fix, faint stripes one shadow map slice apart: the far part of the sun path was read between two of the shadow map's stored depths, which lie over a kilometre apart at a low sun, and the gap to the next stored depth was marched with two taps. The map is now read at a stored depth and the gap is marched with evenly spaced taps every 0.2 km (1 to 16). Cloud render (NUMOS viewer, 1080p, 3 km altitude, median of 8 runs, measured on the Fallout 4 line): 2.79 to 3.10 ms at a 4-degree sun, unchanged at 45 degrees.
+- Options: none.
+- Commits: NUMOS 031c791, fddb73f, a4f899c (from 95b7c2d, 141953e on the Fallout 4 line; pass table regenerated), and this commit.
+
+### Fix: no square blocks in the clouds after an instant weather switch
+The weather-jump reset capped the cloud filter's history at 2 samples, so a pixel kept two thirds of the old sky per march, and at the quarter and sixteenth march rates a pixel not marched in a still view took nothing new: the old clouds stayed for a second or more as flat square patches. During a jump the history now counts at most half a sample and every pixel's fresh value counts as a full one. A gradual weather ease is unchanged.
+- Options: none (the `rtx.atmosphere.cloudWeatherJumpResetFrames` description follows).
+- Commits: NUMOS f33f054, a4f899c (from dbe9141 on the Fallout 4 line), and this commit.
+
+### Fix: the glow around the sun no longer lights clouds the sun does not reach
+The disk aureole dimmed the sunlight by the cloud along the view ray only, so thin gaps in a cloud deck far from the sun got bright, hard-edged, sun-coloured patches. It now follows the light from the sun to each point in the cloud and on to the camera, and takes the cloud's tint. The glow right at the sun behind a thin veil is about 10% dimmer.
+- Options: none.
+- Commits: NUMOS 5f84f3b, a4f899c (from c18a922 on the Fallout 4 line), and this commit.
+- Docs: NUMOS `docs/night-sky.md`, "Disk aureole"
+
+### NUMOS haze v3: lamp glow keeps its size on screen, and reaches 5 froxels by default
+With froxels smaller than the default 8 pixels, the per-pixel glow around lamps shrank with them and its hand-over to the froxels showed as a ring close around the lamp; at the old default of 3 froxels the ring showed at the default size too. Froxels smaller than 8 pixels now count as 8 for the glow's reach, and the reach is 5 froxels. Only haze v3 with lamps changes; the glow covers more pixels, so it costs somewhat more where many lamps are on screen (not measured on dev).
+- Options: default changed `rtx.atmosphere.hazeGlowWindowFroxels` 3 → 5 (`rtx.atmosphere.hazeGlowWindowFroxels = 3` in a game's `rtx.conf` restores the old reach at the default froxel size; the old reach with smaller froxels needs the NUMOS `src/renderer.cpp` line that scales `hazeGlowWindowFroxels` by `8 / froxel size` taken out).
+- Commits: NUMOS 930857e (from 68af8fe on the Fallout 4 line), and this commit.
+
+### Fix: NUMOS sky LUTs could re-bake every frame
+The sky LUT and voxel grid cache keys compared the whole C++ `AtmosphereArgs`, including 4 bytes of tail padding that C++ does not promise to zero or copy. Depending on the compiler's code, the keys then differed in every frame and the sky LUTs re-baked every frame (NUMOS's own `testSkyLutsStayCached` failed on dev's NUMOS pin). The keys now compare the struct up to its last member. Not measured in a game.
+- Options: none.
+- Commits: NUMOS 3698127 (new in this sync, not on the Fallout 4 line), and this commit.
+
 ## 2026-12-23
 
 ### Point instancers out of range cost nothing on the GPU

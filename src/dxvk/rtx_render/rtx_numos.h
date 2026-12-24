@@ -39,6 +39,9 @@ namespace dxvk {
 
   class RtxContext;
   class NumosGpu;
+  namespace numos_features {
+    enum class CompositeHaze : uint32_t;
+  }
 
   class RtxNumos : public CommonDeviceObject {
   public:
@@ -80,7 +83,7 @@ namespace dxvk {
     static bool hazeReplacesVolumetrics();
 
     // Registers every NUMOS pass the settings can dispatch for compilation while rtx.skyMode selects NUMOS
-    // (RtxInitializer's shader prewarm). Only the selected cloud render variant is registered.
+    // (RtxInitializer's shader prewarm). A pass of a feature that is off is registered when the feature is turned on.
     void prewarmShaders();
 
     void beginFrame(RtxContext& ctx, RaytraceArgs& constants);
@@ -90,6 +93,12 @@ namespace dxvk {
     // The composite's NUMOS inputs (composite_binding_indices.h) and its CompositeArgs sky fields.
     void bindCompositeResources(RtxContext& ctx, uint32_t& skyProviderActive, float& skyWorldUnitsPerKm,
                                 float& skyRadianceScale, uint32_t& skyHostSkyOverride, uint32_t& skyCloudsValid);
+
+    // The haze code this frame's sky composite runs with: the variant the settings ask for, or a stand-in until that is
+    // compiled (numos_features::compositeStandIn).
+    numos_features::CompositeHaze compositeHaze() const { return m_compositeHaze; }
+    // The variant the resolved settings ask for (CompositePass's shader prewarm).
+    static numos_features::CompositeHaze configuredCompositeHaze();
 
     // This frame's outputs, or null while NUMOS is not rendering.
     const numos::FrameOutputs* outputs() const;
@@ -111,9 +120,12 @@ namespace dxvk {
     void loadNightSky();
     // Whether the pass's pipeline has compiled. Never waits for the compile.
     bool pipelineReady(RtxContext& ctx, numos::PassId pass);
-    // Whether every pass NUMOS cannot render without has its pipeline compiled.
+    // Whether the composite's variant has its pipeline compiled. Asking queues it for compilation.
+    bool compositeReady(RtxContext& ctx, numos_features::CompositeHaze haze);
+    // Whether every pass NUMOS cannot render without, and the composite that draws it, have their pipelines compiled.
     bool corePipelinesReady(RtxContext& ctx);
-    // Switches off, in this frame's settings, the optional passes whose pipelines are still compiling.
+    // Switches off, in this frame's settings, the optional passes and features whose pipelines are still compiling, and
+    // chooses the composite's variant (compositeHaze).
     void holdBackUncompiledPasses(RtxContext& ctx, numos::Settings& settings);
     void syncLights(RtxContext& ctx, const numos::FrameOutputs& outputs);
     void dropLights();
@@ -135,6 +147,7 @@ namespace dxvk {
     uint32_t m_lastWorldChangeCount = 0;  // rtx.skyProvider.worldChangeCount last seen
     std::string m_lastGameStrike;         // the last __sky.lightningStrike value seen
     bool m_hostSkyOverride = false;
+    numos_features::CompositeHaze m_compositeHaze = {};
     bool m_postDepthDone = false;  // dispatchPostDepth ran since this frame's beginFrame
     bool m_argsCleared = false;    // the args buffer was zeroed once (it is read even while NUMOS is off)
   };
