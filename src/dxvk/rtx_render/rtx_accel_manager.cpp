@@ -2911,33 +2911,43 @@ namespace dxvk {
       return false;
     }
 
-    for (const RtInstance* instance : m_pointInstancers) {
-      m_droppedSurfaces.allCopies += instance->surface.instancesToObject->size();
-    }
-    // The distances only matter when not everything fits.
-    const bool needsDistance = m_droppedSurfaces.allCopies > m_pointInstancerSlotBudget;
     // The position dispatchPointInstancerCulling uses later in the frame.
     const Vector3 cameraPosition = cameraManager.getMainCamera().getPosition();
     const float camera[3] = { cameraPosition.x, cameraPosition.y, cameraPosition.z };
+    const auto distanceTo = [&](const RtInstance* instance, PointInstancerPlacement& placement) {
+      const auto& transforms = instance->surface.instancesToObject;
+      if (placement.boundsSource != transforms) {
+        placement.bounds = {};
+        for (const Matrix4& transform : *transforms) {
+          placement.bounds.add(transform[3].x, transform[3].y, transform[3].z);
+        }
+        placement.boundsSource = transforms;
+      }
+      return slot_ranges::minPlacementDistance(camera, instance->surface.objectToWorld, placement.bounds);
+    };
 
+    const bool skipFar = RtxPointInstancerSystem::skipsFarInstancers();
+    const float cullingRadius = RtxPointInstancerSystem::getCullingRadius();
     m_slotRequestScratch.clear();
     for (const RtInstance* instance : m_pointInstancers) {
       PointInstancerPlacement& placement = m_pointInstancerPlacements[instance];
-      const auto& transforms = instance->surface.instancesToObject;
       slot_ranges::SlotRequest request;
-      request.count = uint32_t(transforms->size());
+      request.count = uint32_t(instance->surface.instancesToObject->size());
       request.hadSlots = placement.slotCount != 0;
-      if (needsDistance) {
-        if (placement.boundsSource != transforms) {
-          placement.bounds = {};
-          for (const Matrix4& transform : *transforms) {
-            placement.bounds.add(transform[3].x, transform[3].y, transform[3].z);
-          }
-          placement.boundsSource = transforms;
-        }
-        request.distance = slot_ranges::minPlacementDistance(camera, instance->surface.objectToWorld, placement.bounds);
+      // The culling pass tests the origin of a placement, so the size of the mesh does not matter.
+      placement.outOfRange = skipFar && request.count != 0 && RtxPointInstancerSystem::isCullable(instance->surface.instancesFromHost) &&
+        slot_ranges::isOutOfRange(distanceTo(instance, placement), cullingRadius, placement.outOfRange);
+      if (placement.outOfRange) {
+        request.count = 0;
       }
+      m_droppedSurfaces.allCopies += request.count;
       m_slotRequestScratch.push_back(request);
+    }
+    // Which instancers are nearest only matters when not everything fits.
+    if (m_droppedSurfaces.allCopies > m_pointInstancerSlotBudget) {
+      for (size_t i = 0; i < m_pointInstancers.size(); ++i) {
+        m_slotRequestScratch[i].distance = distanceTo(m_pointInstancers[i], m_pointInstancerPlacements[m_pointInstancers[i]]);
+      }
     }
     slot_ranges::grantSlots(m_slotRequestScratch, m_pointInstancerSlotBudget);
 
@@ -2972,7 +2982,7 @@ namespace dxvk {
       return;
     }
     Logger::warn(str::format("[SurfaceLimit] A frame can have ", kMaxSurfaceCount, " surfaces, and this scene has more. Left out: ",
-      dropped.copies, " of ", dropped.allCopies, " point instancer copies (", dropped.instancers, " of ", dropped.allInstancers,
+      dropped.copies, " of ", dropped.allCopies, " point instancer copies in range (", dropped.instancers, " of ", dropped.allInstancers,
       " instancers entirely, the farthest ones) and ", dropped.ordinary, " other surfaces."));
   }
 

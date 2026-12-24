@@ -425,6 +425,53 @@ namespace {
     require(instancerSlotBudget(2097150, 2097150) == 0 && instancerSlotBudget(2097150, UINT32_MAX) == 0, "no budget left");
   }
 
+  void testFarInstancers(std::mt19937& rng) {
+    std::uniform_real_distribution<float> unit(-1.f, 1.f);
+    // A camera that wanders and jumps past a few instancers. The placements are tested as the culling shader does it.
+    for (uint32_t round = 0; round < 200; ++round) {
+      const float matrix[4][4] = { { 1.f + unit(rng), unit(rng), unit(rng), 0.f }, { unit(rng), 1.f + unit(rng), unit(rng), 0.f },
+                                   { unit(rng), unit(rng), 1.f + unit(rng), 0.f }, { unit(rng) * 1e5f, unit(rng) * 1e5f, unit(rng) * 1e3f, 1.f } };
+      std::vector<std::vector<float>> placements;
+      PlacementBounds bounds;
+      for (uint32_t i = 0, n = 1 + rng() % 50; i < n; ++i) {
+        placements.push_back({ unit(rng) * 2000.f, unit(rng) * 2000.f, unit(rng) * 200.f });
+        bounds.add(placements.back()[0], placements.back()[1], placements.back()[2]);
+      }
+      const float radius = 5000.f;
+      float camera[3] = { matrix[3][0], matrix[3][1], matrix[3][2] };
+      bool outOfRange = false;
+      for (uint32_t frame = 0; frame < 100; ++frame) {
+        const float step = rng() % 10 == 0 ? 20000.f : 500.f;
+        for (int axis = 0; axis < 3; ++axis) {
+          camera[axis] = rng() % 20 == 0 ? matrix[3][axis] : camera[axis] + unit(rng) * step;
+        }
+        const float distance = minPlacementDistance(camera, matrix, bounds);
+        const bool was = outOfRange;
+        outOfRange = isOutOfRange(distance, radius, was);
+        require(outOfRange == was || (outOfRange ? distance > radius * 1.09f : distance < radius * 1.06f), "far instancer hysteresis");
+        for (const std::vector<float>& p : placements) {
+          float distanceSq = 0.f;
+          for (int r = 0; r < 3; ++r) {
+            const float delta = matrix[0][r] * p[0] + matrix[1][r] * p[1] + matrix[2][r] * p[2] + matrix[3][r] - camera[r];
+            distanceSq += delta * delta;
+          }
+          require(!outOfRange || distanceSq > radius * radius, "a visible copy is left out");
+        }
+      }
+    }
+    require(!isOutOfRange(0.f, 0.f, false) && !isOutOfRange(1e30f, FLT_MAX, false), "radius limits");
+
+    // At the boundary a small movement back and forth changes nothing.
+    bool outOfRange = false;
+    uint32_t changes = 0;
+    for (uint32_t frame = 0; frame < 100; ++frame) {
+      const bool was = outOfRange;
+      outOfRange = isOutOfRange(5500.f + (frame % 2 ? 100.f : -100.f), 5000.f, was);
+      changes += was != outOfRange ? 1 : 0;
+    }
+    require(changes == 1, "a far instancer flickers at the boundary");
+  }
+
   void testPrefixSumLimit(std::mt19937& rng) {
     for (uint32_t round = 0; round < 2000; ++round) {
       const uint32_t limit = 1 + rng() % 400;
@@ -467,6 +514,7 @@ int main() {
     std::mt19937 rng(7);
     testPlacementDistance(rng);
     testSlotGrants(rng);
+    testFarInstancers(rng);
     testPrefixSumLimit(rng);
     testLargeInstancer();
   } catch (const std::exception& e) {

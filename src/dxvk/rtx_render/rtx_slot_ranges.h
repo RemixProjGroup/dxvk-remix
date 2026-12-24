@@ -646,6 +646,14 @@ namespace dxvk::slot_ranges {
     return float(std::max(0.0, std::sqrt(distanceSq) - error));
   }
 
+  // Whether an instancer whose nearest placement is at distance has nothing within radius. It leaves the frame a little
+  // farther out than it comes back, so one near the boundary does not change the layout every frame.
+  inline bool isOutOfRange(float distance, float radius, bool wasOutOfRange) {
+    constexpr float kLeaveFactor = 1.10f;
+    constexpr float kReturnFactor = 1.05f;
+    return distance > radius * (wasOutOfRange ? kReturnFactor : kLeaveFactor);
+  }
+
   // A point instancer that asks for surface slots.
   struct SlotRequest {
     uint32_t count = 0;

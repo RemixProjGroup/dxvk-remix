@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-23
 
+### Point instancers out of range cost nothing on the GPU
+The culling pass hides every copy of a point instancer beyond `rtx.pointInstancer.cullingRadius`, but each hidden copy still had a surface record, a material record and an acceleration structure entry, written again every frame. An instancer whose copies are all out of range is now left out as a whole. It leaves at 1.10 times the radius and returns at 1.05 times, decided with the camera position of the same frame, so the picture is the same also after a camera jump. Instancers from the Remix API are only left out with `rtx.pointInstancer.cullHostInstancers`.
+- Options: added `rtx.pointInstancer.skipFarInstancers` (default on).
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_slot_ranges.cpp`.
+
 ### Scenes with more than two million surfaces are safe
 A frame can have 2,097,150 surfaces, and every copy of a point instancer counts as one. Past that, surface numbers used to run over: ordinary objects placed after a large instancer took the number of another surface, or the one that means "none". Now ordinary objects come first, and the point instancers share what they leave. When not all fit, the farthest instancers are left out as a whole, and only an instancer that is too large on its own loses some of its copies. The log says how many copies are missing, and again when the number changes. The triangle numbers of the NEE cache stop at their own limit of 134 million instead of running over, so triangles past it are not cached as lights.
 - Options: none.

@@ -501,6 +501,7 @@ private:
   struct PointInstancerPlacement {
     std::shared_ptr<const std::vector<Matrix4>> boundsSource; // The placements the bounds were made from.
     slot_ranges::PlacementBounds bounds;
+    bool outOfRange = false; // All its placements are beyond the culling radius.
     uint32_t slotCount = 0; // 0 while it is left out of the frame.
   };
   std::unordered_map<const RtInstance*, PointInstancerPlacement> m_pointInstancerPlacements;
@@ -508,7 +509,8 @@ private:
   std::vector<RtInstance*> m_pointInstancers;
   std::vector<slot_ranges::SlotRequest> m_slotRequestScratch;
   uint32_t m_pointInstancerSlotBudget = 0;
-  // Decides how many slots each point instancer gets, so that the surface table stays within its limit.
+  // Decides how many slots each point instancer gets: none when the culling pass would hide all its copies, and otherwise
+  // as many as the limit of the surface table allows.
   // Returns true when that differs from the last call.
   bool planPointInstancers(const CameraManager& cameraManager);
   uint32_t getPointInstancerSlots(const RtInstance* instance) const;

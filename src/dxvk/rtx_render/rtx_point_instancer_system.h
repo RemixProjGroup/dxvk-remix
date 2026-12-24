@@ -116,6 +116,9 @@ namespace dxvk {
     static bool isEnabled()   { return enable(); }
     static float getCullingRadius()    { return cullingRadius(); }
     static float getFadeStartRadius()  { return fadeStartRadius(); }
+    // Whether the distance culling applies to an instancer of this origin.
+    static bool isCullable(bool fromHost) { return !fromHost || cullHostInstancers(); }
+    static bool skipsFarInstancers()   { return enable() && skipFarInstancers(); }
 
   private:
     void selfCheckUploads(uint32_t threadCount);
@@ -155,6 +158,11 @@ namespace dxvk {
       "Applies the distance culling above to instancing from the host through the Remix API (GPU-instanced draws) too, "
       "not only to USD PointInstancer replacements. Culled instances disappear from the primary view, reflections and "
       "shadows alike, and the TLAS time saved is small.");
+
+    RTX_OPTION("rtx.pointInstancer", bool, skipFarInstancers, true,
+      "Leaves a PointInstancer out of the scene while all of its instances are farther away than cullingRadius, instead of "
+      "culling them one by one. It saves GPU time and memory in large scenes, and leaves more room below the limit of about "
+      "two million surfaces per frame. The picture is the same.");
 
     RTX_OPTION("rtx.pointInstancer", bool, singleDispatch, true,
       "Culls all PointInstancer batches of a frame with one compute dispatch over a shared transform buffer and batch "

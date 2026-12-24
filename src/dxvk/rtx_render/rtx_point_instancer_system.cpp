@@ -69,6 +69,7 @@ namespace dxvk {
 
       RemixGui::DragFloat("Culling Radius", &cullingRadiusObject(), 10.f, fadeStartRadius(), 100000.f, "%.0f");
       RemixGui::DragFloat("Fade Start Radius", &fadeStartRadiusObject(), 10.f, 0.f, cullingRadius(), "%.0f");
+      RemixGui::Checkbox("Skip Far Instancers", &skipFarInstancersObject());
 
       ImGui::EndDisabled();
 
@@ -118,7 +119,6 @@ namespace dxvk {
     m_transforms.begin();
     m_threadBatches.begin();
 
-    const bool cullHost = cullHostInstancers();
     bool anyWind = false;
     uint32_t threadCount = 0;
     for (size_t i = 0; i < batchCount; ++i) {
@@ -148,7 +148,7 @@ namespace dxvk {
       gpu.firstThread          = threadCount;
       gpu.firstTransform       = firstTransform;
       gpu.writeSurfaceData     = isTwin ? 0u : 1u;
-      gpu.cullable             = (!batch.fromHost || cullHost) ? 1u : 0u;
+      gpu.cullable             = isCullable(batch.fromHost) ? 1u : 0u;
       gpu.windFlags            = batch.wind.has_value();
       anyWind |= batch.wind.has_value();
       m_batchScratch.push_back(gpu);
