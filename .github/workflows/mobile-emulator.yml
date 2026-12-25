@@ -1,0 +1,51 @@
+name: Mobile emulator
+on:
+  push:
+    branches: ['tmp/**-android-emulator']
+permissions:
+  contents: read
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules; sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -qq; sudo apt-get install -y -qq ninja-build patchelf glslang-tools > /dev/null
+          (yes || true) | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "system-images;android-34;google_apis;x86_64" emulator platform-tools > /dev/null
+          echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH; echo "$ANDROID_HOME/emulator" >> $GITHUB_PATH; ls -la /dev/kvm; nproc; free -g | head -2
+      - name: Software Vulkan driver for Android
+        run: python3 mobile/tests/emulator/get_driver.py lvp
+      - name: Library and app for the emulator
+        run: |
+          cd mobile; python3 tests/emulator/make_vulkan_shim.py src/shim.cpp src/runtime/renderer.cpp src/runtime/remix_api.cpp src/app_jni.cpp
+          sed -i 's/src\/app_jni.cpp/src\/app_jni.cpp src\/shim.cpp/; s/PRIVATE vulkan log dl/PRIVATE log dl/' CMakeLists.txt
+          cmake -S . -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release > /dev/null; cmake --build build --target RemixPlusMobile 2>&1 | tail -5
+          # The same app, with the emulator's processor type in the place of arm64
+          sed -i 's/"arm64-v8a"/"x86_64"/g' app/src/remixplus/mobile/app/*.java; sed -i 's/for abi in arm64-v8a armeabi-v7a/for abi in x86_64/' app/build_apk.sh; mkdir -p libs/x86_64; cp build/libRemixPlusMobile.so libs/x86_64/
+          export PATH="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1):$PATH" ANDROID_JAR="$(ls -d "$ANDROID_HOME"/platforms/android-[0-9]* | sort -V | tail -1)/android.jar"
+          app/build_apk.sh libs throwaway.p12 throwaway ../app.apk 2>&1 | tail -3
+      - name: Game
+        run: |
+          gh release view -R luanti-org/luanti --json tagName,assets -q '.tagName, .assets[].name'; gh release download -R luanti-org/luanti -p '*x86_64*.apk' -O luanti.apk; ls -la luanti.apk
+          git clone -q --depth 1 https://github.com/luanti-org/minetest_game; rm -rf minetest_game/.git; mkdir world; printf 'gameid = minetest\nbackend = sqlite3\nplayer_backend = sqlite3\nauth_backend = sqlite3\nworld_name = world\n' > world/world.mt; printf 'mg_name = v7\nseed = 42\n[end_of_params]\n' > world/map_meta.txt
+          printf 'menu_last_game = minetest\nmainmenu_last_selected_world = 1\nmaintab_LAST = local\ncreative_mode = true\nenable_damage = false\ntime_speed = 0\nworld_start_time = 12000\nviewing_range = 50\nenable_clouds = true\nenable_sound = false\nserver_announce = false\nenable_server = false\n' > minetest.conf
+      - name: Android
+        run: |
+          echo no | $ANDROID_HOME/cmdline-tools/latest/bin/avdmanager create avd -n t -k "system-images;android-34;google_apis;x86_64" -d pixel_5 --force > /dev/null
+          emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -memory 7000 -cores 4 > emulator.log 2>&1 &
+          timeout 400 adb wait-for-device; timeout 400 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
+          adb root; sleep 3; adb wait-for-device; adb shell 'setenforce 0; getenforce; wm size 540x1170; wm density 220; settings put global window_animation_scale 0; settings put system screen_off_timeout 1800000; input keyevent 82; getprop ro.hardware.egl'
+          adb push lvp /data/local/tmp/ | tail -1; adb shell chmod -R 755 /data/local/tmp/lvp
+          python3 mobile/tests/emulator/test_luanti.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: |
+            shots
+            emulator.log
