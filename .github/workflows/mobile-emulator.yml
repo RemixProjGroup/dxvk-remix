@@ -39,8 +39,9 @@ jobs:
         run: |
           mkdir -p $ANDROID_AVD_HOME; echo no | $ANDROID_HOME/cmdline-tools/latest/bin/avdmanager create avd -n t -k "system-images;android-34;google_apis;x86_64" -d pixel_5 --force > /dev/null
           emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -memory 7000 -cores 4 > emulator.log 2>&1 &
-          sleep 25; head -60 emulator.log; pgrep -f 'qemu|emulator' > /dev/null && ! grep -q 'Unknown AVD' emulator.log || { ls -la ~/.android/avd ~/.config/.android/avd 2>&1 | head; exit 1; }
+          sleep 25; grep -E 'ERROR|version' emulator.log || true; pgrep -f 'qemu|emulator' > /dev/null && ! grep -q 'Unknown AVD' emulator.log || { ls -la ~/.android/avd ~/.config/.android/avd 2>&1 | head; exit 1; }
           timeout 400 adb wait-for-device; timeout 400 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
           adb root; sleep 3; adb wait-for-device; adb shell 'setenforce 0; getenforce; wm size 540x1170; wm density 220; settings put global window_animation_scale 0; settings put system screen_off_timeout 1800000; input keyevent 82; getprop ro.hardware.egl'
           adb push lvp /data/local/tmp/ | tail -1; adb shell chmod -R 755 /data/local/tmp/lvp
+          sleep 45; adb shell 'settings put global hide_error_dialogs 1; settings put global anr_show_background 0; am force-stop com.google.android.apps.nexuslauncher'
           python3 mobile/tests/emulator/test_luanti.py
