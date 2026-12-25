@@ -30,10 +30,13 @@ Entry format:
 
 ## 2026-12-24
 
-### The radiance cache also answers behind leaves and fences
-The SHARC query refuses a surface that is closer to the previous one than the diagonal of a cache cell, because the two may share a cell. It measured only the last piece of the ray. A ray that passes through a hole in a leaf, a fence or another cutout, or through a portal, starts again there, so a surface shortly behind the cutout counted as too close however far the ray had come. The path then sampled a light and could trace another bounce where the cache had an answer. The test now takes the length of the whole ray, as the test for glossy rays beside it already did.
+### Bounce rays through leaves, fences and glass keep their whole length
+A bounce ray that passes through a hole in a cutout, a portal or a pane of glass starts again there, and three places took the length of its last piece for the distance to the surface that sent it out. They now share one length that runs on through all of these.
+- Light from glowing surfaces: a surface seen through leaves or glass counted almost in full on top of the direct sample of the same surface, up to twice its light, and as rare bright samples. Both now share the light as they do in the open.
+- The radiance cache (SHaRC): a surface shortly behind a cutout counted as too close to the previous one, so the cache was refused and the path sampled a light or traced on where the cache had an answer.
+- The denoiser (NRD) got the length of the last piece as the hit distance of the first bounce, so it filtered too little behind leaves.
 - Options: none.
-- Presets: nothing to set. Rays that meet no cutout or portal are judged as before, apart from the rounding of the stored length (half precision).
+- Presets: nothing to set. Rays that meet no cutout, portal or glass get the same result as before.
 - Not measured yet: how many more hits the cache answers in foliage (`cacheHit=` and `missClose=` in the `[SceneStats]` log line), and what that saves.
 - Commits: the commit that adds this entry.
 - Docs: [SharcRadianceCache.md](../documentation/SharcRadianceCache.md)

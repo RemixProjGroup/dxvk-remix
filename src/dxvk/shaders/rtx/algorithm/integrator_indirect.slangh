@@ -111,6 +111,7 @@ PathState pathStateCreateEmpty(GeometryFlags geometryFlags)
   pathState.skyGatherEligible = false;
   pathState.neeCacheSampled = false;
   pathState.segmentHitDistance = 0.0;
+  pathState.scatterDistance = 0.0;
 
   pathState.rayMask = OBJECT_MASK_ALL | (geometryFlags.objectMask & OBJECT_MASK_ALL_DYNAMIC);
 
@@ -410,10 +411,11 @@ void integratePathVertex(
   if (rayInteractionHasHit(rayInteraction))
   {
     pathState.accumulatedHitDistance += pathState.segmentHitDistance;
+    pathState.scatterDistance = pathState.scatterDistance + pathState.segmentHitDistance;
 
     if (pathState.bounceIteration == 1)
     {
-      pathState.firstBounceHitDistance = float16_t(min(float16Max, pathState.segmentHitDistance));
+      pathState.firstBounceHitDistance = float16_t(pathState.scatterDistance);
     }
   }
   else if (!pathState.continueResolving)
@@ -525,6 +527,7 @@ void integratePathVertex(
     pathState.mediumMaterialIndex = SURFACE_INDEX_INVALID;
     pathState.continuePath = true;
     pathState.neeCacheSampled = false;
+    pathState.scatterDistance = 0.0;
     
     if (cb.debugView == DEBUG_VIEW_RAYTRACED_RENDER_TARGET_INDIRECT
       && (!SHARC_UPDATE && TRUE_OR_CHECK_WHEN_NRC_ENABLED(pathState.isNrcQuery)))
@@ -575,12 +578,6 @@ void integratePathVertex(
   }
 #endif // SURFACE_MATERIAL_RESOLVE_TYPE_RAY_PORTAL
 
-  // Each resolve leg contributes to the length of the segment in flight. The call is guarded,
-  // because the inout copy-back of an empty call still emits a store.
-#if ENABLE_SHARC
-  sharcOnResolveLeg(pathState);
-#endif
-
   // Check if resolving should continue, and if a surface was hit
 
   if (pathState.continueResolving)
@@ -606,7 +603,7 @@ void integratePathVertex(
     float misWeight = 1.0;
     if (lightSelectionPDF > 0.0)
     {
-      misWeight = NEECacheUtils.calculateBRDFSampleMISWeight(surfaceInteraction, pathState.direction, pathState.segmentHitDistance, lightSelectionPDF, pathState.solidAnglePdf);
+      misWeight = NEECacheUtils.calculateBRDFSampleMISWeight(surfaceInteraction, pathState.direction, pathState.scatterDistance, lightSelectionPDF, pathState.solidAnglePdf);
     }
 
     const vec3 emissiveLightRadiance = emissiveLight * misWeight;
@@ -688,6 +685,7 @@ void integratePathVertex(
       {
         pathState.solidAnglePdf = solidAnglePdf;
         pathState.neeCacheSampled = false;
+        pathState.scatterDistance = 0.0;
       }
 
       // Classifies the lobe that generated this ray for skyIndirectRadianceScale. Only an opaque diffuse
@@ -1577,10 +1575,6 @@ void integrateIndirectPath(
     // This is done to easily account for the various cases the path vertex function may return on
     // which do not require path extension.
     pathState.continuePath = false;
-#if ENABLE_SHARC
-    sharcOnSegmentBegin(pathState);
-#endif
-
     pathState.decalEncountered = false;
 
     // Create a secondary Ray from the Path State
