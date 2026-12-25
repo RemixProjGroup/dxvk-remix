@@ -5,7 +5,8 @@
  *   mvp    ES 2: one uMVPMatrix, client-side arrays, triangle strips, a 16-bit texture
  * REMIX_DEMO_WINDOW=NAME adds a second thread with that name. It draws a small window with a context of its own in the middle of each frame,
  * like Android's RenderThread or a web view, and its object names are the same numbers as the game's.
- * REMIX_DEMO_CLOUDS=1 adds a see-through cloud layer to the unity and ubo scenes. */
+ * REMIX_DEMO_CLOUDS=1 adds a see-through cloud layer to the unity and ubo scenes.
+ * REMIX_DEMO_HAND=1 adds a box around the camera that culls both sides, as some games hide the player, and a hand with its own field of view. */
 #define _GNU_SOURCE
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
@@ -179,6 +180,11 @@ static int mvpScene(int frames, const char* out, EGLDisplay d, EGLSurface surf) 
     static const float tint[3][4] = { { 1, .25f, .2f, 1 }, { .2f, .8f, .3f, 1 }, { .25f, .4f, 1, 1 } }; glVertexAttribPointer(pos, 3, GL_FLOAT, GL_FALSE, sizeof(V), v[0].p); glVertexAttribPointer(uv, 2, GL_FLOAT, GL_FALSE, sizeof(V), v[0].t);
     otherWindow();
     for (int i = 0; i < 3; ++i) { glVertexAttrib4fv(col, tint[i]); Mat w = mul(translate(i * 1.8f - 1.8f, .5f + .2f * i, i * -.6f), mul(rotateY(i * .6f), scale(1, 1 + .4f * i, 1))), mvp = mul(vp, w); glUniformMatrix4fv(m, 1, GL_FALSE, mvp.m); glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, idx); }
+    if (getenv("REMIX_DEMO_HAND")) {
+      Mat body = mul(vp, translate(eye[0], eye[1], eye[2])), hand = mul(perspective(.6f, W / (float)H, .1f, 100), mul(translate(.35f, -.25f, -1.6f), scale(.25f, .25f, .25f))); static const float skin[4] = { .9f, .6f, .4f, 1 };
+      glVertexAttrib4fv(col, skin); glCullFace(GL_FRONT_AND_BACK); glUniformMatrix4fv(m, 1, GL_FALSE, body.m); glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, idx); glCullFace(GL_BACK);
+      glClear(GL_DEPTH_BUFFER_BIT); glUniformMatrix4fv(m, 1, GL_FALSE, hand.m); glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, idx);
+    }
     ui(); GLenum e = firstError(); if (e && !err) { err = e; printf("GL error 0x%X in frame %d\n", e, f); }
     if (f == frames - 1) save(out);
     eglSwapBuffers(d, surf);

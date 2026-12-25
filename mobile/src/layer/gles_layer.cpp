@@ -119,6 +119,7 @@ struct Context {
   GLint viewport[4] = {};
   GLuint overlayProgram = 0, copyProgram = 0, overlayTexture = 0, copyFbo = 0, copyTexture = 0; GLint copySrgb = -1; int overlayW = 0, overlayH = 0, copySize = 0;
   GLuint menuProgram = 0, menuFont = 0; GLint menuScale = -1; unsigned menuFontVersion = 0;
+  bool front = false; GLuint clearedFbo = 0;                          // the depth was cleared after 3D draws: a hand or weapon follows
   std::vector<std::pair<GLuint, GLsizeiptr>> captureBuffers; size_t captureUsed = 0;
   Context() { for (auto& c : current) { c[0] = c[1] = c[2] = 0; c[3] = 1; } }
 };
@@ -127,7 +128,7 @@ struct SceneMesh { remixapi_MeshHandle handle = nullptr; uint64_t used = 0; uint
 struct Capture { GLuint buffer; uint32_t count; std::vector<remixapi_HardcodedVertex> vertices; std::vector<uint32_t> indices; };
 struct Record {
   uint64_t mesh = 0; float clip[16], world[16], viewProj[16], view[16], proj[16], modelView[16]; bool hasWorld = false, hasViewProj = false, hasViewAndProj = false, hasModelView = false;
-  uint32_t triangles = 0; GLuint texture = 0, program = 0; Sampling sampling; float tint[4], st[4]; bool additive = false, blend = false, cutout = false, doubleSided = false, sky = false; GLenum src = GL_ONE, dst = GL_ZERO; int capture = -1;
+  uint32_t triangles = 0; GLuint texture = 0, program = 0; Sampling sampling; float tint[4], st[4]; bool additive = false, blend = false, cutout = false, doubleSided = false, sky = false, front = false; GLenum src = GL_ONE, dst = GL_ZERO; int capture = -1;
 };
 
 struct Config {
@@ -647,6 +648,17 @@ bool pickCamera(float* view, float* proj, float* viewProj, bool& cut) {
   return true;
 }
 
+// Puts an object that was drawn with another projection where it belongs in front of the scene's camera.
+bool handTransform(const Record& r, const float* viewProj, const float* view, const float* proj, float* world) {
+  if (r.hasViewProj && nearlyEqual(viewProj, r.viewProj)) return false;
+  float toCamera[16], projection[16]; double back[16];
+  if (r.hasModelView) { std::memcpy(toCamera, r.modelView, 64); std::memcpy(projection, r.proj, 64); } else if (!decompose(r.clip, toCamera, projection) || !isRigid(toCamera)) return false;
+  if (!invert(view, back) || proj[0] == 0 || proj[5] == 0) return false;
+  for (int i = 0; i < 4; ++i) { toCamera[i * 4] *= projection[0] / proj[0]; toCamera[i * 4 + 1] *= projection[5] / proj[5]; } // as large on the screen as the game draws it
+  for (int i = 0; i < 4; ++i) for (int j = 0; j < 4; ++j) { double s = 0; for (int k = 0; k < 4; ++k) s += double(toCamera[i * 4 + k]) * back[k * 4 + j]; world[i * 4 + j] = float(s); }
+  return true;
+}
+
 void submitScene(Context& c) {
   float view[16], proj[16], viewProj[16]; double inverse[16]; bool cut;
   g_tracedNow = 0;
@@ -660,7 +672,8 @@ void submitScene(Context& c) {
   if (!g_captures.empty()) GLR(glGetIntegerv)(GL_COPY_READ_BUFFER_BINDING, &copyRead);
   for (Record& r : g_records) {
     float world[16]; remixapi_MeshHandle mesh = nullptr; const bool sameCamera = r.hasViewProj && nearlyEqual(viewProj, r.viewProj);
-    if (r.hasViewProj && !sameCamera) { ++g_stats.otherCamera; became(r, kOtherCamera); continue; }
+    const bool hand = r.front && r.capture < 0 && handTransform(r, viewProj, view, proj, world); // drawn over the scene, often with a field of view of its own
+    if (!hand && r.hasViewProj && !sameCamera) { ++g_stats.otherCamera; became(r, kOtherCamera); continue; }
     if (r.capture >= 0) {
       Capture& cap = g_captures[size_t(r.capture)]; next_glBindBuffer(GL_COPY_READ_BUFFER, cap.buffer);
       auto* p = static_cast<const float*>(next_glMapBufferRange(GL_COPY_READ_BUFFER, 0, GLsizeiptr(cap.count) * 16, GL_MAP_READ_BIT)); if (!p) continue;
@@ -676,7 +689,8 @@ void submitScene(Context& c) {
       static const float I[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 }; std::memcpy(world, I, 64);
     } else {
       auto it = g_meshes.find(r.mesh); if (it == g_meshes.end()) continue; mesh = it->second.handle;
-      if (sameCamera && r.hasWorld) std::memcpy(world, r.world, 64);
+      if (hand) {}
+      else if (sameCamera && r.hasWorld) std::memcpy(world, r.world, 64);
       else if (!withoutCamera(r.clip, inverse, world)) { ++g_stats.otherCamera; became(r, kOtherCamera); continue; }
     }
     if (!mesh) continue;
@@ -851,7 +865,7 @@ void endFrame() {
     for (auto it = g_materials.begin(); it != g_materials.end();) if (it->second.second + keep < g_frame) { g_remix.DestroyMaterial(it->second.first); it = g_materials.erase(it); } else ++it;
     for (auto it = g_remixTextures.begin(); it != g_remixTextures.end();) if (it->second.second + keep * 4 < g_frame) { g_remix.DestroyTexture(it->second.first); it = g_remixTextures.erase(it); } else ++it;
   }
-  g_records.clear(); g_captures.clear(); c.captureUsed = 0;
+  g_records.clear(); g_captures.clear(); c.captureUsed = 0; c.front = false;
   g_injected = false; ++g_frame;
 }
 
@@ -918,6 +932,7 @@ bool onDraw(const DrawCall& d) {
     return true;
   }
   if (!c.colorMask || !ownsScene(c)) return true;                     // depth prepass, or another window's 3D
+  if (c.cull && c.cullFace == GL_FRONT_AND_BACK) return true;         // draws nothing: some games hide the player's own body this way
   if (c.drawFbo) { auto f = c.fbos.find(c.drawFbo); if (f != c.fbos.end() && !f->second.color) return true; } // shadow map
   if (d.mode != GL_TRIANGLES && d.mode != GL_TRIANGLE_STRIP && d.mode != GL_TRIANGLE_FAN) { ++g_stats.notTriangles; left(kNotTriangles); return true; }
   if (d.instances > 1) { ++g_stats.instanced; left(kInstanced); return true; }
@@ -925,6 +940,7 @@ bool onDraw(const DrawCall& d) {
 
   r.blend = c.blend && !(c.src == GL_ONE && c.dst == GL_ZERO); r.src = c.src; r.dst = c.dst; r.cutout = p.cutout; r.doubleSided = !c.cull; r.sky = g_config.autoSky && !c.depthMask && !r.blend;
   if (r.blend && c.dst == GL_ZERO) r.blend = false;
+  r.front = c.front && c.clearedFbo == c.drawFbo;
   const float one[4] = { 1, 1, 1, 1 }, unit[4] = { 1, 1, 0, 0 };
   std::memcpy(r.tint, one, 16); if (p.tint >= 0) { int n = p.uniforms[p.tint].type == GL_FLOAT_VEC3 ? 3 : 4; readFloats(p, p.tint, n, r.tint); }
   std::memcpy(r.st, unit, 16); if (p.st >= 0) readFloats(p, p.st, 4, r.st);
@@ -1104,6 +1120,7 @@ void hook_glDeleteFramebuffers(GLsizei n, const GLuint* f) { next_glDeleteFrameb
 void attach(GLenum t, GLenum a, bool on, GLuint texture) { Lock l(g_lock); Context& c = ctx(); if (a == GL_COLOR_ATTACHMENT0) c.fbos[t == GL_READ_FRAMEBUFFER ? c.readFbo : c.drawFbo] = { on, texture }; }
 void hook_glFramebufferTexture2D(GLenum t, GLenum a, GLenum tt, GLuint x, GLint lv) { next_glFramebufferTexture2D(t, a, tt, x, lv); attach(t, a, x != 0, tt == GL_TEXTURE_2D ? x : 0); }
 void hook_glFramebufferRenderbuffer(GLenum t, GLenum a, GLenum rt, GLuint r) { next_glFramebufferRenderbuffer(t, a, rt, r); attach(t, a, r != 0, 0); }
+void hook_glClear(GLbitfield m) { next_glClear(m); Lock l(g_lock); Context& c = ctx(); if ((m & GL_DEPTH_BUFFER_BIT) && !(m & GL_COLOR_BUFFER_BIT) && c.objects == g_scene && !g_records.empty()) { c.front = true; c.clearedFbo = c.drawFbo; } }
 void hook_glViewport(GLint x, GLint y, GLsizei w, GLsizei h) { next_glViewport(x, y, w, h); Lock l(g_lock); Context& c = ctx(); c.viewport[0] = x; c.viewport[1] = y; c.viewport[2] = w; c.viewport[3] = h; }
 void setCap(GLenum cap, bool on) { Lock l(g_lock); Context& c = ctx(); if (cap == GL_BLEND) c.blend = on; else if (cap == GL_DEPTH_TEST) c.depthTest = on; else if (cap == GL_CULL_FACE) c.cull = on; }
 void hook_glEnable(GLenum c) { next_glEnable(c); setCap(c, true); }
