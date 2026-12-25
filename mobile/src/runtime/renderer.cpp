@@ -413,8 +413,10 @@ void Renderer::destroyTexture(Texture* t) {
 
 void Renderer::finishFrame() {
   if (m_inFlight) {
-    VkResult r = vkWaitForFences(m_dev, 1, &m_fence, VK_TRUE, 4000000000ull);
-    if (r == VK_TIMEOUT) { logf("the GPU did not finish a frame in 4 s"); m_lost = true; vkDeviceWaitIdle(m_dev); }
+    // The first frames can include work that the driver put off, such as compiling shaders. A software driver is slow at everything.
+    const uint64_t seconds = m_props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU ? 600 : m_next < 8 ? 30 : 6;
+    VkResult r = vkWaitForFences(m_dev, 1, &m_fence, VK_TRUE, seconds * 1000000000ull);
+    if (r == VK_TIMEOUT) { logf("the GPU did not finish a frame in %u s", unsigned(seconds)); m_lost = true; vkDeviceWaitIdle(m_dev); }
     else if (!check(r, "vkWaitForFences")) m_lost = true;
     m_inFlight = false; m_done = m_pending;
     uint64_t ticks[2];
