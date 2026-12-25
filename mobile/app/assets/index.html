@@ -72,6 +72,8 @@ const box = (...content) => el('div.box', content);
 const buttons = (...content) => el('div.buttons', content);
 const size = bytes => bytes >= 1 << 30 ? (bytes / 2 ** 30).toFixed(1) + ' GB' : Math.max(1, Math.round(bytes / 2 ** 20)) + ' MB';
 const sameName = (a, b) => a.name.localeCompare(b.name);
+// Not anti-cheat: the game is only tied to its original copy from the Play Store.
+const playOnly = g => g.findings.length > 0 && g.findings.every(f => f.product.startsWith('Google Play'));
 const waiting = () => !!(state.busy || state.task);
 
 function icon(p) {
@@ -111,8 +113,8 @@ function draw() {
   }
   if (needed && !state.canInstall) out.push(box(el('h2', 'Allow installing games'), el('p.dim.small', 'Android needs your permission before this app can install a game.'), buttons(button('Open settings', () => act('allowInstalls'), true))));
 
-  const group = (title, status, note) => {
-    const list = games.filter(g => g.status === status).sort(sameName);
+  const group = (title, status, note, only) => {
+    const list = games.filter(g => g.status === status && (!only || only(g))).sort(sameName);
     if (!list.length) return;
     out.push(el('h2', `${title} (${list.length})`));
     if (note) out.push(el('p.dim.small', note));
@@ -121,7 +123,8 @@ function draw() {
   group('With Remix Plus', 'installed');
   if (state.gpuLacks) group('For a phone that can ray trace', 'ready', 'No known anti-cheat was found in these, but this phone cannot show Remix Plus.');
   else group('Can get Remix Plus', 'ready', 'No known anti-cheat was found in these. Tap one to install.');
-  group('Blocked: anti-cheat or tamper protection', 'blocked', 'Changing these could get your account banned, so they cannot be selected.');
+  group('Blocked: anti-cheat or tamper protection', 'blocked', 'Changing these could get your account banned, so they cannot be selected.', g => !playOnly(g));
+  group('Do not open when changed', 'blocked', 'Google Play protects these. A changed copy stops at "Get this game from Play", and installing it would delete your saves for nothing.', playOnly);
   group('Not supported', 'unsupported');
   if (state.kept?.length) {
     out.push(el('h2', 'Originals kept here'), el('p.dim.small', 'These games were uninstalled. Their original files are still in this app.'));
@@ -170,7 +173,9 @@ function openGame(p, update) {
   shown = p;
   const out = [el('h2', g.name, { id: 'sheet-title' }), el('p.dim.small', [g.version && 'Version ' + g.version, g.engine, size(g.bytes)].filter(Boolean).join(', '))];
   const points = (...lines) => el('ul', lines.filter(Boolean).map(l => el('li', l)));
-  if (g.status === 'blocked') {
+  if (g.status === 'blocked' && playOnly(g)) {
+    out.push(el('p', 'Google Play\'s protection lets only the original copy open, so Remix Plus cannot be put into this game.', { style: 'margin-top:14px' }), buttons(button('Close', close)));
+  } else if (g.status === 'blocked') {
     out.push(points(...g.findings.map(f => `${f.product}, found by: ${f.evidence}`)), el('p.dim', 'This game stays as it is.'), buttons(button('Close', close)));
   } else if (g.status === 'unsupported') {
     out.push(el('p', g.reason, { style: 'margin-top:14px' }), buttons(button('Close', close)));
