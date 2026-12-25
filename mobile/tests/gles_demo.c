@@ -181,7 +181,7 @@ static int mvpScene(int frames, const char* out, EGLDisplay d, EGLSurface surf) 
     otherWindow();
     for (int i = 0; i < 3; ++i) { glVertexAttrib4fv(col, tint[i]); Mat w = mul(translate(i * 1.8f - 1.8f, .5f + .2f * i, i * -.6f), mul(rotateY(i * .6f), scale(1, 1 + .4f * i, 1))), mvp = mul(vp, w); glUniformMatrix4fv(m, 1, GL_FALSE, mvp.m); glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, idx); }
     if (getenv("REMIX_DEMO_HAND")) {
-      Mat body = mul(vp, translate(eye[0], eye[1], eye[2])), hand = mul(perspective(.6f, W / (float)H, .1f, 100), mul(translate(.35f, -.25f, -1.6f), scale(.25f, .25f, .25f))); static const float skin[4] = { .9f, .6f, .4f, 1 };
+      Mat body = mul(vp, translate(eye[0], eye[1], eye[2])), hand = mul(perspective(.6f, W / (float)H, .01f, 10), mul(translate(.35f, -.25f, -1.6f), mul(rotateY(.7f), scale(.2f, .2f, .5f)))); static const float skin[4] = { .9f, .6f, .4f, 1 };
       glVertexAttrib4fv(col, skin); glCullFace(GL_FRONT_AND_BACK); glUniformMatrix4fv(m, 1, GL_FALSE, body.m); glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, idx); glCullFace(GL_BACK);
       glClear(GL_DEPTH_BUFFER_BIT); glUniformMatrix4fv(m, 1, GL_FALSE, hand.m); glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, idx);
     }

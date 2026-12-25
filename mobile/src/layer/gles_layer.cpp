@@ -649,13 +649,15 @@ bool pickCamera(float* view, float* proj, float* viewProj, bool& cut) {
 }
 
 // Puts an object that was drawn with another projection where it belongs in front of the scene's camera.
+// Clip space already says where each point shows on the screen and, in w, how far it is, so the draw's own camera does not matter.
 bool handTransform(const Record& r, const float* viewProj, const float* view, const float* proj, float* world) {
   if (r.hasViewProj && nearlyEqual(viewProj, r.viewProj)) return false;
-  float toCamera[16], projection[16]; double back[16];
-  if (r.hasModelView) { std::memcpy(toCamera, r.modelView, 64); std::memcpy(projection, r.proj, 64); } else if (!decompose(r.clip, toCamera, projection) || !isRigid(toCamera)) return false;
-  if (!invert(view, back) || proj[0] == 0 || proj[5] == 0) return false;
-  for (int i = 0; i < 4; ++i) { toCamera[i * 4] *= projection[0] / proj[0]; toCamera[i * 4 + 1] *= projection[5] / proj[5]; } // as large on the screen as the game draws it
-  for (int i = 0; i < 4; ++i) for (int j = 0; j < 4; ++j) { double s = 0; for (int k = 0; k < 4; ++k) s += double(toCamera[i * 4 + k]) * back[k * 4 + j]; world[i * 4 + j] = float(s); }
+  double back[16];
+  if (!invert(view, back) || proj[0] == 0 || proj[5] == 0 || proj[11] == 0 || r.clip[3] * r.clip[3] + r.clip[7] * r.clip[7] + r.clip[11] * r.clip[11] < 1e-24f) return false;
+  for (int i = 0; i < 4; ++i) {
+    const float* c = r.clip + i * 4; const double z = c[3] / proj[11], eye[4] = { (c[0] - proj[8] * z) / proj[0], (c[1] - proj[9] * z) / proj[5], z, i == 3 ? 1.0 : 0.0 };
+    for (int j = 0; j < 4; ++j) { double sum = 0; for (int k = 0; k < 4; ++k) sum += eye[k] * back[k * 4 + j]; world[i * 4 + j] = float(sum); }
+  }
   return true;
 }
 
