@@ -34,7 +34,8 @@ echo hello > "$t/none/assets/x"
 manifest m-plain 'android:versionName="1.2 ünï"' '<activity android:name=".Main"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>'
 manifest m-base '' '<meta-data android:name="com.android.graphics.injectLayers.enable" android:value="false"/><meta-data android:name="x" android:value="12"/>'
 manifest m-split 'split="config.arm64_v8a"' ''
-sample plain "$t/full"; sample base "$t/none"; sample split "$t/libs"
+manifest m-pairip '' '<activity android:name="com.pairip.licensecheck.LicenseActivity"/>'
+sample pairip "$t/none"; sample plain "$t/full"; sample base "$t/none"; sample split "$t/libs"
 
 mkdir "$t/classes"
 javac -nowarn -d "$t/classes" $(ls src/remixplus/mobile/app/{AntiCheat,GameFiles,ManifestEditor,ZipEditor,ApkSignature,Patcher}.java) test/PatcherTest.java

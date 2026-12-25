@@ -1,9 +1,17 @@
 # Devices for Remix Plus Mobile
 
-Last checked: December 24, 2026.
+Last checked: December 25, 2026.
 
 Remix Plus Mobile needs a graphics chip (GPU) with hardware ray tracing. The lists follow the chip makers' specifications and other people's tests.
-**No game has been run with Remix Plus Mobile on any of these devices yet.** The app checks the phone it runs on, and its result counts more than this page.
+The app checks the phone it runs on, and its result counts more than this page.
+
+## Seen running
+
+| Device | Chip | GPU | Result |
+|---|---|---|---|
+| Xiaomi Poco F7 Pro | Snapdragon 8 Gen 3 | Adreno 750 | Version 0.2 ray traced an OpenGL ES game, with errors in the picture: speckled clouds and missing parts. |
+
+This is a result from one tester. The devices below have not been tried with a game yet.
 
 ## Best evidence
 
@@ -50,6 +58,14 @@ Other phones with one of these chips should be the same:
 
 - **Dimensity 8300, 8400 and 8500:** ray tracing is optional in their Mali GPUs, and sources disagree. Check with the app.
 - **Galaxy S26 FE, Exynos 2500 and Exynos 2600 phones:** newer GPUs of the kind that worked, but no test of this feature was found.
+
+## Which games
+
+The device is half of it. The game has to draw with OpenGL ES, and it has to accept being changed.
+
+- **Games that draw with Vulkan do not change.** Unity picks Vulkan first since version 2021.2. The app asks Unity games for OpenGL ES, but a game can be built without it.
+- **Games with Google Play's automatic protection cannot run.** They show "Get this game from Play". The app blocks them since version 0.3.
+- **PC games in Winlator, GameHub or similar apps do not change.** Those apps draw with Vulkan.
 
 ## Before you buy
 

@@ -4,8 +4,10 @@ import java.io.File;
 import java.io.IOException;
 import java.util.Enumeration;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -22,6 +24,13 @@ public final class GameFiles {
   /** The build of the wrapper to use, arm64-v8a or armeabi-v7a. */
   public String wrapperAbi;
   public boolean hasWrapper;
+  /** Tells one build of the wrapper from another. */
+  public long wrapperCrc;
+  /** Runs games made for another system, and draws them with a Vulkan driver of its own. */
+  public boolean emulator;
+
+  /** CPU translators and graphics drivers that such apps carry. */
+  private static final Pattern EMULATOR = Pattern.compile("(wow)?box(64|86)[^/]*(\\.(so|tzst|zst|txz|xz|wcp|dll|zip))?|libfexcore.*|fexcore[^/]*\\.(tzst|zst|txz|xz|wcp|zip)|libadrenotools\\.so");
 
   private static final String[][] ENGINES = {
     { "libunity.so", "Unity" }, { "libUE4.so", "Unreal" }, { "libUnreal.so", "Unreal" }, { "libgodot_android.so", "Godot" }, { "libcocos2dcpp.so", "Cocos" }, { "libcocos2djs.so", "Cocos" }, { "libcocos.so", "Cocos" },
@@ -36,7 +45,10 @@ public final class GameFiles {
     for (int i = 0; i < apks.size(); i++) {
       try (ZipFile zip = new ZipFile(apks.get(i))) {
         for (Enumeration<? extends ZipEntry> e = zip.entries(); e.hasMoreElements();) {
-          String[] parts = e.nextElement().getName().split("/");
+          ZipEntry entry = e.nextElement();
+          String lower = entry.getName().toLowerCase(Locale.ROOT);
+          g.emulator |= EMULATOR.matcher(lower.substring(lower.lastIndexOf('/') + 1)).matches() && !lower.startsWith("res/") && !lower.matches(".*\\.(png|jpe?g|webp|json|xml|txt|ogg|mp3|wav)");
+          String[] parts = entry.getName().split("/");
           if (parts.length != 3 || !parts[0].equals("lib") || !parts[2].endsWith(".so")) {
             continue;
           }
@@ -54,6 +66,7 @@ public final class GameFiles {
           }
           if (parts[2].equals(LIBRARY)) {
             g.hasWrapper = true;
+            g.wrapperCrc = entry.getCrc();
           }
           for (String[] engine : ENGINES) {
             if (g.engine.isEmpty() && parts[2].equals(engine[0])) {

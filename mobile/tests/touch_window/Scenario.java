@@ -5,6 +5,7 @@ import android.view.*;
 public final class Scenario {
   static native void region(boolean visible, float x0, float y0, float x1, float y1);
   static native float[] lastTouch();      // action, x, y, count
+  static native void report(String text);
   static native float[] lastDisplay();    // dp, left, top, right, bottom
   static final FakeWindows windows = FakeWindows.get();
   static int failures;
@@ -32,6 +33,13 @@ public final class Scenario {
     View old = catcher(); game.token = null; windows.views.remove(game); Handler.round(); check(!windows.views.contains(old), "leaves with the game's window");
     for (View v : windows.views) v.token = null; windows.views.clear(); View splash = window(1, 0, 0, 1080, 2400); Handler.round(); View first = catcher(); View next = window(1, 0, 0, 1080, 2400); Handler.round(); check(first != null && catcher() != null && ((WindowManager.LayoutParams) catcher().params).token == next.token, "moves to the new window after a splash screen or a rotation");
     check(Handler.queue.size() == 1, "one timer");
+
+    // The app's PendingIntent arrives with the first screen, whose window is gone by the time the game draws.
+    windows.views.clear(); android.app.Activity launcher = new android.app.Activity(); android.app.PendingIntent toApp = new android.app.PendingIntent(); launcher.intent = new android.content.Intent(); launcher.intent.extras.put("remixplus.report", toApp);
+    android.content.ContextWrapper decor = new android.content.ContextWrapper(); decor.base = new Context(); ViewGroup intro = new ViewGroup(decor) { }; intro.w = 2400; intro.h = 1080; intro.token = new android.os.IBinder() { }; intro.params = new WindowManager.LayoutParams(2400, 1080, 1, 0, 0); View content = new View(launcher); intro.children.add(content); windows.views.add(intro);
+    report("no-opengl\nx"); for (int i = 0; i < 4; i++) Handler.round(); windows.views.clear(); ViewGroup late = (ViewGroup) window(1, 0, 0, 2400, 1080); View picture = new SurfaceView(new Context()); picture.w = 2400; picture.h = 1080; late.children.add(picture);
+    for (int i = 0; i < 60; i++) Handler.round(); check(toApp.sent.size() == 1 && toApp.sent.get(0).startsWith("no-opengl"), "the report reaches the app after the launcher screen is gone"); check(android.widget.Toast.shown.isEmpty(), "gives a loading screen time");
+    for (int i = 0; i < 700; i++) Handler.round(); check(android.widget.Toast.shown.size() == 1 && android.widget.Toast.shown.get(0).contains("Vulkan"), "says once in the game that it does not draw with OpenGL"); check(toApp.sent.size() > 5, "keeps reporting");
     return failures;
   }
 }

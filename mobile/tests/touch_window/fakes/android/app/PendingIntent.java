@@ -1,0 +1,1 @@
+package android.app; public class PendingIntent { public final java.util.List<String> sent = new java.util.ArrayList<>(); public void send(android.content.Context c, int code, android.content.Intent fill) { sent.add((String) fill.extras.get("report")); } }

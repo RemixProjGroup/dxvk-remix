@@ -42,11 +42,14 @@ public class FlowTest {
     pm.put("com.mail", "Mail", 0, 4, PatcherSamples.zip(new File(t, "f2.zip"), "classes.dex"));
     pm.put("com.untagged", "Untagged", 0, -1, PatcherSamples.zip(new File(t, "f3.zip"), "lib/arm64-v8a/libgodot_android.so"));
     pm.put("com.valvesoftware.steamlink", "Steam Link", 0, 0, PatcherSamples.zip(new File(t, "f4.zip"), "lib/arm64-v8a/libSDL2.so"));
+    pm.put("com.winpc", "PC games", 0, 0, PatcherSamples.zip(new File(t, "f5.zip"), "assets/box64/box64-0.3.7.tzst"));
+    pm.put("com.textbox", "Text", 0, 0, PatcherSamples.zip(new File(t, "f6.zip"), "assets/ui/box64.png", "assets/ui/textbox64.dat", "lib/arm64-v8a/libgdx.so"));
     pm.put("com.gone", "Unreadable", 0, 0, new File(t, "nothing.apk"));
     pm.put("com.android.game", "Preloaded", ApplicationInfo.FLAG_SYSTEM, 0, base);
     app = App.get(new Context()); app.show(screen); app.resumed(); settle();
     check(status("com.maze").equals("ready") && status("com.untagged").equals("ready"), "finds games, also one that does not say it is a game");
     check(status("com.mail").equals("none") && status("com.android.game").equals("none"), "leaves other apps and system apps out");
+    check(status("com.winpc").equals("unsupported") && status("com.textbox").equals("ready"), "knows an app that runs PC games from one with a file called box64.png");
     check(status("com.arena").equals("blocked") && status("com.gone").equals("unsupported"), "blocks anti-cheat and anything it cannot read");
 
     app.install("com.maze"); settle();
@@ -80,6 +83,20 @@ public class FlowTest {
     check(!opened().startsWith("launch") && state().getString("message").contains("setup"), "does not start without the permission");
     Settings.allowed = true; app.play("com.maze", true); Thread.sleep(700); settle();
     check(opened().equals("launch com.maze") && "-force-gles".equals(screen.opened.get(screen.opened.size() - 1).extras.get("unity")) && "com.maze".equals(Settings.values.get("gpu_debug_app")) && "libRemixPlusMobile.so".equals(Settings.values.get("gpu_debug_layers_gles")) && "1".equals(Settings.values.get("enable_gpu_debug_layers")), "starts with the wrapper turned on for this game");
+
+    android.content.Intent start = screen.opened.get(screen.opened.size() - 1).extras.get("remixplus.report") instanceof android.app.PendingIntent ? ((android.app.PendingIntent) screen.opened.get(screen.opened.size() - 1).extras.get("remixplus.report")).intent : null;
+    check(start != null && game("com.maze").getString("report").isEmpty() && game("com.maze").getLong("played") > 0, "the game gets a way to report back");
+    new ReportReceiver().onReceive(new Context(), start.putExtra("report", "traced\nframes: 9")); settle();
+    check(game("com.maze").getString("report").startsWith("traced") && app.reportFor("com.maze").contains("Test Phone, Android 14") && app.reportFor("com.maze").contains("frames: 9"), "the report shows up with the game and can be copied");
+
+    check(!game("com.maze").getBoolean("old"), "a copy with this app's wrapper is current");
+    PatcherSamples.zip(new File(Context.files, "self.apk"), "lib/arm64-v8a/libRemixPlusMobile.so=newer arm64 library", "lib/armeabi-v7a/libRemixPlusMobile.so=newer arm library");
+    check(game("com.maze").getBoolean("old"), "an older wrapper is noticed");
+    app.update("com.maze", "Maze"); settle(); s = pm.installer.last; int uninstalls = 0; for (android.content.Intent i : screen.opened) { uninstalls += "uninstall".equals(i.action) ? 1 : 0; }
+    check(pm.all.containsKey("com.maze") && s.files.size() == 2 && !state().isNull("task"), "an update is installed over the game");
+    app.resumed(); settle(); check(!state().isNull("task"), "an unanswered update stays open"); app.cancel(); check(state().isNull("task") && status("com.maze").equals("installed") && game("com.maze").getBoolean("original"), "cancelling an update keeps the game and the original");
+    app.update("com.maze", "Maze"); settle(); pm.installer.last.allow(new File(t, "i4")); settle(); int after = 0; for (android.content.Intent i : screen.opened) { after += "uninstall".equals(i.action) ? 1 : 0; }
+    check(status("com.maze").equals("installed") && !game("com.maze").getBoolean("old") && after == uninstalls && state().isNull("task") && new File(app(), "originals/com.maze/base.apk").isFile(), "updated without uninstalling: " + state().getString("message"));
 
     app.restore("com.maze", "Maze"); settle(); check(opened().equals("uninstall"), "restore asks to uninstall first");
     pm.all.remove("com.maze"); app.uninstallAnswered(); settle(); s = pm.installer.last;

@@ -2,10 +2,16 @@
  * usage: gles_demo unity|ubo|mvp FRAMES OUT.ppm
  *   unity  ES 3: Unity's uniform names, texture tiling, shadow pass, post-processing pass, skinned mesh, cutout, additive glow, sky, UI
  *   ubo    the same scene with the matrices in a uniform buffer written through glMapBufferRange
- *   mvp    ES 2: one uMVPMatrix, client-side arrays, triangle strips, a 16-bit texture */
+ *   mvp    ES 2: one uMVPMatrix, client-side arrays, triangle strips, a 16-bit texture
+ * REMIX_DEMO_WINDOW=NAME adds a second thread with that name. It draws a small window with a context of its own in the middle of each frame,
+ * like Android's RenderThread or a web view, and its object names are the same numbers as the game's.
+ * REMIX_DEMO_CLOUDS=1 adds a see-through cloud layer to the unity and ubo scenes. */
+#define _GNU_SOURCE
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 #include <math.h>
+#include <pthread.h>
+#include <semaphore.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,6 +51,7 @@ static GLuint texture(int size, int kind) {
     if (kind == 1) { int e = x % 32 < 2 || y % 16 < 2 || ((y / 16) & 1 && (x + 16) % 32 < 2); c[0] = e ? 180 : 170; c[1] = e ? 170 : 70; c[2] = e ? 160 : 45; c[3] = 255; } /* bricks */
     if (kind == 2) { int bar = x % 16 < 5 || y % 16 < 5; c[0] = 60; c[1] = 140; c[2] = 60; c[3] = bar ? 255 : 0; }         /* fence */
     if (kind == 3) { float g = r < 1 ? 1 - r : 0; c[0] = (unsigned char)(255 * g); c[1] = (unsigned char)(160 * g); c[2] = (unsigned char)(50 * g); c[3] = 255; } /* glow */
+    if (kind == 5) { float a = sinf(x * .35f) * sinf(y * .3f + x * .1f); c[0] = c[1] = c[2] = 255; c[3] = (unsigned char)(a > 0 ? 230 * a : 0); } /* clouds */
     if (kind == 4) { c[0] = (unsigned char)(90 + y * 90 / size); c[1] = (unsigned char)(130 + y * 70 / size); c[2] = 225; c[3] = 255; } } /* sky */
   GLuint t; glGenTextures(1, &t); glBindTexture(GL_TEXTURE_2D, t); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, p); glGenerateMipmap(GL_TEXTURE_2D); free(p); return t;
 }
@@ -52,6 +59,26 @@ static void save(const char* path) {
   unsigned char* px = malloc((size_t)(W * H * 4)); glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px); FILE* f = fopen(path, "wb"); fprintf(f, "P6 %d %d 255\n", W, H);
   for (int y = H - 1; y >= 0; --y) for (int x = 0; x < W; ++x) fwrite(px + (y * W + x) * 4, 1, 3, f); fclose(f); free(px);
 }
+/* The second window. It exits with an error if anything but its own drawing shows up in it. */
+static struct { EGLDisplay d; EGLConfig cfg; sem_t go, done; int on, stop, bad; pthread_t thread; } win;
+static void* windowThread(void* unused) {
+  (void)unused; EGLint pa[] = { EGL_WIDTH, 132, EGL_HEIGHT, 216, EGL_NONE }, xa[] = { EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE }; eglBindAPI(EGL_OPENGL_ES_API);
+  EGLSurface s = eglCreatePbufferSurface(win.d, win.cfg, pa); EGLContext c = eglCreateContext(win.d, win.cfg, EGL_NO_CONTEXT, xa); if (!eglMakeCurrent(win.d, s, s, c)) win.bad = 1;
+  GLuint p[3]; for (int i = 0; i < 3; ++i) p[i] = program("attribute vec2 position; uniform mat4 view; void main() { gl_Position = view * vec4(position, 0.0, 1.0); }", "precision mediump float; void main() { gl_FragColor = vec4(0.2, 0.4, 0.6, 1.0); }");
+  GLuint names[40]; unsigned char junk[4096]; for (int i = 0; i < 4096; ++i) junk[i] = (unsigned char)(i * 73);
+  for (;;) {
+    sem_wait(&win.go); if (win.stop) break;
+    glGenBuffers(40, names); for (int i = 0; i < 40; ++i) { glBindBuffer(GL_ARRAY_BUFFER, names[i]); glBufferData(GL_ARRAY_BUFFER, 4096, junk, GL_STREAM_DRAW); } glDeleteBuffers(40, names);
+    glGenTextures(20, names); for (int i = 0; i < 20; ++i) { glBindTexture(GL_TEXTURE_2D, names[i]); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 16, 16, 0, GL_RGBA, GL_UNSIGNED_BYTE, junk); } glDeleteTextures(20, names);
+    glBindBuffer(GL_ARRAY_BUFFER, 0); glViewport(0, 0, 132, 216); glDisable(GL_DEPTH_TEST); static const float q[] = { -1, -1, 1, -1, -1, 1, 1, 1 }; Mat view = perspective(1, 1, 1, 9); view.m[0] = view.m[5] = 9; view.m[14] = 0; view.m[15] = 1;
+    glUseProgram(p[0]); GLint at = glGetAttribLocation(p[0], "position"); glEnableVertexAttribArray((GLuint)at); glVertexAttribPointer((GLuint)at, 2, GL_FLOAT, GL_FALSE, 0, q); glUniformMatrix4fv(glGetUniformLocation(p[0], "view"), 1, GL_FALSE, view.m); glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    eglSwapBuffers(win.d, s);
+    static unsigned char px[132 * 216 * 4]; glReadPixels(0, 0, 132, 216, GL_RGBA, GL_UNSIGNED_BYTE, px); int other = 0; for (int i = 0; i < 132 * 216; ++i) other += abs(px[i * 4] - 51) + abs(px[i * 4 + 1] - 102) + abs(px[i * 4 + 2] - 153) > 6; if (other > win.bad) win.bad = other;
+    sem_post(&win.done);
+  }
+  eglMakeCurrent(win.d, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT); eglDestroyContext(win.d, c); eglDestroySurface(win.d, s); return NULL;
+}
+static void otherWindow(void) { if (win.on) { sem_post(&win.go); sem_wait(&win.done); } }
 static GLenum firstError(void) { GLenum e = glGetError(); while (e && glGetError()) {} return e; }
 
 static const char* kUiVs = "attribute vec2 a; uniform vec4 rect; void main() { gl_Position = vec4(rect.xy + a * rect.zw, 0.0, 1.0); }";
@@ -106,7 +133,7 @@ static int unityScene(int frames, const char* out, EGLDisplay d, EGLSurface surf
   GLuint skin = program(kSkinVs, kLitFs), svao, sb[2]; glGenVertexArrays(1, &svao); glBindVertexArray(svao); glGenBuffers(2, sb); glBindBuffer(GL_ARRAY_BUFFER, sb[0]); glBufferData(GL_ARRAY_BUFFER, sizeof tube, tube, GL_STATIC_DRAW); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, sb[1]); glBufferData(GL_ELEMENT_ARRAY_BUFFER, tn * 2, tubeIdx, GL_STATIC_DRAW);
   { static const char* names[4] = { "in_POSITION0", "in_NORMAL0", "in_TEXCOORD0", "in_BLENDWEIGHT0" }; static const int at[4] = { 0, 12, 24, 32 }, size[4] = { 3, 3, 2, 1 }; for (int k = 0; k < 4; ++k) { GLint l = glGetAttribLocation(skin, names[k]); if (l >= 0) { glEnableVertexAttribArray((GLuint)l); glVertexAttribPointer((GLuint)l, size[k], GL_FLOAT, GL_FALSE, 36, (void*)(size_t)at[k]); } } }
 
-  GLuint tiles = texture(128, 0), bricks = texture(128, 1), fence = texture(128, 2), glow = texture(64, 3), sky = texture(64, 4);
+  GLuint tiles = texture(128, 0), bricks = texture(128, 1), fence = texture(128, 2), glow = texture(64, 3), sky = texture(64, 4), clouds = texture(128, 5);
   GLuint scene, color, depth, shadow, shadowTex; glGenFramebuffers(1, &scene); glBindFramebuffer(GL_FRAMEBUFFER, scene); glGenTextures(1, &color); glBindTexture(GL_TEXTURE_2D, color); glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, W, H); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, color, 0);
   glGenRenderbuffers(1, &depth); glBindRenderbuffer(GL_RENDERBUFFER, depth); glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, W, H); glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, depth);
   glGenFramebuffers(1, &shadow); glBindFramebuffer(GL_FRAMEBUFFER, shadow); glGenTextures(1, &shadowTex); glBindTexture(GL_TEXTURE_2D, shadowTex); glTexStorage2D(GL_TEXTURE_2D, 1, GL_DEPTH_COMPONENT24, 256, 256); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, shadowTex, 0);
@@ -122,10 +149,13 @@ static int unityScene(int frames, const char* out, EGLDisplay d, EGLSurface surf
     glBindFramebuffer(GL_FRAMEBUFFER, scene); glViewport(0, 0, W, H); glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glDisable(GL_CULL_FACE); glDepthMask(GL_FALSE); glBindTexture(GL_TEXTURE_2D, sky); set(&unlit, mul(translate(eye[0], eye[1], eye[2]), scale(100, 100, 100)), vp, 1, 1, 1, 1, 1); glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, 0); glDepthMask(GL_TRUE); glEnable(GL_CULL_FACE);
     glBindTexture(GL_TEXTURE_2D, tiles); set(&lit, mul(translate(0, -.1f, 0), scale(14, .2f, 14)), vp, 3, 1, 1, 1, 1); glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, 0);
+    otherWindow();
     glBindTexture(GL_TEXTURE_2D, bricks); for (int i = 0; i < 3; ++i) { set(&lit, cubes[i], vp, i == 2 ? 2 : 1, i == 1 ? .4f : 1, i == 1 ? .7f : 1, 1, 1); glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, 0); }
     glDisable(GL_CULL_FACE); glBindTexture(GL_TEXTURE_2D, fence); set(&cut, mul(translate(2.9f, .7f, .6f), mul(rotateY(1.0f), scale(2.4f, 1.4f, .02f))), vp, 1, 1, 1, 1, 1); glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, 0);
     glBindVertexArray(svao); glBindTexture(GL_TEXTURE_2D, tiles); glUseProgram(skin); Mat bones[2] = { identity(), identity() }; float bend = .9f; bones[1].m[0] = cosf(bend); bones[1].m[1] = sinf(bend); bones[1].m[4] = -sinf(bend); bones[1].m[5] = cosf(bend); Mat sw = translate(-.2f, 0, 2.6f);
     glUniformMatrix4fv(glGetUniformLocation(skin, "bones"), 2, GL_FALSE, bones[0].m); glUniformMatrix4fv(glGetUniformLocation(skin, "unity_ObjectToWorld"), 1, GL_FALSE, sw.m); glUniformMatrix4fv(glGetUniformLocation(skin, "unity_MatrixVP"), 1, GL_FALSE, vp.m); glUniform4f(glGetUniformLocation(skin, "_Color"), 1, .55f, .25f, 1); glDrawElements(GL_TRIANGLES, tn, GL_UNSIGNED_SHORT, 0);
+    if (getenv("REMIX_DEMO_CLOUDS")) { glBindVertexArray(vao); glDisable(GL_CULL_FACE); glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); glBindTexture(GL_TEXTURE_2D, clouds);
+      set(&unlit, mul(translate(0, 12, 0), scale(160, .01f, 160)), vp, 4, 1, 1, 1, .9f); glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, (void*)(size_t)24); glDisable(GL_BLEND); glEnable(GL_CULL_FACE); }
     glBindVertexArray(vao); glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE); glDepthMask(GL_FALSE); glBindTexture(GL_TEXTURE_2D, glow); set(&unlit, mul(translate(-1.6f, 2.2f, 0), mul(rotateY(a), scale(1.4f, 1.4f, .01f))), vp, 1, 1, 1, 1, 1); glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, 0); glDepthMask(GL_TRUE); glDisable(GL_BLEND); glEnable(GL_CULL_FACE);
     glBindFramebuffer(GL_FRAMEBUFFER, 0); glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glUseProgram(post); glBindTexture(GL_TEXTURE_2D, color); glBindVertexArray(emptyVao); glDrawArrays(GL_TRIANGLES, 0, 3); glEnable(GL_DEPTH_TEST);
     glBindVertexArray(0); ui(); glEnable(GL_CULL_FACE); GLenum e = firstError(); if (e && !err) { err = e; printf("GL error 0x%X in frame %d\n", e, f); }
@@ -147,6 +177,7 @@ static int mvpScene(int frames, const char* out, EGLDisplay d, EGLSurface surf) 
     glEnableVertexAttribArray(pos); glEnableVertexAttribArray(uv); glDisableVertexAttribArray(col); glVertexAttrib4f(col, 1, 1, 1, 1);
     glVertexAttribPointer(pos, 3, GL_FLOAT, GL_FALSE, 12, floorV); glVertexAttribPointer(uv, 2, GL_FLOAT, GL_FALSE, 8, floorT); glUniformMatrix4fv(m, 1, GL_FALSE, vp.m); glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     static const float tint[3][4] = { { 1, .25f, .2f, 1 }, { .2f, .8f, .3f, 1 }, { .25f, .4f, 1, 1 } }; glVertexAttribPointer(pos, 3, GL_FLOAT, GL_FALSE, sizeof(V), v[0].p); glVertexAttribPointer(uv, 2, GL_FLOAT, GL_FALSE, sizeof(V), v[0].t);
+    otherWindow();
     for (int i = 0; i < 3; ++i) { glVertexAttrib4fv(col, tint[i]); Mat w = mul(translate(i * 1.8f - 1.8f, .5f + .2f * i, i * -.6f), mul(rotateY(i * .6f), scale(1, 1 + .4f * i, 1))), mvp = mul(vp, w); glUniformMatrix4fv(m, 1, GL_FALSE, mvp.m); glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, idx); }
     ui(); GLenum e = firstError(); if (e && !err) { err = e; printf("GL error 0x%X in frame %d\n", e, f); }
     if (f == frames - 1) save(out);
@@ -163,6 +194,8 @@ int main(int argc, char** argv) {
   EGLint ca[] = { EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, es2 ? EGL_OPENGL_ES2_BIT : EGL_OPENGL_ES3_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_DEPTH_SIZE, 24, EGL_NONE }; EGLConfig cfg; EGLint n = 0; eglChooseConfig(d, ca, &cfg, 1, &n); if (!n) { printf("no config\n"); return 77; }
   EGLint pa[] = { EGL_WIDTH, W, EGL_HEIGHT, H, EGL_NONE }, xa[] = { EGL_CONTEXT_CLIENT_VERSION, es2 ? 2 : 3, EGL_NONE }; eglBindAPI(EGL_OPENGL_ES_API);
   EGLSurface s = eglCreatePbufferSurface(d, cfg, pa); EGLContext c = eglCreateContext(d, cfg, EGL_NO_CONTEXT, xa); if (!eglMakeCurrent(d, s, s, c)) { printf("no context\n"); return 77; }
+  if (getenv("REMIX_DEMO_WINDOW")) { win.d = d; win.cfg = cfg; win.on = 1; sem_init(&win.go, 0, 0); sem_init(&win.done, 0, 0); pthread_create(&win.thread, NULL, windowThread, NULL); pthread_setname_np(win.thread, getenv("REMIX_DEMO_WINDOW")); }
   int bad = es2 ? mvpScene(atoi(argv[2]), argv[3], d, s) : unityScene(atoi(argv[2]), argv[3], d, s);
+  if (win.on) { win.stop = 1; sem_post(&win.go); pthread_join(win.thread, NULL); printf("foreign pixels in the second window: %d\n", win.bad); bad |= win.bad > 0; }
   printf("%s, GL errors: %s\n", glGetString(GL_VERSION), bad ? "yes" : "none"); eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT); eglDestroyContext(d, c); eglTerminate(d); return bad;
 }

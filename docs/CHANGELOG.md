@@ -28,6 +28,14 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-25
+
+### Remix Plus Mobile 0.3: fixes from the first phone tests
+Android draws its own windows with OpenGL ES inside the game's process, and the wrapper took them for the game: it drew its menu into them and mixed up their buffers, textures and programs with the game's, which could break the picture or stop ray tracing. Each group of contexts now has its own records, and Android's windows are left alone. See-through surfaces such as clouds are blended in order for the camera ray instead of being sampled at random, which removes the black speckles. The wrapper reports what it sees to the app, so a game that draws with Vulkan is named as the reason when nothing changes. The app blocks games with Google Play's installer check, and updates games that already have the wrapper without deleting their saves.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [mobile/README.md](../mobile/README.md), [mobile/docs/Compatibility.md](../mobile/docs/Compatibility.md)
+
 ## 2026-12-24
 
 ### Remix Plus Mobile: the Remix API and a game wrapper for Android

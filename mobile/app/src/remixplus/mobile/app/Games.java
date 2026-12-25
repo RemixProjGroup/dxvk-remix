@@ -24,10 +24,12 @@ import java.util.List;
 /** Finds the installed games and decides what can be done with each. */
 final class Games {
   /** Raise this when the detection changes, so that stored results are made again. */
-  private static final int RULES = 2;
+  private static final int RULES = 3;
 
   /** These show games that run on another device. */
   private static final List<String> STREAMING = Arrays.asList("com.valvesoftware.steamlink", "com.limelight", "com.nvidia.geforcenow", "com.playstation.remoteplay");
+  /** These run Windows games, but download the parts that would show it. */
+  private static final List<String> EMULATORS = Arrays.asList("com.winlator", "com.xiaoji.egggame", "gamehub.lite");
 
   private final Context context;
   private final PackageManager packages;
@@ -103,14 +105,17 @@ final class Games {
       if (!game) {
         return g.put("status", "other");
       }
-      if (own.hasWrapper) {
-        return g.put("status", "installed");
-      }
-      if (STREAMING.contains(p.packageName)) {
+      if (STREAMING.contains(p.packageName) && !own.hasWrapper) {
         return g.put("status", "unsupported").put("reason", "It streams games from another device.");
+      }
+      if ((own.emulator || EMULATORS.contains(p.packageName)) && !own.hasWrapper) {
+        return g.put("status", "unsupported").put("reason", "It runs games from another system and draws them with Vulkan.");
       }
       for (AntiCheat.Finding f : AntiCheat.scan(p.packageName, files)) {
         findings.put(new JSONObject().put("product", f.product).put("evidence", f.evidence));
+      }
+      if (own.hasWrapper) {
+        return g.put("status", "installed").put("wrapper", own.wrapperCrc);
       }
       if (findings.length() > 0) {
         return g.put("status", "blocked");

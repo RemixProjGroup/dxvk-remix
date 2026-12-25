@@ -1,3 +1,3 @@
 package android.content;
-public class SharedPreferences { private final java.util.Map<String, String> m = new java.util.concurrent.ConcurrentHashMap<>(); public String getString(String k, String d) { return m.getOrDefault(k, d); } public Editor edit() { return new Editor(); }
-  public class Editor { public Editor putString(String k, String v) { if (v == null) m.remove(k); else m.put(k, v); return this; } public void apply() { } public boolean commit() { return true; } } }
+public class SharedPreferences { private final java.util.Map<String, String> m = new java.util.concurrent.ConcurrentHashMap<>(); public String getString(String k, String d) { return m.getOrDefault(k, d); } public long getLong(String k, long d) { return m.containsKey(k) ? Long.parseLong(m.get(k)) : d; } public Editor edit() { return new Editor(); }
+  public class Editor { public Editor putString(String k, String v) { if (v == null) m.remove(k); else m.put(k, v); return this; } public Editor putLong(String k, long v) { m.put(k, Long.toString(v)); return this; } public Editor remove(String k) { m.remove(k); return this; } public void apply() { } public boolean commit() { return true; } } }

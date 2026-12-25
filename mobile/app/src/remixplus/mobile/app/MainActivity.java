@@ -95,11 +95,17 @@ public final class MainActivity extends Activity {
     }
   }
 
+  private void copy(String text) {
+    ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Remix Plus Mobile", text));
+  }
+
   private void act(String what, String a, String b) {
     switch (what) {
       case "scan": app.scan(); break;
       case "install": app.install(a); break;
       case "restore": app.restore(a, b); break;
+      case "update": app.update(a, b); break;
+      case "copyReport": copy(app.reportFor(a)); break;
       case "next": app.next(); break;
       case "original": app.original(); break;
       case "cancel": app.cancel(); break;
@@ -107,7 +113,7 @@ public final class MainActivity extends Activity {
       case "play": app.play(a, b.equals("Unity")); break;
       case "devices": app.devices(); break;
       case "root": app.grantWithRoot(); break;
-      case "copy": ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("command", a)); break;
+      case "copy": copy(a); break;
       case "allowInstalls": startActivity(new Intent("android.settings.MANAGE_UNKNOWN_APP_SOURCES", Uri.parse("package:" + getPackageName()))); break;
       default: break;
     }

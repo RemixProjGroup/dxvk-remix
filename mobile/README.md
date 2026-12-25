@@ -10,7 +10,7 @@ Path tracing for Android games through the Remix Plus API. It lives in this fold
 
 ![The same program without and with the wrapper](docs/compare.png)
 
-Status: 0.2. The app has opened on one phone, whose GPU cannot ray trace. No game has run with the wrapper on a phone yet. The wrapper was tested on Linux, where Mesa drew the games and a software Vulkan driver traced them, through the same layer entry points Android calls.
+Status: 0.3, a test build. One game has run with ray tracing on a phone with a Snapdragon 8 Gen 3, and its picture had errors that this version addresses. The fixes have not been confirmed on a phone. The wrapper was tested on Linux, where Mesa drew the games and a software Vulkan driver traced them, through the same layer entry points Android calls.
 
 ## What it needs
 
@@ -31,10 +31,13 @@ Change only games you are allowed to change, and keep changed copies away from o
    Xiaomi phones also need "USB debugging (Security settings)". On a rooted phone the app can do this step itself.
 3. Tap a game under "Can get Remix Plus", read what will happen, and install.
 4. Start the game from the app with **Play with Remix Plus**.
+5. If nothing changes, come back to the app and tap the game. It says what happened in the last run, and **Copy report** puts the details on the clipboard for a bug report.
+
+After an update of the app, games that already have Remix Plus show **Update**. That puts the new wrapper in and keeps their saves.
 
 **What installing does.** The app keeps the game's original files, makes a copy with the wrapper and one manifest flag, signs it with a key made on the phone, and asks Android to swap the two. Android does not update an app to another signature, so the game is uninstalled first. **That deletes its saves and settings on the phone.** "Put the original back" reverses it, with the same loss. Uninstalling the app deletes the stored originals.
 
-**What it blocks.** Nothing can be installed on a phone that cannot ray trace. Apps that only stream games are not offered. A game cannot be selected when its files or its name match a known anti-cheat or tamper protection product (`AntiCheat.java`), or when its files cannot be read. The check knows products by the files they ship. It can miss a new one, so it is not a guarantee.
+**What it blocks.** Nothing can be installed on a phone that cannot ray trace. Apps that stream games or run PC games are not offered. A game cannot be selected when its files or its name match a known anti-cheat or tamper protection product (`AntiCheat.java`), or when its files cannot be read. The check knows products by the files they ship. It can miss a new one, so it is not a guarantee.
 
 **What can go wrong.** Games that check their own signature, Play licensing or Play Integrity may refuse to start. Purchases may stop working. The Play Store no longer updates the copy. Unity games are asked to use OpenGL when started from the app. Games that only have Vulkan look the same as before.
 

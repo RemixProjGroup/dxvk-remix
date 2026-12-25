@@ -1,6 +1,10 @@
 package remixplus.mobile;
 
+import android.app.Activity;
+import android.app.PendingIntent;
 import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.Intent;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.os.Build;
@@ -15,18 +19,22 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.widget.Toast;
 import java.util.Collections;
 import java.util.List;
 
 /**
  * An invisible window over the menu, or over its edge tab while it is closed. It takes the touches that land there and passes them to
  * the native menu, which draws itself into the game's picture. Every other touch goes to the game untouched.
+ * It also tells the Remix Plus Mobile app what the wrapper sees, through the PendingIntent that the app put into the game's launch intent.
  * Loaded from memory by touch_android.cpp. After a change, run tools/build_menu_dex.sh.
  */
 public final class RemixTouch implements Runnable, View.OnTouchListener {
   static native void nativeTouch(int action, float x, float y);
   static native boolean nativeRegion(float[] region);   // x0, y0, x1, y1 as fractions of the picture
   static native void nativeDisplay(float dp, float left, float top, float right, float bottom);
+
+  static native String nativeReport();                   // the first line is the result in a word
 
   private final Handler handler = new Handler(Looper.getMainLooper());
   private final float[] region = new float[4];
@@ -37,6 +45,9 @@ public final class RemixTouch implements Runnable, View.OnTouchListener {
   private WindowManager.LayoutParams params;
   private int pictureX, pictureY, pictureW, pictureH;   // on the screen
   private boolean failed;
+  private PendingIntent report;
+  private boolean told;
+  private int rounds;
 
   public static void start() {
     RemixTouch t = new RemixTouch();
@@ -51,7 +62,44 @@ public final class RemixTouch implements Runnable, View.OnTouchListener {
       failed = true;
       detach();
     }
+    try {
+      if (++rounds % 60 == 0) tell();                   // every 3 seconds
+    } catch (Throwable e) {
+      Log.w("RemixMobile", "report", e);
+    }
     handler.postDelayed(this, 50);
+  }
+
+  private void tell() throws Exception {
+    boolean send = report != null && (rounds < 1200 || rounds % 600 == 0);
+    if (!send && told) return;
+    String text = nativeReport();
+    if (send && game != null) report.send(game.getContext(), 0, new Intent().putExtra("report", text));
+    if (told || rounds < 400 || game == null) return;    // a loading screen may come first
+    if (text.startsWith("no-opengl") && largestSurface(game) != null) {
+      told = true;
+      Toast.makeText(game.getContext(), "Remix Plus is loaded, but this game does not draw with OpenGL ES. It most likely uses Vulkan, which is not supported yet.", Toast.LENGTH_LONG).show();
+    } else if (!text.startsWith("no-")) {
+      told = true;
+    }
+  }
+
+  /** The app's PendingIntent, from the first of the game's screens. A launcher screen can be gone soon after. */
+  private static PendingIntent findReport(View v) {
+    for (Context c = v.getContext(); c != null; c = c instanceof ContextWrapper ? ((ContextWrapper) c).getBaseContext() : null) {
+      if (c instanceof Activity) {
+        Intent i = ((Activity) c).getIntent();
+        return i == null ? null : (PendingIntent) i.getParcelableExtra("remixplus.report");
+      }
+    }
+    if (v instanceof ViewGroup) {
+      ViewGroup g = (ViewGroup) v;
+      for (int i = 0; i < g.getChildCount(); i++) {
+        PendingIntent p = findReport(g.getChildAt(i));
+        if (p != null) return p;
+      }
+    }
+    return null;
   }
 
   private void update() throws Exception {
@@ -61,6 +109,9 @@ public final class RemixTouch implements Runnable, View.OnTouchListener {
       game = now;
     }
     if (game == null) return;
+    if (report == null && rounds < 1200 && rounds % 4 == 0) {
+      try { report = findReport(game); } catch (RuntimeException ignored) { }   // extras this process cannot read
+    }
     measure();
     if (pictureW <= 0 || pictureH <= 0 || !nativeRegion(region)) { detach(); return; }
 

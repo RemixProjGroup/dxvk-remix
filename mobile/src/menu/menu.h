@@ -39,7 +39,8 @@ ImDrawData* frame(Host& host, int width, int height, float seconds);
 // RGBA8 font atlas. The version changes when it has to be uploaded again. Its texture id in the draw data is 0.
 unsigned fontAtlas(unsigned char** pixels, int* width, int* height);
 
-// Starts passing Android's touches to touch(). Does nothing useful elsewhere.
+// Starts passing Android's touches to touch(), and the report to the app. Does nothing useful elsewhere.
 void startTouch();
+std::string report();                                                 // what the wrapper sees in this game, by gles_layer.cpp
 
 } // namespace rpm_menu

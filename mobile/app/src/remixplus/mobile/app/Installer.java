@@ -18,6 +18,8 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 /**
  * Replaces a game with its patched copy, or puts the original back.
@@ -26,7 +28,7 @@ import java.util.List;
  */
 final class Installer {
   static final String ACTION_STATUS = "remixplus.mobile.app.INSTALL_STATUS";
-  private static final int MUTABLE = 0x02000000;
+  static final int MUTABLE = 0x02000000;
 
   private final Context context;
   private final Games games;
@@ -38,7 +40,7 @@ final class Installer {
     store = context.getSharedPreferences("task", Context.MODE_PRIVATE);
   }
 
-  /** Null, or package, name, restore (true puts the original back) and step (uninstall or install). */
+  /** Null, or package, name, restore (true puts the original back) and step (uninstall or install). With update, the game stays installed. */
   JSONObject task() {
     try {
       String s = store.getString("task", null);
@@ -108,6 +110,48 @@ final class Installer {
     setTask(new JSONObject().put("package", packageName).put("name", g.getString("name")).put("restore", false).put("step", "uninstall"));
   }
 
+  /** Makes the patched copy again from the stored original. Its signature is the same, so Android updates the game and keeps its data. */
+  void prepareUpdate(String packageName, String name, Patcher.Progress progress) throws Exception {
+    if (!hasOriginal(packageName)) {
+      throw new IOException("The original is not stored in this app, so this copy cannot be updated.");
+    }
+    List<File> source = files(originals(packageName));
+    File patched = patched(packageName);
+    delete(patched);
+    Keys keys = new Keys();
+    try {
+      Patcher.patch(source, patched, library(GameFiles.read(source).wrapperAbi), keys.key, keys.certificate, progress);
+    } catch (Exception e) {
+      delete(patched);
+      throw e;
+    }
+    setTask(new JSONObject().put("package", packageName).put("name", name).put("restore", false).put("update", true).put("step", "install"));
+  }
+
+  /** Whether this build of the wrapper is the one in this app. */
+  boolean isCurrent(long wrapperCrc) {
+    try (ZipFile zip = new ZipFile(context.getApplicationInfo().sourceDir)) {
+      for (String abi : new String[] { "arm64-v8a", "armeabi-v7a" }) {
+        ZipEntry e = zip.getEntry("lib/" + abi + "/" + GameFiles.LIBRARY);
+        if (e != null && e.getCrc() == wrapperCrc) {
+          return true;
+        }
+      }
+    } catch (IOException e) {
+      return true;                                        // nothing to offer
+    }
+    return false;
+  }
+
+  private static List<File> files(File folder) {
+    List<File> files = new ArrayList<>();
+    files.add(new File(folder, "base.apk"));
+    for (int i = 1; new File(folder, "split_" + i + ".apk").isFile(); i++) {
+      files.add(new File(folder, "split_" + i + ".apk"));
+    }
+    return files;
+  }
+
   void prepareRestore(String packageName, String name) throws JSONException, IOException {
     if (!hasOriginal(packageName)) {
       throw new IOException("The original is not stored in this app.");
@@ -115,9 +159,14 @@ final class Installer {
     setTask(new JSONObject().put("package", packageName).put("name", name).put("restore", true).put("step", games.info(packageName) == null ? "install" : "uninstall"));
   }
 
-  /** The original is still installed, so stopping here changes nothing. */
+  /** The game is still installed, so stopping here changes nothing. */
   void cancel() {
     JSONObject t = task();
+    if (t != null && t.optBoolean("update")) {
+      delete(patched(t.optString("package")));
+      setTask(null);
+      return;
+    }
     if (t != null && t.optString("step").equals("uninstall")) {
       String p = t.optString("package");
       delete(patched(p));
@@ -130,12 +179,7 @@ final class Installer {
 
   void install(JSONObject task) throws IOException, JSONException {
     String packageName = task.getString("package");
-    File folder = task.getBoolean("restore") ? originals(packageName) : patched(packageName);
-    List<File> files = new ArrayList<>();
-    files.add(new File(folder, "base.apk"));
-    for (int i = 1; new File(folder, "split_" + i + ".apk").isFile(); i++) {
-      files.add(new File(folder, "split_" + i + ".apk"));
-    }
+    List<File> files = files(task.getBoolean("restore") ? originals(packageName) : patched(packageName));
     PackageInstaller installer = context.getPackageManager().getPackageInstaller();
     PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
     params.setAppPackageName(packageName);

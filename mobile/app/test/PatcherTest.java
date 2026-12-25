@@ -43,6 +43,7 @@ public class PatcherTest {
     char[] pad = new char[65530]; Arrays.fill(pad, 'q');
     check(products("com.sample.game", zip(dir, "c5.zip", "assets/bin/Data/Managed/Metadata/global-metadata.dat=" + new String(pad) + "CodeStage.AntiCheat.Detectors")).equals("Anti-Cheat Toolkit;"), "Unity toolkit in the metadata, across two reads");
     check(!products("com.activision.callofduty.shooter", clean).isEmpty() && products("com.eagames.solo", clean).isEmpty(), "known online games by package name");
+    check(products("com.sample.game", new File(dir, "pairip.apk")).startsWith("Google Play") && products("com.sample.game", new File(dir, "plain.apk")).isEmpty(), "Play's installer check, which only shows in the manifest");
     check(products("com.sample.game", zip(dir, "c6.zip", "lib/arm64-v8a/libpairipcore.so")).startsWith("Google Play"), "Play's tamper protection");
     boolean threw = false;
     try { AntiCheat.scan("a.b", Collections.singletonList(new File(dir, "missing.apk"))); } catch (IOException e) { threw = true; }

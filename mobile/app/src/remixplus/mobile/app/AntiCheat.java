@@ -71,7 +71,11 @@ public final class AntiCheat {
         for (Enumeration<? extends ZipEntry> e = zip.entries(); e.hasMoreElements();) {
           ZipEntry entry = e.nextElement();
           check(entry.getName(), found);
-          if (entry.getName().endsWith("/global-metadata.dat") && contains(zip, entry, "CodeStage.AntiCheat")) {
+          // The installer check of Play's protection has no library of its own, but Play adds its screen to the manifest.
+          if (entry.getName().equals("AndroidManifest.xml") && (contains(zip, entry, "com.pairip.".getBytes("UTF-16LE")) || contains(zip, entry, "com.pairip.".getBytes("UTF-8")))) {
+            add(found, "Google Play automatic protection", "com.pairip in the manifest");
+          }
+          if (entry.getName().endsWith("/global-metadata.dat") && contains(zip, entry, "CodeStage.AntiCheat".getBytes("UTF-8"))) {
             add(found, "Anti-Cheat Toolkit", "CodeStage.AntiCheat");
           }
         }
@@ -109,8 +113,7 @@ public final class AntiCheat {
     found.add(new Finding(product, evidence));
   }
 
-  private static boolean contains(ZipFile zip, ZipEntry entry, String text) throws IOException {
-    byte[] want = text.getBytes("US-ASCII");
+  private static boolean contains(ZipFile zip, ZipEntry entry, byte[] want) throws IOException {
     byte[] buffer = new byte[1 << 16];
     int kept = 0;
     try (InputStream in = zip.getInputStream(entry)) {

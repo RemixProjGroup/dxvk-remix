@@ -134,6 +134,9 @@ function draw() {
 }
 
 function taskBox(t) {
+  if (t.update) {
+    return box(el('h2', `Finish updating ${t.name}`), el('p.dim.small', 'The game stays installed and keeps its data.'), buttons(button('Continue', () => act('next'), true), button('Cancel', () => act('cancel'))));
+  }
   const removed = t.step === 'install';
   if (!removed) {
     return box(el('h2', t.restore ? `Put the original ${t.name} back` : `${t.name} is ready`), el('p.dim.small', 'Next, Android asks you to uninstall the installed copy, then to install the new one. The uninstall deletes the game\'s data on this phone.'),
@@ -148,7 +151,16 @@ function row(g) {
   const sub = g.status === 'blocked' ? el('span.sub.bad', g.findings.map(f => f.product).join(', ')) : el('span.sub', g.status === 'unsupported' ? g.reason : about);
   sub.style.display = 'block';
   const name = el('span.name', g.name); name.style.display = 'block';
-  return el('button.game', [icon(g.package), el('span', [name, sub]), el('span.go', { ready: state.gpuLacks ? '' : 'Install', installed: 'Play' }[g.status] || '')], { onclick: () => openGame(g.package) });
+  return el('button.game', [icon(g.package), el('span', [name, sub]), el('span.go', { ready: state.gpuLacks ? '' : 'Install', installed: g.findings.length ? '' : g.old && g.original ? 'Update' : 'Play' }[g.status] || '')], { onclick: () => openGame(g.package) });
+}
+
+// What the last start from here led to, in a sentence. Empty when there was none, or it is too fresh to tell.
+function lastRun(g) {
+  if (!g.played) return '';
+  const result = g.report.split('\n')[0], problem = (g.report.match(/^problem: (.*)$/m) || [])[1];
+  if (!g.report) return Date.now() - g.played < 25000 ? '' : 'Remix Plus did not load in the last run. The game may draw only with Vulkan, which is not supported yet.';
+  return { traced: 'Ray tracing ran in the last run.', 'nothing-traced': 'In the last run, Remix Plus loaded but could not follow how this game draws its 3D scene.', 'no-3d': 'In the last run, Remix Plus loaded but found no 3D scene.',
+    'no-opengl': 'In the last run, Remix Plus loaded, but the game does not draw with OpenGL ES. It most likely uses Vulkan, which is not supported yet.', off: 'Ray tracing was off in the last run. ' + (problem || '') }[result] || '';
 }
 
 function openGame(p, update) {
@@ -165,10 +177,17 @@ function openGame(p, update) {
   } else if (g.status === 'ready' && state.gpuLacks) {
     out.push(el('p', 'This phone cannot ray trace, so the game would look the same. Installing would only delete its saves.', { style: 'margin-top:14px' }), buttons(button('See which devices work', () => act('devices')), button('Close', close)));
   } else if (g.status === 'installed') {
-    if (g.engine === 'Unity') out.push(el('p.dim', 'The game is asked to use OpenGL, which the wrapper needs.', { style: 'margin-top:14px' }));
-    out.push(el('p.dim', 'Start it from here. Started from the home screen, it may run without Remix Plus.', { style: 'margin-top:14px' }));
-    if (!state.canTurnOn) out.push(el('p.bad', 'Do the setup step on a PC first.', { style: 'margin-top:8px' }));
-    out.push(buttons(button('Play with Remix Plus', () => act('play', p, g.engine), true, !state.canTurnOn || waiting())));
+    const blocked = g.findings.length > 0, run = lastRun(g);
+    if (blocked) out.push(el('p.bad', `${g.findings.map(f => f.product).join(' and ')} stops changed copies, so this game cannot run with Remix Plus. Put the original back.`, { style: 'margin-top:14px' }));
+    if (run) out.push(box(el('p', run), buttons(button('Copy report', e => { act('copyReport', p); e.target.textContent = 'Copied'; }))));
+    if (!blocked && g.old) {
+      out.push(g.original ? box(el('h2', 'A newer Remix Plus is ready'), el('p.dim.small', 'This copy has an older one inside. Updating keeps the game\'s saves and settings.'), buttons(button('Update this game', () => { close(); act('update', p, g.name); }, true, waiting() || !state.canInstall)))
+        : el('p.dim', 'This copy has an older Remix Plus inside. It cannot be updated, because its original is not stored in this app.', { style: 'margin-top:14px' }));
+    }
+    if (!blocked && g.engine === 'Unity') out.push(el('p.dim', 'The game is asked to use OpenGL, which the wrapper needs.', { style: 'margin-top:14px' }));
+    if (!blocked) out.push(el('p.dim', 'Start it from here. Started from the home screen, it may run without Remix Plus.', { style: 'margin-top:14px' }));
+    if (!blocked && !state.canTurnOn) out.push(el('p.bad', 'Do the setup step on a PC first.', { style: 'margin-top:8px' }));
+    if (!blocked) out.push(buttons(button('Play with Remix Plus', () => act('play', p, g.engine), !g.old || !g.original, !state.canTurnOn || waiting())));
     if (g.original) out.push(buttons(button('Put the original back', () => askRestore(g), false, waiting())));
   } else {
     out.push(points('The installed game is uninstalled and replaced with a copy that has Remix Plus inside.', 'Its saves and settings on this phone are deleted. Only saves stored online by the game come back.', 'The Play Store no longer updates it, and purchases inside the game may stop working.',

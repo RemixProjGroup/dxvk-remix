@@ -47,17 +47,17 @@ void fetch(uint s, uint prim, out VertexRef a, out VertexRef b, out VertexRef c)
   b = VertexRef(uaddCarryAdd(surfaces[s].vertices, i.b * 32u));
   c = VertexRef(uaddCarryAdd(surfaces[s].vertices, i.c * 32u));
 }
-vec4 candidateColor(uint s, uint prim, vec2 bary, out Material m) {
+vec4 candidateColor(uint s, uint prim, vec2 bary, float lod, out Material m) {
   m = materials[surfaces[s].material];
   VertexRef a, b, c; fetch(s, prim, a, b, c);
   vec3 w = vec3(1.0 - bary.x - bary.y, bary);
   vec2 uv = vec2(a.u, a.v) * w.x + vec2(b.u, b.v) * w.y + vec2(c.u, c.v) * w.z;
   vec4 v = unpackUnorm4x8(a.color) * w.x + unpackUnorm4x8(b.color) * w.y + unpackUnorm4x8(c.color) * w.z;
-  return baseColor(m, transformUv(m, uv), packUnorm4x8(v), -8.0);
+  return baseColor(m, transformUv(m, uv), packUnorm4x8(v), lod);
 }
 bool alphaPass(uint s, uint prim, vec2 bary) {
   Material m;
-  float a = candidateColor(s, prim, bary, m).a;
+  float a = candidateColor(s, prim, bary, -8.0, m).a;
   return (m.flags & MAT_ALPHA_MASK) == ALPHA_TEST ? a >= m.alphaRef : rnd() < a;
 }
 
@@ -72,23 +72,9 @@ bool occluded(vec3 o, vec3 d, float tmax) {
   return rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
 }
 
-bool traceSurface(vec3 o, vec3 d, uint mask, uint rayFlags, float coneWidth, out Hit h) {
-  rayQueryEXT q;
-  rayQueryInitializeEXT(q, tlas, rayFlags, mask, o, 0.0, d, 1e30);
-  while (rayQueryProceedEXT(q))
-    if (rayQueryGetIntersectionTypeEXT(q, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
-        alphaPass(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false) + rayQueryGetIntersectionGeometryIndexEXT(q, false),
-                  rayQueryGetIntersectionPrimitiveIndexEXT(q, false), rayQueryGetIntersectionBarycentricsEXT(q, false)))
-      rayQueryConfirmIntersectionEXT(q);
-  if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return false;
-
-  uint s = rayQueryGetIntersectionInstanceCustomIndexEXT(q, true) + rayQueryGetIntersectionGeometryIndexEXT(q, true);
-  uint prim = rayQueryGetIntersectionPrimitiveIndexEXT(q, true);
-  vec2 bary = rayQueryGetIntersectionBarycentricsEXT(q, true);
-  mat4x3 toWorld = rayQueryGetIntersectionObjectToWorldEXT(q, true);
-  mat4x3 toObject = rayQueryGetIntersectionWorldToObjectEXT(q, true);
-  h.t = rayQueryGetIntersectionTEXT(q, true);
-
+// Fills in the hit from the geometry and the material.
+void describe(uint s, uint prim, vec2 bary, mat4x3 toWorld, mat4x3 toObject, float t, vec3 d, float coneWidth, out Hit h) {
+  h.t = t;
   VertexRef a, b, c; fetch(s, prim, a, b, c);
   vec3 w = vec3(1.0 - bary.x - bary.y, bary);
   vec3 pa = vec3(a.px, a.py, a.pz), pb = vec3(b.px, b.py, b.pz), pc = vec3(c.px, c.py, c.pz);
@@ -126,6 +112,19 @@ bool traceSurface(vec3 o, vec3 d, uint mask, uint rayFlags, float coneWidth, out
   h.metallic = m.texMetallic != NO_TEXTURE ? sampleTexture(m.texMetallic, samp, uv, lod).r : m.metallic;
   h.emission = m.emissive.rgb * m.emissive.w * F.params.w;
   if (m.texEmissive != NO_TEXTURE) h.emission = toLinear(sampleTexture(m.texEmissive, samp, uv, lod).rgb) * m.emissive.w * F.params.w;
+}
+
+bool traceSurface(vec3 o, vec3 d, uint mask, uint rayFlags, float coneWidth, out Hit h) {
+  rayQueryEXT q;
+  rayQueryInitializeEXT(q, tlas, rayFlags, mask, o, 0.0, d, 1e30);
+  while (rayQueryProceedEXT(q))
+    if (rayQueryGetIntersectionTypeEXT(q, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
+        alphaPass(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false) + rayQueryGetIntersectionGeometryIndexEXT(q, false),
+                  rayQueryGetIntersectionPrimitiveIndexEXT(q, false), rayQueryGetIntersectionBarycentricsEXT(q, false)))
+      rayQueryConfirmIntersectionEXT(q);
+  if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return false;
+  describe(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true) + rayQueryGetIntersectionGeometryIndexEXT(q, true), rayQueryGetIntersectionPrimitiveIndexEXT(q, true), rayQueryGetIntersectionBarycentricsEXT(q, true),
+           rayQueryGetIntersectionObjectToWorldEXT(q, true), rayQueryGetIntersectionWorldToObjectEXT(q, true), rayQueryGetIntersectionTEXT(q, true), d, coneWidth, h);
   return true;
 }
 
@@ -137,6 +136,59 @@ vec3 sky(vec3 d) {
   float up = dot(d, F.worldUp.xyz);
   vec3 ground = F.skyHorizon.rgb * 0.25;
   return up >= 0.0 ? mix(F.skyHorizon.rgb, F.skyZenith.rgb, sqrt(up)) : mix(F.skyHorizon.rgb, ground, min(1.0, -up * 6.0));
+}
+
+// What the camera sees, in order. Randomly keeping or dropping a see-through layer would be noise that no filter removes, since it is
+// part of the picture and not of the light. So the camera ray collects the layers and blends them. All other rays do choose at random.
+const int LAYERS = 6;
+struct Layer { float t; vec4 color; vec3 normal, emission; };
+Layer layers[LAYERS];
+int layerCount = 0;
+
+bool traceCamera(vec3 o, vec3 d, float coneWidth, out Hit h) {
+  rayQueryEXT q;
+  rayQueryInitializeEXT(q, tlas, gl_RayFlagsCullBackFacingTrianglesEXT, MASK_WORLD, o, 0.0, d, 1e30);
+  while (rayQueryProceedEXT(q)) {
+    if (rayQueryGetIntersectionTypeEXT(q, false) != gl_RayQueryCandidateIntersectionTriangleEXT) continue;
+    uint s = rayQueryGetIntersectionInstanceCustomIndexEXT(q, false) + rayQueryGetIntersectionGeometryIndexEXT(q, false), prim = rayQueryGetIntersectionPrimitiveIndexEXT(q, false);
+    vec2 bary = rayQueryGetIntersectionBarycentricsEXT(q, false);
+    if ((materials[surfaces[s].material].flags & MAT_ALPHA_MASK) != ALPHA_BLEND) { if (alphaPass(s, prim, bary)) rayQueryConfirmIntersectionEXT(q); continue; }
+
+    float t = rayQueryGetIntersectionTEXT(q, false);
+    VertexRef a, b, c; fetch(s, prim, a, b, c);
+    mat3 toWorld = mat3(rayQueryGetIntersectionObjectToWorldEXT(q, false));
+    vec3 ng = cross(toWorld * (vec3(b.px, b.py, b.pz) - vec3(a.px, a.py, a.pz)), toWorld * (vec3(c.px, c.py, c.pz) - vec3(a.px, a.py, a.pz)));
+    float area2 = max(length(ng), 1e-20); ng /= area2;
+    vec2 d1 = vec2(b.u - a.u, b.v - a.v), d2 = vec2(c.u - a.u, c.v - a.v);
+    Material m = materials[surfaces[s].material];
+    float uvArea = abs((d1.x * d2.y - d1.y * d2.x) * (m.uvRow0.x * m.uvRow1.y - m.uvRow0.y * m.uvRow1.x));
+    vec4 color = candidateColor(s, prim, bary, 0.5 * log2(max(uvArea, 1e-12) / area2) + log2(max(coneWidth * t / max(abs(dot(ng, d)), 0.1), 1e-12)), m);
+    if (color.a > 0.98) { rayQueryConfirmIntersectionEXT(q); continue; }  // solid here, although the game blends it
+    if (color.a < 0.004) continue;
+
+    int at = layerCount;                              // sorted by distance; the farthest one drops out when there are too many
+    if (layerCount == LAYERS) { if (layers[LAYERS - 1].t <= t) continue; at = LAYERS - 1; } else ++layerCount;
+    for (; at > 0 && layers[at - 1].t > t; --at) layers[at] = layers[at - 1];
+    layers[at] = Layer(t, color, ng, m.emissive.rgb * m.emissive.w * F.params.w);
+  }
+  if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return false;
+  describe(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true) + rayQueryGetIntersectionGeometryIndexEXT(q, true), rayQueryGetIntersectionPrimitiveIndexEXT(q, true), rayQueryGetIntersectionBarycentricsEXT(q, true),
+           rayQueryGetIntersectionObjectToWorldEXT(q, true), rayQueryGetIntersectionWorldToObjectEXT(q, true), rayQueryGetIntersectionTEXT(q, true), d, coneWidth, h);
+  return true;
+}
+
+// Light for a see-through layer without any randomness: half of what reaches it from either side, with one shadow ray per distant light.
+vec3 layerLight(vec3 p, vec3 n, float t) {
+  vec3 sum = vec3(0.0); float open = 1.0;
+  for (uint i = 0u; i < min(F.counts.y, 2u); ++i) {
+    Light L = lights[F.counts.x + i]; vec3 l = -L.dir.xyz; float lit = occluded(p + l * max(t * 1e-3, 1e-4), l, 1e30) ? 0.0 : 1.0;
+    sum += L.radianceType.rgb * (0.25 + 0.5 * abs(dot(n, l))) * lit; open = min(open, 0.4 + 0.6 * lit);
+  }
+  for (uint i = 0u; i < min(F.counts.x, 8u); ++i) {
+    Light L = lights[i]; if (L.radianceType.w > 0.5) continue;
+    vec3 v = L.posRadius.xyz - p; sum += 0.5 * L.radianceType.rgb * min(L.posRadius.w * L.posRadius.w / max(dot(v, v), 1e-8), 1.0);
+  }
+  return sum + 0.5 * (F.skyZenith.rgb + F.skyHorizon.rgb) * open;
 }
 
 float schlick(float c) { float k = clamp(1.0 - c, 0.0, 1.0); return k * k * k * k * k; }
@@ -249,7 +301,12 @@ void main() {
 
   Hit h;
   vec3 base = vec3(0.0);
-  bool hit = traceSurface(o, d, MASK_WORLD, gl_RayFlagsCullBackFacingTrianglesEXT, cone, h);
+  bool hit = traceCamera(o, d, cone, h);
+  float through = 1.0;                               // how much of what lies behind the layers is seen
+  for (int i = 0; i < layerCount; ++i) {
+    if (hit && layers[i].t >= h.t) break;
+    vec4 c = layers[i].color; base += through * c.a * (min(c.rgb, vec3(0.95)) * layerLight(o + d * layers[i].t, layers[i].normal, layers[i].t) + layers[i].emission); through *= 1.0 - c.a;
+  }
 
   if ((F.counts.w & FLAG_HAS_ADDITIVE) != 0u) {      // additive glows and particles in front of the surface
     rayQueryEXT q;
@@ -257,19 +314,19 @@ void main() {
     while (rayQueryProceedEXT(q)) {
       Material m;
       vec4 c = candidateColor(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false) + rayQueryGetIntersectionGeometryIndexEXT(q, false),
-                              rayQueryGetIntersectionPrimitiveIndexEXT(q, false), rayQueryGetIntersectionBarycentricsEXT(q, false), m);
+                              rayQueryGetIntersectionPrimitiveIndexEXT(q, false), rayQueryGetIntersectionBarycentricsEXT(q, false), -8.0, m);
       base += c.rgb * c.a * F.params.w;
     }
   }
 
   if (!hit) {
     imageStore(outLight, p, vec4(0.0)); imageStore(outAlbedo, p, vec4(0.0));
-    imageStore(outBase, p, vec4(min(base + sky(d), vec3(1000.0)), 0.0));
+    imageStore(outBase, p, vec4(min(base + sky(d) * through, vec3(1000.0)), 0.0));
     imageStore(outNormal, p, vec4(0.0)); imageStore(outMotion, p, vec4(0.0));
     return;
   }
 
-  base += h.emission;
+  base += h.emission * through;
   vec3 demod = max(h.albedo, vec3(0.02));
   vec3 total = vec3(0.0);
   for (uint s = 0u; s < F.size.w; ++s) {
@@ -298,7 +355,7 @@ void main() {
   vec2 motion = vec2(1e4);
   if (prevClip.w > 0.0) motion = (prevClip.xy / prevClip.w * vec2(0.5, -0.5) + 0.5) * vec2(F.size.xy) - (vec2(p) + 0.5);
   imageStore(outLight, p, vec4(min(total / demod, vec3(1000.0)), 1.0));
-  imageStore(outAlbedo, p, vec4(sqrt(demod), 1.0));
+  imageStore(outAlbedo, p, vec4(sqrt(demod * through), 1.0));
   imageStore(outBase, p, vec4(min(base, vec3(1000.0)), 1.0));
   imageStore(outNormal, p, vec4(h.normal, h.t / viewLen));
   imageStore(outMotion, p, vec4(clamp(motion, vec2(-1e4), vec2(1e4)), prevClip.w, 0.0));

@@ -1,5 +1,6 @@
 // FORWARD(return type, name, (parameters), (arguments)): every entry point the layer intercepts.
 FORWARD(EGLBoolean, eglMakeCurrent, (EGLDisplay d, EGLSurface dr, EGLSurface rd, EGLContext c), (d, dr, rd, c))
+FORWARD(EGLContext, eglCreateContext, (EGLDisplay d, EGLConfig f, EGLContext s, const EGLint* a), (d, f, s, a))
 FORWARD(EGLBoolean, eglDestroyContext, (EGLDisplay d, EGLContext c), (d, c))
 FORWARD(EGLBoolean, eglSwapBuffers, (EGLDisplay d, EGLSurface s), (d, s))
 FORWARD(EGLBoolean, eglSwapBuffersWithDamageKHR, (EGLDisplay d, EGLSurface s, const EGLint* r, EGLint n), (d, s, r, n))

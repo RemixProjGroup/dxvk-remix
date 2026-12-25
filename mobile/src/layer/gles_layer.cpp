@@ -15,16 +15,21 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include <dlfcn.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
+#include <unwind.h>
 #include <EGL/egl.h>
 #include <GLES3/gl32.h>
 #include <GLES2/gl2ext.h>
 
+constexpr const char* kWrapperVersion = "0.3";
 namespace rpm { void logf(const char* fmt, ...) __attribute__((format(printf, 1, 2))); }
 using rpm::logf;
 
@@ -33,17 +38,39 @@ namespace {
 // ---------------------------------------------------------------- the real GL underneath
 
 void* (*g_resolve)(void*, const char*) = nullptr; void* g_resolveUser = nullptr;
-#define FORWARD(ret, name, params, args) ret (*next_##name) params = nullptr; ret hook_##name params;
+bool isAndroidUi();
+void androidWindowSwap();
+// The game's calls go to hook_*. Android draws its own windows with GLES in the same process, and those calls go straight through.
+#define FORWARD(ret, name, params, args) ret (*next_##name) params = nullptr; ret hook_##name params; ret layer_##name params { if (!isAndroidUi()) return hook_##name args; if constexpr (#name[0] == 'e' && #name[3] == 'S') androidWindowSwap(); return next_##name args; }
 #include "hooks.inl"
 #undef FORWARD
 #define GLR(name) ([]() { static auto f = reinterpret_cast<decltype(&::name)>(g_resolve ? g_resolve(g_resolveUser, #name) : nullptr); return f; }())
 
 struct RemixHook { const char* name; RemixProc replacement; RemixProc* next; };
 const RemixHook kHooks[] = {
-#define FORWARD(ret, name, params, args) { #name, reinterpret_cast<RemixProc>(hook_##name), reinterpret_cast<RemixProc*>(&next_##name) },
+#define FORWARD(ret, name, params, args) { #name, reinterpret_cast<RemixProc>(layer_##name), reinterpret_cast<RemixProc*>(&next_##name) },
 #include "hooks.inl"
 #undef FORWARD
 };
+
+// Whether this thread belongs to Android's UI toolkit, which names its threads. An engine can use the same name for its own thread,
+// and then a library from the app's folder is among the callers.
+bool isAndroidUi() {
+  static thread_local int answer = -1;
+  if (answer >= 0) return answer == 1;
+  char name[16] = {}; prctl(PR_GET_NAME, name);
+  answer = !std::strcmp(name, "RenderThread") || !std::strncmp(name, "hwuiTask", 8) || !std::strncmp(name, "GrallocUpload", 13);
+  if (answer) {
+    struct Search { int frames = 0; bool app = false; const void* own = nullptr; } search; Dl_info me{}; if (dladdr(reinterpret_cast<void*>(&isAndroidUi), &me)) search.own = me.dli_fbase;
+    _Unwind_Backtrace([](_Unwind_Context* c, void* arg) {
+      auto& f = *static_cast<Search*>(arg); Dl_info i{};
+      if (dladdr(reinterpret_cast<void*>(_Unwind_GetIP(c)), &i) && i.dli_fbase != f.own && i.dli_fname && (std::strstr(i.dli_fname, "/data/app/") || std::strstr(i.dli_fname, "/data/data/"))) f.app = true;
+      return ++f.frames < 24 && !f.app ? _URC_NO_REASON : _URC_END_OF_STACK;
+    }, &search);
+    if (search.app) answer = 0;
+  }
+  return answer == 1;
+}
 
 uint64_t hashBytes(const void* data, size_t size, uint64_t seed) {
   const auto* p = static_cast<const uint8_t*>(data); uint64_t h = seed ^ (size * 0x9E3779B185EBCA87ull);
@@ -68,14 +95,22 @@ struct Fbo { bool color = false; GLuint texture = 0; };
 
 enum Role { kNone = -1, kWorld, kView, kProj, kModelView, kViewProj, kMvp, kRoles };
 struct Uniform { std::string name; GLenum type = 0; int size = 1, block = -1, offset = 0, stride = 16; bool rowMajor = false; std::vector<float> value; };
+// What became of a draw, for the report.
+enum Outcome { kTraced, kFlat, kOtherCamera, kInstanced, kNotTriangles, kNoPosition, kNoData, kNoCamera, kOutcomes };
+const char* const kOutcomeNames[kOutcomes] = { "traced", "flat or unknown matrices", "other camera", "instanced", "not triangles", "no position", "no vertex data", "no camera" };
+
 struct Program {
+  uint64_t outcomes[kOutcomes] = {}; std::string about;               // triangles by outcome; inputs and matrices by name
   bool linked = false, cutout = false, skinned = false, capture = false, appFeedback = false;
   std::vector<Uniform> uniforms; std::unordered_map<GLint, std::pair<int, int>> locations; std::vector<GLuint> blockBinding;
   int role[kRoles]; std::vector<int> mat4s; int sampler = -1, tint = -1, st = -1; std::vector<int> samplers; std::unordered_map<int, GLint> units;
   int position = -1, texcoord = -1, normal = -1, color = -1; std::vector<GLuint> shaders;
   Program() { std::fill(std::begin(role), std::end(role), -1); }
 };
+// Buffers, textures and programs belong to a context and those that share with it. Another context uses the same numbers for its own.
+struct Objects { std::unordered_map<GLuint, BufferObj> buffers; std::unordered_map<GLuint, TextureObj> textures; std::unordered_map<GLuint, Program> programs; std::unordered_map<GLuint, bool> discards; };
 struct Context {
+  std::shared_ptr<Objects> objects = std::make_shared<Objects>();
   int version = 0; std::unordered_map<GLenum, GLuint> bound; std::map<GLuint, std::array<GLintptr, 3>> uniformBuffers;
   std::unordered_map<GLuint, Vao> vaos; GLuint vao = 0; float current[kAttribs][4]; GLuint program = 0, unit = 0, tex2D[kUnits] = {}, drawFbo = 0, readFbo = 0;
   std::unordered_map<GLuint, Fbo> fbos; bool blend = false, depthTest = false, depthMask = true, cull = false, colorMask = true; GLenum src = GL_ONE, dst = GL_ZERO, cullFace = GL_BACK, frontFace = GL_CCW;
@@ -90,7 +125,7 @@ struct SceneMesh { remixapi_MeshHandle handle = nullptr; uint64_t used = 0; uint
 struct Capture { GLuint buffer; uint32_t count; std::vector<remixapi_HardcodedVertex> vertices; std::vector<uint32_t> indices; };
 struct Record {
   uint64_t mesh = 0; float clip[16], world[16], viewProj[16], view[16], proj[16], modelView[16]; bool hasWorld = false, hasViewProj = false, hasViewAndProj = false, hasModelView = false;
-  uint32_t triangles = 0; GLuint texture = 0; float tint[4], st[4]; bool additive = false, blend = false, cutout = false, doubleSided = false, sky = false; GLenum src = GL_ONE, dst = GL_ZERO; int capture = -1;
+  uint32_t triangles = 0; GLuint texture = 0, program = 0; float tint[4], st[4]; bool additive = false, blend = false, cutout = false, doubleSided = false, sky = false; GLenum src = GL_ONE, dst = GL_ZERO; int capture = -1;
 };
 
 struct Config {
@@ -102,11 +137,13 @@ struct Config {
 struct Stats { uint32_t recorded = 0, instanced = 0, unresolved = 0, otherCamera = 0, noPosition = 0, notTriangles = 0, noShadow = 0; };
 
 std::recursive_mutex g_lock; using Lock = std::lock_guard<std::recursive_mutex>;
-std::unordered_map<GLuint, BufferObj> g_buffers; std::unordered_map<GLuint, TextureObj> g_textures; std::unordered_map<GLuint, Program> g_programs; std::unordered_map<GLuint, bool> g_discards;
 std::unordered_map<EGLContext, Context> g_contexts; thread_local Context* t_ctx = nullptr;
 std::unordered_map<uint64_t, SceneMesh> g_meshes; std::unordered_map<uint64_t, std::pair<remixapi_TextureHandle, uint64_t>> g_remixTextures; std::unordered_map<uint64_t, std::pair<remixapi_MaterialHandle, uint64_t>> g_materials;
 std::vector<Record> g_records; std::vector<Capture> g_captures; std::unordered_set<GLuint> g_wanted;
 Config g_config; Stats g_stats; remixapi_Interface g_remix{}; enum { kUntried, kRunning, kOff } g_state = kUntried;
+// The contexts that draw the 3D scene, and when they last finished a frame. Until one does, the menu goes to the largest window.
+std::shared_ptr<Objects> g_scene; std::chrono::steady_clock::time_point g_sceneSeen; int g_sceneArea = 0, g_largest = 0;
+uint64_t g_gameFrames = 0, g_androidFrames = 0, g_tracedFrames = 0; std::string g_glName;  // for the report
 uint64_t g_frame = 1; bool g_injected = false, g_configLoaded = false; EGLint g_surfaceW = 0, g_surfaceH = 0;
 Stats g_lastTotals, g_lastFrame; uint32_t g_traced = 0, g_tracedNow = 0; bool g_cutNext = false; std::string g_problem;
 
@@ -119,6 +156,10 @@ Context& ctx() {
   }
   return *t_ctx;
 }
+std::unordered_map<GLuint, BufferObj>& buffers() { return ctx().objects->buffers; }
+std::unordered_map<GLuint, TextureObj>& allTextures() { return ctx().objects->textures; }
+std::unordered_map<GLuint, Program>& programs() { return ctx().objects->programs; }
+std::unordered_map<GLuint, bool>& discards() { return ctx().objects->discards; }
 
 // ---------------------------------------------------------------- configuration
 
@@ -266,12 +307,13 @@ void reflect(GLuint id, Program& p) {
   p = Program(); p.shaders = keepShaders; p.appFeedback = feedback; p.capture = capture;
   GLint ok = 0; GLR(glGetProgramiv)(id, GL_LINK_STATUS, &ok); if (!ok) return;
   p.linked = true; bool es3 = ctx().version >= 3; char name[512]; GLint n = 0;
-  for (GLuint s : p.shaders) p.cutout |= g_discards.count(s) && g_discards[s];
+  for (GLuint s : p.shaders) p.cutout |= discards().count(s) && discards()[s];
 
   int bestPos = 0; GLR(glGetProgramiv)(id, GL_ACTIVE_ATTRIBUTES, &n);
   for (GLint i = 0; i < n; ++i) {
     GLint size; GLenum type; GLR(glGetActiveAttrib)(id, GLuint(i), sizeof(name), nullptr, &size, &type, name);
     int loc = GLR(glGetAttribLocation)(id, name); if (loc < 0 || loc >= int(kAttribs)) continue;
+    if (p.about.size() < 400) { p.about += p.about.empty() ? "in " : ", "; p.about += name; }
     std::string s = simplify(name);
     if (has(s, { "weight", "joint", "bone", "blendindic", "skin" })) { p.skinned = true; continue; }
     int score = has(s, { "position" }) ? 4 : has(s, { "pos", "vertex" }) ? 3 : 0;
@@ -298,7 +340,7 @@ void reflect(GLuint id, Program& p) {
       if (mat || vec4 || vec3) u.value.assign(size_t(size) * (mat ? 16 : 4), 0.0f);
       for (int e = 0; e < size; ++e) { GLint loc = GLR(glGetUniformLocation)(id, size > 1 ? (base + "[" + std::to_string(e) + "]").c_str() : name); if (loc >= 0) p.locations[loc] = { index, e }; }
     }
-    if (mat || (vec4 && size == 4 && has(u.name, { "mtx4x4", "Matrix", "matrix" }))) { p.mat4s.push_back(index); Role r = roleOf(u.name); if (r != kNone && p.role[r] < 0) p.role[r] = index; }
+    if (mat || (vec4 && size == 4 && has(u.name, { "mtx4x4", "Matrix", "matrix" }))) { p.mat4s.push_back(index); Role r = roleOf(u.name); if (p.about.size() < 800) p.about += "; mat4 " + u.name + (u.block >= 0 ? " (block)" : ""); if (r != kNone && p.role[r] < 0) p.role[r] = index; }
     if ((vec4 || vec3) && size == 1 && p.tint < 0 && (s == "color" || s == "ucolor" || has(s, { "basecolor", "diffusecolor", "maincolor", "albedocolor", "tint" }))) p.tint = index;
     if (u.type == GL_SAMPLER_2D) {
       p.samplers.push_back(index); GLint unit = 0, loc = GLR(glGetUniformLocation)(id, name); if (loc >= 0) GLR(glGetUniformiv)(id, loc, &unit); p.units[index] = unit;
@@ -310,6 +352,7 @@ void reflect(GLuint id, Program& p) {
     p.uniforms.push_back(std::move(u));
   }
   if (bestSampler < 0) p.sampler = -1;
+  if (p.sampler >= 0) p.about += "; texture " + p.uniforms[p.sampler].name;
   if (p.sampler >= 0) { std::string want = p.uniforms[p.sampler].name.substr(0, p.uniforms[p.sampler].name.find('[')) + "_ST"; for (size_t i = 0; i < p.uniforms.size(); ++i) if (p.uniforms[i].type == GL_FLOAT_VEC4 && p.uniforms[i].name.substr(0, p.uniforms[i].name.find('[')) == want) p.st = int(i); }
   if (g_config.logDraws) {
     static const char* const roles[] = { "world", "view", "projection", "modelView", "viewProjection", "mvp" }; std::string found;
@@ -323,7 +366,7 @@ const float* readFloats(const Program& p, int index, int floats, float* out) {
   const Uniform& u = p.uniforms[index];
   if (u.block < 0) { if (int(u.value.size()) < floats) return nullptr; std::memcpy(out, u.value.data(), size_t(floats) * 4); return out; }
   const Context& c = *t_ctx; auto b = c.uniformBuffers.find(size_t(u.block) < p.blockBinding.size() ? p.blockBinding[u.block] : 0); if (b == c.uniformBuffers.end()) return nullptr;
-  auto obj = g_buffers.find(GLuint(b->second[0])); if (obj == g_buffers.end()) return nullptr;
+  auto obj = buffers().find(GLuint(b->second[0])); if (obj == buffers().end()) return nullptr;
   const auto& data = obj->second.data; size_t at = size_t(b->second[1]) + size_t(u.offset), stride = floats == 16 ? size_t(std::max(u.stride, 16)) : 16;
   for (int row = 0; row * 4 < floats; ++row) { size_t bytes = size_t(std::min(4, floats - row * 4)) * 4; if (at + row * stride + bytes > data.size()) return nullptr; std::memcpy(out + row * 4, data.data() + at + row * stride, bytes); }
   if (floats == 16 && u.rowMajor) for (int i = 0; i < 4; ++i) for (int j = 0; j < i; ++j) std::swap(out[i * 4 + j], out[j * 4 + i]);
@@ -382,7 +425,7 @@ bool readIndices(const DrawCall& d, const Vao& vao, std::vector<uint32_t>& out) 
   if (d.indexType == 0) for (GLsizei i = 0; i < d.count; ++i) raw[size_t(i)] = uint32_t(d.first + i);
   else {
     const size_t size = typeSize(d.indexType); const uint8_t* src = static_cast<const uint8_t*>(d.indices);
-    if (vao.elements) { auto b = g_buffers.find(vao.elements); size_t at = reinterpret_cast<size_t>(d.indices); if (b == g_buffers.end() || at + size * size_t(d.count) > b->second.data.size()) return false; src = b->second.data.data() + at; }
+    if (vao.elements) { auto b = buffers().find(vao.elements); size_t at = reinterpret_cast<size_t>(d.indices); if (b == buffers().end() || at + size * size_t(d.count) > b->second.data.size()) return false; src = b->second.data.data() + at; }
     if (!src) return false;
     for (size_t i = 0; i < raw.size(); ++i) { uint32_t v = 0; std::memcpy(&v, src + i * size, size); raw[i] = v; }
   }
@@ -410,7 +453,7 @@ bool readGeometry(const Context& c, const Program& p, const DrawCall& d, bool fl
     const Attrib& a = vao.a[locs[k]];
     if (!a.on || a.divisor) { if (k == 0) return false; continue; }
     const size_t bytes = attribBytes(a), stride = a.stride ? size_t(a.stride) : bytes; const uint8_t* base = static_cast<const uint8_t*>(a.ptr);
-    if (a.buffer) { auto b = g_buffers.find(a.buffer); size_t at = reinterpret_cast<size_t>(a.ptr); if (b == g_buffers.end() || at + stride * *hi + bytes > b->second.data.size()) { if (k == 0) return false; continue; } base = b->second.data.data() + at; }
+    if (a.buffer) { auto b = buffers().find(a.buffer); size_t at = reinterpret_cast<size_t>(a.ptr); if (b == buffers().end() || at + stride * *hi + bytes > b->second.data.size()) { if (k == 0) return false; continue; } base = b->second.data.data() + at; }
     if (!base) { if (k == 0) return false; continue; }
     src[k] = { base, stride, &a };
   }
@@ -604,7 +647,8 @@ bool pickCamera(float* view, float* proj, float* viewProj, bool& cut) {
 void submitScene(Context& c) {
   float view[16], proj[16], viewProj[16]; double inverse[16]; bool cut;
   g_tracedNow = 0;
-  if (!pickCamera(view, proj, viewProj, cut) || !invert(viewProj, inverse)) { g_stats.unresolved += uint32_t(g_records.size()); return; }
+  auto became = [](const Record& r, Outcome o) { if (auto p = programs().find(r.program); p != programs().end()) p->second.outcomes[o] += r.triangles; };
+  if (!pickCamera(view, proj, viewProj, cut) || !invert(viewProj, inverse)) { for (const Record& r : g_records) became(r, kNoCamera); g_stats.unresolved += uint32_t(g_records.size()); return; }
   remixapi_CameraInfo cam{}; cam.sType = REMIXAPI_STRUCT_TYPE_CAMERA_INFO; cam.type = REMIXAPI_CAMERA_TYPE_WORLD; std::memcpy(cam.view, view, 64); std::memcpy(cam.projection, proj, 64);
   remixapi_CameraInfoFrameEventsEXT events{}; events.sType = REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT; events.flags = REMIXAPI_CAMERA_FRAME_EVENT_HISTORY_INVALID; if (cut || g_cutNext) cam.pNext = &events; g_cutNext = false;
   if (g_remix.SetupCamera(&cam) != REMIXAPI_ERROR_CODE_SUCCESS) return;
@@ -613,7 +657,7 @@ void submitScene(Context& c) {
   if (!g_captures.empty()) GLR(glGetIntegerv)(GL_COPY_READ_BUFFER_BINDING, &copyRead);
   for (Record& r : g_records) {
     float world[16]; remixapi_MeshHandle mesh = nullptr; const bool sameCamera = r.hasViewProj && nearlyEqual(viewProj, r.viewProj);
-    if (r.hasViewProj && !sameCamera) { ++g_stats.otherCamera; continue; }
+    if (r.hasViewProj && !sameCamera) { ++g_stats.otherCamera; became(r, kOtherCamera); continue; }
     if (r.capture >= 0) {
       Capture& cap = g_captures[size_t(r.capture)]; next_glBindBuffer(GL_COPY_READ_BUFFER, cap.buffer);
       auto* p = static_cast<const float*>(next_glMapBufferRange(GL_COPY_READ_BUFFER, 0, GLsizeiptr(cap.count) * 16, GL_MAP_READ_BIT)); if (!p) continue;
@@ -630,25 +674,25 @@ void submitScene(Context& c) {
     } else {
       auto it = g_meshes.find(r.mesh); if (it == g_meshes.end()) continue; mesh = it->second.handle;
       if (sameCamera && r.hasWorld) std::memcpy(world, r.world, 64);
-      else if (!withoutCamera(r.clip, inverse, world)) { ++g_stats.otherCamera; continue; }
+      else if (!withoutCamera(r.clip, inverse, world)) { ++g_stats.otherCamera; became(r, kOtherCamera); continue; }
     }
     if (!mesh) continue;
     if (r.capture < 0) { float q[12]; for (int i = 0; i < 12; ++i) q[i] = std::round(world[i / 3 * 4 + i % 3] * 1024); if (!seen.insert(hashBytes(q, sizeof(q), r.mesh)).second) continue; } // depth prepass or second pass
     uint64_t texture = 0;
-    if (r.texture) if (auto t = g_textures.find(r.texture); t != g_textures.end() && !t->second.failed) { texture = t->second.hash; auto s = g_remixTextures.find(texture); if (s != g_remixTextures.end()) s->second.second = g_frame; else if (t->second.is2D && texture) g_wanted.insert(r.texture); }
+    if (r.texture) if (auto t = allTextures().find(r.texture); t != allTextures().end() && !t->second.failed) { texture = t->second.hash; auto s = g_remixTextures.find(texture); if (s != g_remixTextures.end()) s->second.second = g_frame; else if (t->second.is2D && texture) g_wanted.insert(r.texture); }
     if (r.sky && !texture) continue;                                  // cube-mapped sky: the runtime's own sky stands in
     remixapi_InstanceInfoMaterialOverrideEXT material{}; material.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_MATERIAL_OVERRIDE_EXT; material.material = materialFor(r, texture);
     remixapi_InstanceInfoBlendEXT blend{}; blend.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BLEND_EXT; blend.pNext = &material; blend.alphaTestEnabled = r.cutout && !r.blend; blend.alphaTestReferenceValue = 128; blend.alphaTestCompareOp = 6;
     blend.alphaBlendEnabled = r.blend; blend.srcColorBlendFactor = vkBlendFactor(r.src); blend.dstColorBlendFactor = vkBlendFactor(r.dst);
     remixapi_InstanceInfo inst{}; inst.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO; inst.pNext = &blend; inst.mesh = mesh; inst.doubleSided = r.doubleSided; inst.categoryFlags = r.sky ? REMIXAPI_INSTANCE_CATEGORY_BIT_SKY : 0;
     for (int row = 0; row < 3; ++row) for (int col = 0; col < 4; ++col) inst.transform.matrix[row][col] = world[col * 4 + row];
-    if (g_remix.DrawInstance(&inst) == REMIXAPI_ERROR_CODE_SUCCESS) { ++g_stats.recorded; ++g_tracedNow; }
+    if (g_remix.DrawInstance(&inst) == REMIXAPI_ERROR_CODE_SUCCESS) { ++g_stats.recorded; ++g_tracedNow; became(r, kTraced); }
   }
   if (!g_captures.empty()) next_glBindBuffer(GL_COPY_READ_BUFFER, GLuint(copyRead));
 
   {
     StateGuard guard(c); int sent = 0;
-    for (auto it = g_wanted.begin(); it != g_wanted.end() && sent < g_config.texturesPerFrame; it = g_wanted.erase(it), ++sent) if (auto t = g_textures.find(*it); t != g_textures.end() && t->second.hash && !g_remixTextures.count(t->second.hash)) sendTexture(c, guard, t->second, t->first);
+    for (auto it = g_wanted.begin(); it != g_wanted.end() && sent < g_config.texturesPerFrame; it = g_wanted.erase(it), ++sent) if (auto t = allTextures().find(*it); t != allTextures().end() && t->second.hash && !g_remixTextures.count(t->second.hash)) sendTexture(c, guard, t->second, t->first);
   }
   remixapi_mobile_SetOutputSize(uint32_t(g_surfaceW), uint32_t(g_surfaceH));
   auto e = g_remix.Present(nullptr);
@@ -674,6 +718,9 @@ void inject() {
   GLR(eglQuerySurface)(d, s, EGL_WIDTH, &g_surfaceW); GLR(eglQuerySurface)(d, s, EGL_HEIGHT, &g_surfaceH);
   if (g_surfaceW > 0 && g_surfaceH > 0) submitScene(ctx());
 }
+
+void surfaceSize(EGLint& w, EGLint& h) { EGLDisplay d = GLR(eglGetCurrentDisplay)(); EGLSurface s = GLR(eglGetCurrentSurface)(EGL_DRAW); w = h = 0; if (s == EGL_NO_SURFACE) return; GLR(eglQuerySurface)(d, s, EGL_WIDTH, &w); GLR(eglQuerySurface)(d, s, EGL_HEIGHT, &h); }
+void leaveScene() { g_scene.reset(); g_sceneArea = g_largest = 0; g_records.clear(); g_captures.clear(); g_wanted.clear(); g_injected = false; }
 
 // ---------------------------------------------------------------- the menu
 
@@ -726,7 +773,7 @@ struct MenuHost final : rpm_menu::Host {
   std::vector<rpm_menu::TextureItem> textures() override {
     std::unordered_map<uint64_t, rpm_menu::Tag> tags; for (auto t : { rpm_menu::kUi, rpm_menu::kSky, rpm_menu::kIgnore }) for (uint64_t h : hashes(t)) tags[h] = t;
     std::vector<rpm_menu::TextureItem> out; std::unordered_set<uint64_t> seen;
-    for (auto& [id, t] : g_textures) {
+    for (auto& [id, t] : allTextures()) {
       auto sent = g_remixTextures.find(t.hash); auto tag = tags.find(t.hash); if (!t.hash || !t.is2D || !t.width || (tag == tags.end() && (sent == g_remixTextures.end() || sent->second.second + 120 < g_frame)) || !seen.insert(t.hash).second) continue;
       out.push_back({ t.hash, id, t.width, t.height, tag == tags.end() ? rpm_menu::kWorld : tag->second });
     }
@@ -750,7 +797,7 @@ void drawMenu() {
   EGLDisplay display = GLR(eglGetCurrentDisplay)(); EGLSurface surface = GLR(eglGetCurrentSurface)(EGL_DRAW); EGLint w = 0, h = 0;
   if (!GLR(eglQuerySurface)(display, surface, EGL_WIDTH, &w) || !GLR(eglQuerySurface)(display, surface, EGL_HEIGHT, &h) || w < 64 || h < 64) return;
   static auto last = std::chrono::steady_clock::now(); auto now = std::chrono::steady_clock::now(); const float seconds = std::chrono::duration<float>(now - last).count(); last = now;
-  if (g_config.menu) rpm_menu::startTouch();
+  rpm_menu::startTouch();
   ImDrawData* data = rpm_menu::frame(g_menuHost, w, h, seconds); if (!data || !data->TotalVtxCount) return;
 
   Context& c = ctx(); GLint scissor[4], blend[4], equation[2]; auto get = GLR(glGetIntegerv); get(GL_SCISSOR_BOX, scissor);
@@ -779,7 +826,13 @@ void drawMenu() {
 }
 
 void endFrame() {
+  Context& c = ctx(); EGLint w, h; surfaceSize(w, h);
+  if (!g_gameFrames++) { auto text = [](GLenum e) { auto* t = reinterpret_cast<const char*>(GLR(glGetString)(e)); return std::string(t ? t : "?"); }; g_glName = text(GL_RENDERER) + ", " + text(GL_VERSION); }
+  if (c.objects == g_scene) { g_sceneSeen = std::chrono::steady_clock::now(); g_sceneArea = std::max(g_sceneArea, w * h); }
+  else if (g_scene && std::chrono::steady_clock::now() - g_sceneSeen < std::chrono::seconds(2)) return;
+  else { if (g_scene) leaveScene(); if (w * h < g_largest) return; g_largest = w * h; }
   if (!g_injected && !g_records.empty()) inject();
+  if (g_tracedNow) ++g_tracedFrames;
   g_traced = g_tracedNow; g_tracedNow = 0;
   g_lastFrame.instanced = g_stats.instanced - g_lastTotals.instanced; g_lastFrame.otherCamera = g_stats.otherCamera - g_lastTotals.otherCamera; g_lastFrame.noShadow = g_stats.noShadow - g_lastTotals.noShadow;
   g_lastFrame.noPosition = g_stats.noPosition - g_lastTotals.noPosition; g_lastFrame.notTriangles = g_stats.notTriangles - g_lastTotals.notTriangles; g_lastFrame.unresolved = g_stats.unresolved - g_lastTotals.unresolved; g_lastTotals = g_stats;
@@ -795,34 +848,77 @@ void endFrame() {
     for (auto it = g_materials.begin(); it != g_materials.end();) if (it->second.second + keep < g_frame) { g_remix.DestroyMaterial(it->second.first); it = g_materials.erase(it); } else ++it;
     for (auto it = g_remixTextures.begin(); it != g_remixTextures.end();) if (it->second.second + keep * 4 < g_frame) { g_remix.DestroyTexture(it->second.first); it = g_remixTextures.erase(it); } else ++it;
   }
-  g_records.clear(); g_captures.clear(); if (t_ctx) t_ctx->captureUsed = 0;
+  g_records.clear(); g_captures.clear(); c.captureUsed = 0;
   g_injected = false; ++g_frame;
+}
+
+// The first line is a word for the app, the rest is for whoever looks into a problem.
+std::string reportText() {
+  Lock l(g_lock); std::string out; char b[600];
+  auto line = [&](const char* f, auto... v) { std::snprintf(b, sizeof(b), f, v...); out += b; out += '\n'; };
+  const char* result = g_state == kOff ? "off" : g_tracedFrames ? "traced" : !g_gameFrames ? "no-opengl" : g_state == kRunning && g_scene ? "nothing-traced" : "no-3d";
+  line("%s", result); line("wrapper %s", kWrapperVersion);
+  if (g_state == kOff) line("problem: %s", g_problem.empty() ? "switched off in the settings file" : g_problem.c_str());
+  line("frames: %llu by the game, %llu by Android's windows, %llu traced", static_cast<unsigned long long>(g_gameFrames), static_cast<unsigned long long>(g_androidFrames), static_cast<unsigned long long>(g_tracedFrames));
+  if (!g_glName.empty()) line("OpenGL: %s", g_glName.c_str());
+  if (g_state == kRunning) {
+    remixapi_MobileStats s{}; s.structSize = sizeof(s); remixapi_mobile_GetStats(&s); remixapi_MobileCaps caps{}; caps.structSize = sizeof(caps); remixapi_mobile_GetCaps(&caps);
+    line("Vulkan: %s", caps.deviceName); line("picture: %d x %d, ray tracing %.1f ms, %.0f MB, %u meshes, %u textures", g_surfaceW, g_surfaceH, double(s.gpuMilliseconds), double(s.deviceMemoryBytes) / 1048576, s.meshes, s.textures);
+    line("last frame: %u objects traced; left out: %u other camera, %u instanced, %u not triangles, %u no position, %u no vertex data, %u no camera", g_traced, g_lastFrame.otherCamera, g_lastFrame.instanced, g_lastFrame.notTriangles, g_lastFrame.noPosition, g_lastFrame.noShadow, g_lastFrame.unresolved);
+  }
+  std::vector<std::pair<uint64_t, const Program*>> busy;
+  for (auto& [e, c] : g_contexts) for (auto& [id, p] : c.objects->programs) { uint64_t sum = 0; for (uint64_t n : p.outcomes) sum += n; if (sum) busy.push_back({ sum, &p }); }
+  std::sort(busy.begin(), busy.end()); busy.erase(std::unique(busy.begin(), busy.end()), busy.end()); std::reverse(busy.begin(), busy.end());
+  for (size_t i = 0; i < busy.size() && i < 12; ++i) {
+    const Program& p = *busy[i].second; std::string sums; for (int o = 0; o < kOutcomes; ++o) if (p.outcomes[o]) sums += (sums.empty() ? "" : ", ") + std::to_string(p.outcomes[o]) + " " + kOutcomeNames[o];
+    out += "shader: " + sums + "\n  " + p.about + (p.skinned ? "; skinned" : "") + (p.cutout ? "; cutout" : "") + "\n";
+  }
+  for (char& c : out) if (static_cast<unsigned char>(c) > 126) c = '?'; // Java's string function wants its own flavor of UTF-8
+  if (out.size() > 12000) out.resize(12000);
+  return out;
+}
+
+// Android finished a frame of one of its own windows. In a game that draws with Vulkan, this is all the wrapper gets to see.
+void androidWindowSwap() {
+  { Lock l(g_lock); if (g_androidFrames++) return; loadConfig(); }
+  rpm_menu::startTouch();
 }
 
 bool vaoColorOn(Context& c, const Program& p) { return c.vaos[c.vao].a[p.color].on; }
 
+// One scene is traced at a time. A larger window takes over from a smaller one, and any window from one that stopped drawing.
+bool ownsScene(Context& c) {
+  if (c.objects == g_scene) return true;
+  EGLint w, h; surfaceSize(w, h);
+  if (g_scene && w * h <= g_sceneArea && std::chrono::steady_clock::now() - g_sceneSeen < std::chrono::seconds(2)) return false;
+  leaveScene(); g_scene = c.objects; g_sceneArea = w * h; g_sceneSeen = std::chrono::steady_clock::now();
+  return true;
+}
+
 // Looks at one draw before it runs. Returns false when the game's own draw should be skipped.
 bool onDraw(const DrawCall& d) {
   Lock l(g_lock); Context& c = ctx();
-  if (c.drawFbo) if (auto f = c.fbos.find(c.drawFbo); f != c.fbos.end() && f->second.texture) g_textures[f->second.texture].renderedFrame = g_frame;
-  if (g_injected || d.count <= 0 || d.instances == 0 || !c.program || !startRuntime() || !g_config.rayTracing) return true;
-  auto found = g_programs.find(c.program); if (found == g_programs.end() || !found->second.linked) return true;
+  if (c.drawFbo) if (auto f = c.fbos.find(c.drawFbo); f != c.fbos.end() && f->second.texture) allTextures()[f->second.texture].renderedFrame = g_frame;
+  if ((g_injected && c.objects == g_scene) || d.count <= 0 || d.instances == 0 || !c.program || !startRuntime() || !g_config.rayTracing) return true;
+  auto found = programs().find(c.program); if (found == programs().end() || !found->second.linked) return true;
   Program& p = found->second;
   auto textureAt = [&](int sampler) -> GLuint { auto u = p.units.find(sampler); return u != p.units.end() && u->second >= 0 && u->second < GLint(kUnits) ? c.tex2D[u->second] : 0; };
-  Record r; r.texture = p.sampler >= 0 ? textureAt(p.sampler) : 0;
-  const auto tex = g_textures.find(r.texture); const bool uiTagged = tex != g_textures.end() && tex->second.hash && g_config.uiTextures.count(tex->second.hash);
+  auto left = [&](Outcome o) { p.outcomes[o] += uint64_t(d.count) / 3 * uint64_t(std::max(d.instances, 1)); };
+  Record r; r.program = c.program; r.texture = p.sampler >= 0 ? textureAt(p.sampler) : 0;
+  const auto tex = allTextures().find(r.texture); const bool uiTagged = tex != allTextures().end() && tex->second.hash && g_config.uiTextures.count(tex->second.hash);
   const bool perspective = !uiTagged && readMatrices(p, r) && !(!c.depthTest && c.blend);
   if (!perspective) {
-    if (c.drawFbo || g_records.empty()) return true;
-    for (int s : p.samplers) if (auto t = g_textures.find(textureAt(s)); t != g_textures.end() && t->second.renderedFrame + 1 >= g_frame) return true; // the game's post-processing: its output goes below ours
+    left(kFlat);
+    if (c.drawFbo || c.objects != g_scene || g_records.empty()) return true;
+    for (int s : p.samplers) if (auto t = allTextures().find(textureAt(s)); t != allTextures().end() && t->second.renderedFrame + 1 >= g_frame) return true; // the game's post-processing: its output goes below ours
     inject();                                                         // first UI draw: the scene is complete
     return true;
   }
-  if (!c.colorMask) return true;                                      // depth prepass
+  if (!c.colorMask || !ownsScene(c)) return true;                     // depth prepass, or another window's 3D
   if (c.drawFbo) { auto f = c.fbos.find(c.drawFbo); if (f != c.fbos.end() && !f->second.color) return true; } // shadow map
-  if (d.mode != GL_TRIANGLES && d.mode != GL_TRIANGLE_STRIP && d.mode != GL_TRIANGLE_FAN) { ++g_stats.notTriangles; return true; }
-  if (d.instances > 1) { ++g_stats.instanced; return true; }
-  if (p.position < 0) { ++g_stats.noPosition; return true; }
+  if (d.mode != GL_TRIANGLES && d.mode != GL_TRIANGLE_STRIP && d.mode != GL_TRIANGLE_FAN) { ++g_stats.notTriangles; left(kNotTriangles); return true; }
+  if (d.instances > 1) { ++g_stats.instanced; left(kInstanced); return true; }
+  if (p.position < 0) { ++g_stats.noPosition; left(kNoPosition); return true; }
 
   r.blend = c.blend && !(c.src == GL_ONE && c.dst == GL_ZERO); r.src = c.src; r.dst = c.dst; r.cutout = p.cutout; r.doubleSided = !c.cull; r.sky = g_config.autoSky && !c.depthMask && !r.blend;
   if (r.blend && c.dst == GL_ZERO) r.blend = false;
@@ -834,7 +930,7 @@ bool onDraw(const DrawCall& d) {
 
   if (p.skinned && p.capture) {
     Capture cap; uint32_t first = 0;
-    if (!readGeometry(c, p, d, flip, cap.vertices, cap.indices, first)) { ++g_stats.noShadow; return true; }
+    if (!readGeometry(c, p, d, flip, cap.vertices, cap.indices, first)) { ++g_stats.noShadow; left(kNoData); return true; }
     cap.count = uint32_t(cap.vertices.size());
     if (captureSkinned(c, first, cap.count, cap.buffer)) { r.capture = int(g_captures.size()); r.triangles = uint32_t(cap.indices.size() / 3); g_captures.push_back(std::move(cap)); g_records.push_back(r); return !g_config.skipRaster; }
   }
@@ -842,20 +938,20 @@ bool onDraw(const DrawCall& d) {
   // A mesh is known by the buffers behind it and their version, so an unchanged draw costs a hash and no vertex reads.
   uint64_t key = hashValue(d.mode, flip); bool client = d.indexType && !vao.elements;
   const int64_t range[4] = { d.count, d.first, int64_t(d.indexType), d.baseVertex }; key = hashBytes(range, sizeof(range), key);
-  if (d.indexType && vao.elements) { const uint64_t e[3] = { vao.elements, g_buffers[vao.elements].version, reinterpret_cast<uint64_t>(d.indices) }; key = hashBytes(e, sizeof(e), key); }
+  if (d.indexType && vao.elements) { const uint64_t e[3] = { vao.elements, buffers()[vao.elements].version, reinterpret_cast<uint64_t>(d.indices) }; key = hashBytes(e, sizeof(e), key); }
   for (int loc : { p.position, p.normal, p.texcoord, p.color }) {
     if (loc < 0) { key = hashValue(loc, key); continue; }
     const Attrib& a = vao.a[loc]; client |= a.on && !a.buffer;
-    const uint64_t e[9] = { a.on, a.buffer, a.buffer ? g_buffers[a.buffer].version : 0, uint64_t(a.size), a.type, a.norm, uint64_t(a.stride), a.buffer ? reinterpret_cast<uint64_t>(a.ptr) : 0, a.divisor }; key = hashBytes(e, sizeof(e), key);
+    const uint64_t e[9] = { a.on, a.buffer, a.buffer ? buffers()[a.buffer].version : 0, uint64_t(a.size), a.type, a.norm, uint64_t(a.stride), a.buffer ? reinterpret_cast<uint64_t>(a.ptr) : 0, a.divisor }; key = hashBytes(e, sizeof(e), key);
   }
   std::vector<remixapi_HardcodedVertex> vertices; std::vector<uint32_t> indices; uint32_t first = 0;
   if (client) { // client arrays carry no version, so the content is the key
-    if (!readGeometry(c, p, d, flip, vertices, indices, first)) { ++g_stats.noShadow; return true; }
+    if (!readGeometry(c, p, d, flip, vertices, indices, first)) { ++g_stats.noShadow; left(kNoData); return true; }
     key = hashBytes(indices.data(), indices.size() * 4, hashBytes(vertices.data(), vertices.size() * sizeof(vertices[0]), key));
   }
   auto [it, fresh] = g_meshes.try_emplace(key);
   if (fresh) {
-    if (!client && !readGeometry(c, p, d, flip, vertices, indices, first)) ++g_stats.noShadow;
+    if (!client && !readGeometry(c, p, d, flip, vertices, indices, first)) { ++g_stats.noShadow; left(kNoData); }
     else { it->second.handle = createMesh(key, vertices, indices); it->second.triangles = uint32_t(indices.size() / 3); for (auto& v : vertices) for (float x : v.position) it->second.radius = std::max(it->second.radius, std::fabs(x)); }
   }
   it->second.used = g_frame;
@@ -866,12 +962,17 @@ bool onDraw(const DrawCall& d) {
 
 // ---------------------------------------------------------------- hooks
 
-BufferObj* boundBuffer(GLenum target) { Context& c = ctx(); GLuint id = target == GL_ELEMENT_ARRAY_BUFFER ? c.vaos[c.vao].elements : c.bound[target]; return id ? &g_buffers[id] : nullptr; }
+BufferObj* boundBuffer(GLenum target) { Context& c = ctx(); GLuint id = target == GL_ELEMENT_ARRAY_BUFFER ? c.vaos[c.vao].elements : c.bound[target]; return id ? &buffers()[id] : nullptr; }
 
 EGLBoolean hook_eglMakeCurrent(EGLDisplay d, EGLSurface dr, EGLSurface rd, EGLContext c) {
   EGLBoolean ok = next_eglMakeCurrent(d, dr, rd, c);
   if (ok) { Lock l(g_lock); for (const RemixHook& h : kHooks) if (!*h.next && g_resolve) *h.next = reinterpret_cast<RemixProc>(g_resolve(g_resolveUser, h.name)); loadConfig(); t_ctx = c == EGL_NO_CONTEXT ? nullptr : &g_contexts[c]; }
   return ok;
+}
+EGLContext hook_eglCreateContext(EGLDisplay d, EGLConfig config, EGLContext share, const EGLint* attributes) {
+  EGLContext made = next_eglCreateContext(d, config, share, attributes); if (made == EGL_NO_CONTEXT) return made;
+  Lock l(g_lock); Context fresh; if (auto it = g_contexts.find(share); share != EGL_NO_CONTEXT && it != g_contexts.end()) fresh.objects = it->second.objects;
+  g_contexts[made] = std::move(fresh); return made;
 }
 EGLBoolean hook_eglDestroyContext(EGLDisplay d, EGLContext c) { EGLBoolean ok = next_eglDestroyContext(d, c); if (ok) { Lock l(g_lock); auto it = g_contexts.find(c); if (it != g_contexts.end() && t_ctx != &it->second) g_contexts.erase(it); } return ok; }
 EGLBoolean hook_eglSwapBuffers(EGLDisplay d, EGLSurface s) { { Lock l(g_lock); endFrame(); } return next_eglSwapBuffers(d, s); }
@@ -901,7 +1002,7 @@ GLboolean hook_glUnmapBuffer(GLenum t) { unmapping(t); return next_glUnmapBuffer
 GLboolean hook_glUnmapBufferOES(GLenum t) { unmapping(t); return next_glUnmapBufferOES(t); }
 void hook_glDeleteBuffers(GLsizei n, const GLuint* b) {
   next_glDeleteBuffers(n, b); Lock l(g_lock); Context& c = ctx();
-  for (GLsizei i = 0; i < n; ++i) if (b[i]) { if (auto it = g_buffers.find(b[i]); it != g_buffers.end()) { uint32_t v = it->second.version + 1; it->second = {}; it->second.version = v; } for (auto& [t, id] : c.bound) if (id == b[i]) id = 0; Vao& v = c.vaos[c.vao]; if (v.elements == b[i]) v.elements = 0; }
+  for (GLsizei i = 0; i < n; ++i) if (b[i]) { if (auto it = buffers().find(b[i]); it != buffers().end()) { uint32_t v = it->second.version + 1; it->second = {}; it->second.version = v; } for (auto& [t, id] : c.bound) if (id == b[i]) id = 0; Vao& v = c.vaos[c.vao]; if (v.elements == b[i]) v.elements = 0; }
 }
 void bindVao(GLuint a) { Lock l(g_lock); Context& c = ctx(); c.vao = a; c.vaos[a]; }
 void hook_glBindVertexArray(GLuint a) { next_glBindVertexArray(a); bindVao(a); }
@@ -919,12 +1020,12 @@ void hook_glShaderSource(GLuint s, GLsizei n, const GLchar* const* src, const GL
   next_glShaderSource(s, n, src, len); bool discard = false; std::string text;
   for (GLsizei i = 0; i < n; ++i) text.append(src[i], len && len[i] >= 0 ? size_t(len[i]) : std::strlen(src[i]));
   for (size_t at = 0; (at = text.find("discard", at)) != std::string::npos; at += 7) { size_t line = text.rfind('\n', at); size_t comment = text.find("//", line == std::string::npos ? 0 : line); if (comment == std::string::npos || comment > at) { discard = true; break; } }
-  Lock l(g_lock); g_discards[s] = discard;
+  Lock l(g_lock); discards()[s] = discard;
 }
-void hook_glAttachShader(GLuint p, GLuint s) { next_glAttachShader(p, s); Lock l(g_lock); g_programs[p].shaders.push_back(s); }
-void hook_glTransformFeedbackVaryings(GLuint p, GLsizei n, const GLchar* const* v, GLenum m) { next_glTransformFeedbackVaryings(p, n, v, m); Lock l(g_lock); g_programs[p].appFeedback = n > 0; }
+void hook_glAttachShader(GLuint p, GLuint s) { next_glAttachShader(p, s); Lock l(g_lock); programs()[p].shaders.push_back(s); }
+void hook_glTransformFeedbackVaryings(GLuint p, GLsizei n, const GLchar* const* v, GLenum m) { next_glTransformFeedbackVaryings(p, n, v, m); Lock l(g_lock); programs()[p].appFeedback = n > 0; }
 void hook_glLinkProgram(GLuint id) {
-  next_glLinkProgram(id); Lock l(g_lock); Program& p = g_programs[id]; p.capture = false; reflect(id, p);
+  next_glLinkProgram(id); Lock l(g_lock); Program& p = programs()[id]; p.capture = false; reflect(id, p);
   if (p.linked && p.skinned && !p.appFeedback && g_config.captureSkinned && ctx().version >= 3) { // relink so gl_Position can be read back
     const char* out = "gl_Position"; next_glTransformFeedbackVaryings(id, 1, &out, GL_INTERLEAVED_ATTRIBS); next_glLinkProgram(id);
     GLint ok = 0; GLR(glGetProgramiv)(id, GL_LINK_STATUS, &ok);
@@ -932,19 +1033,19 @@ void hook_glLinkProgram(GLuint id) {
     reflect(id, p);
   }
 }
-void hook_glProgramBinary(GLuint p, GLenum f, const void* b, GLsizei n) { next_glProgramBinary(p, f, b, n); Lock l(g_lock); reflect(p, g_programs[p]); }
+void hook_glProgramBinary(GLuint p, GLenum f, const void* b, GLsizei n) { next_glProgramBinary(p, f, b, n); Lock l(g_lock); reflect(p, programs()[p]); }
 void hook_glUseProgram(GLuint p) { next_glUseProgram(p); Lock l(g_lock); ctx().program = p; }
-void hook_glDeleteProgram(GLuint p) { next_glDeleteProgram(p); Lock l(g_lock); if (ctx().program != p) g_programs.erase(p); }
-void hook_glUniformBlockBinding(GLuint p, GLuint i, GLuint b) { next_glUniformBlockBinding(p, i, b); Lock l(g_lock); auto& v = g_programs[p].blockBinding; if (i < v.size()) v[i] = b; }
+void hook_glDeleteProgram(GLuint p) { next_glDeleteProgram(p); Lock l(g_lock); if (ctx().program != p) programs().erase(p); }
+void hook_glUniformBlockBinding(GLuint p, GLuint i, GLuint b) { next_glUniformBlockBinding(p, i, b); Lock l(g_lock); auto& v = programs()[p].blockBinding; if (i < v.size()) v[i] = b; }
 
 void storeUniform(GLuint program, GLint location, GLsizei n, const float* v, int components, bool transpose = false) {
   if (location < 0 || !v) return;
-  Lock l(g_lock); auto it = g_programs.find(program); if (it == g_programs.end()) return;
+  Lock l(g_lock); auto it = programs().find(program); if (it == programs().end()) return;
   auto loc = it->second.locations.find(location); if (loc == it->second.locations.end()) return;
   Uniform& u = it->second.uniforms[size_t(loc->second.first)]; const size_t slot = components == 16 ? 16 : 4;
   for (GLsizei i = 0; i < n; ++i) { size_t at = size_t(loc->second.second + i) * slot; if (at + slot > u.value.size()) break; for (int k = 0; k < components; ++k) u.value[at + size_t(k)] = v[i * components + (transpose ? k % 4 * 4 + k / 4 : k)]; }
 }
-void storeSampler(GLint location, GLint v) { Lock l(g_lock); auto it = g_programs.find(ctx().program); if (it == g_programs.end()) return; auto loc = it->second.locations.find(location); if (loc != it->second.locations.end() && loc->second.second == 0) it->second.units[loc->second.first] = v; }
+void storeSampler(GLint location, GLint v) { Lock l(g_lock); auto it = programs().find(ctx().program); if (it == programs().end()) return; auto loc = it->second.locations.find(location); if (loc != it->second.locations.end() && loc->second.second == 0) it->second.units[loc->second.first] = v; }
 GLuint currentProgram() { return ctx().program; }
 void hook_glUniform1i(GLint l, GLint v) { next_glUniform1i(l, v); storeSampler(l, v); }
 void hook_glUniform1iv(GLint l, GLsizei n, const GLint* v) { next_glUniform1iv(l, n, v); if (n > 0 && v) storeSampler(l, v[0]); }
@@ -957,8 +1058,8 @@ void hook_glProgramUniform4fv(GLuint p, GLint l, GLsizei n, const GLfloat* v) { 
 void hook_glProgramUniformMatrix4fv(GLuint p, GLint l, GLsizei n, GLboolean t, const GLfloat* v) { next_glProgramUniformMatrix4fv(p, l, n, t, v); storeUniform(p, l, n, v, 16, t); }
 
 void hook_glActiveTexture(GLenum t) { next_glActiveTexture(t); Lock l(g_lock); ctx().unit = t - GL_TEXTURE0; }
-void hook_glBindTexture(GLenum t, GLuint x) { next_glBindTexture(t, x); Lock l(g_lock); Context& c = ctx(); if (t == GL_TEXTURE_2D && c.unit < kUnits) { c.tex2D[c.unit] = x; if (x) g_textures[x].is2D = true; } }
-void hook_glDeleteTextures(GLsizei n, const GLuint* t) { next_glDeleteTextures(n, t); Lock l(g_lock); Context& c = ctx(); for (GLsizei i = 0; i < n; ++i) if (t[i]) { g_textures.erase(t[i]); g_wanted.erase(t[i]); for (GLuint& b : c.tex2D) if (b == t[i]) b = 0; } }
+void hook_glBindTexture(GLenum t, GLuint x) { next_glBindTexture(t, x); Lock l(g_lock); Context& c = ctx(); if (t == GL_TEXTURE_2D && c.unit < kUnits) { c.tex2D[c.unit] = x; if (x) allTextures()[x].is2D = true; } }
+void hook_glDeleteTextures(GLsizei n, const GLuint* t) { next_glDeleteTextures(n, t); Lock l(g_lock); Context& c = ctx(); for (GLsizei i = 0; i < n; ++i) if (t[i]) { allTextures().erase(t[i]); if (c.objects == g_scene) g_wanted.erase(t[i]); for (GLuint& b : c.tex2D) if (b == t[i]) b = 0; } }
 
 size_t pixelBytes(GLenum f, GLenum t) {
   int n = 4; switch (f) { case GL_RED: case GL_ALPHA: case GL_LUMINANCE: case GL_DEPTH_COMPONENT: n = 1; break; case GL_RG: case GL_LUMINANCE_ALPHA: n = 2; break; case GL_RGB: n = 3; break; default: break; }
@@ -967,8 +1068,8 @@ size_t pixelBytes(GLenum f, GLenum t) {
 // The hash comes from the uploaded bytes, so a texture keeps its hash across runs and can be tagged in the config file.
 void touchTexture(GLenum target, GLint level, uint64_t region, const void* p, size_t size) {
   Context& c = ctx(); if (target != GL_TEXTURE_2D || level != 0 || c.unit >= kUnits || !c.tex2D[c.unit]) return;
-  TextureObj& t = g_textures[c.tex2D[c.unit]];
-  if (GLuint unpack = c.version >= 3 ? c.bound[GL_PIXEL_UNPACK_BUFFER] : 0) { auto& b = g_buffers[unpack]; size_t at = reinterpret_cast<size_t>(p); if (at + size > b.data.size()) return; p = b.data.data() + at; }
+  TextureObj& t = allTextures()[c.tex2D[c.unit]];
+  if (GLuint unpack = c.version >= 3 ? c.bound[GL_PIXEL_UNPACK_BUFFER] : 0) { auto& b = buffers()[unpack]; size_t at = reinterpret_cast<size_t>(p); if (at + size > b.data.size()) return; p = b.data.data() + at; }
   else if (!p) return;
   t.hash = hashBytes(p, size, hashValue(region, t.hash)); t.failed = false;
 }
@@ -976,7 +1077,7 @@ size_t uploadBytes(GLsizei w, GLsizei h, GLenum f, GLenum ty) {
   GLint align = 4, row = 0; GLR(glGetIntegerv)(GL_UNPACK_ALIGNMENT, &align); if (ctx().version >= 3) GLR(glGetIntegerv)(GL_UNPACK_ROW_LENGTH, &row);
   size_t bpp = pixelBytes(f, ty), line = size_t(row > 0 ? row : w) * bpp; line = (line + size_t(align) - 1) / size_t(align) * size_t(align); return h > 0 ? line * size_t(h - 1) + size_t(w) * bpp : 0;
 }
-void defineTexture(GLenum target, GLint level, GLenum internal, GLsizei w, GLsizei h) { Context& c = ctx(); if (target != GL_TEXTURE_2D || level != 0 || c.unit >= kUnits || !c.tex2D[c.unit]) return; TextureObj& t = g_textures[c.tex2D[c.unit]]; t.width = uint32_t(w); t.height = uint32_t(h); t.internal = internal; t.hash = 0; t.failed = false; t.is2D = true; }
+void defineTexture(GLenum target, GLint level, GLenum internal, GLsizei w, GLsizei h) { Context& c = ctx(); if (target != GL_TEXTURE_2D || level != 0 || c.unit >= kUnits || !c.tex2D[c.unit]) return; TextureObj& t = allTextures()[c.tex2D[c.unit]]; t.width = uint32_t(w); t.height = uint32_t(h); t.internal = internal; t.hash = 0; t.failed = false; t.is2D = true; }
 uint64_t region(GLint x, GLint y, GLsizei w, GLsizei h) { return uint64_t(uint16_t(x)) | uint64_t(uint16_t(y)) << 16 | uint64_t(uint16_t(w)) << 32 | uint64_t(uint16_t(h)) << 48; }
 void hook_glTexImage2D(GLenum t, GLint l, GLint i, GLsizei w, GLsizei h, GLint b, GLenum f, GLenum ty, const void* p) { next_glTexImage2D(t, l, i, w, h, b, f, ty, p); Lock k(g_lock); defineTexture(t, l, GLenum(i), w, h); touchTexture(t, l, region(0, 0, w, h), p, uploadBytes(w, h, f, ty)); }
 void hook_glTexSubImage2D(GLenum t, GLint l, GLint x, GLint y, GLsizei w, GLsizei h, GLenum f, GLenum ty, const void* p) { next_glTexSubImage2D(t, l, x, y, w, h, f, ty, p); Lock k(g_lock); touchTexture(t, l, region(x, y, w, h), p, uploadBytes(w, h, f, ty)); }
@@ -1008,6 +1109,11 @@ void hook_glDrawArraysInstanced(GLenum m, GLint f, GLsizei n, GLsizei c) { if (o
 void hook_glDrawElementsInstanced(GLenum m, GLsizei n, GLenum t, const void* i, GLsizei c) { if (onDraw({ m, n, 0, t, i, 0, c })) next_glDrawElementsInstanced(m, n, t, i, c); }
 
 } // namespace
+
+std::string rpm_menu::report() { return reportText(); }
+#ifndef __ANDROID__
+extern "C" __attribute__((visibility("default"))) const char* remix_test_report() { static std::string text; text = reportText(); return text.c_str(); } // for preload.cpp
+#endif
 
 extern "C" {
 // Android's GLES layer interface (Android 10 and later). The loader calls Initialize once, then GetProcAddress for each entry point.

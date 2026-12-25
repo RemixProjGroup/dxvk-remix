@@ -1,11 +1,14 @@
 package remixplus.mobile.app;
 
 import android.app.ActivityManager;
+import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -29,6 +32,8 @@ final class App {
   private final Context context;
   private final Games games;
   private final Installer installer;
+  /** What the wrapper said in each game's last run, and when that run began. */
+  private final SharedPreferences reports;
   private final ExecutorService work = Executors.newSingleThreadExecutor();
   private final Handler main = new Handler(Looper.getMainLooper());
   private final Map<String, JSONObject> found = new LinkedHashMap<>();
@@ -51,6 +56,7 @@ final class App {
     context = c;
     games = new Games(c);
     installer = new Installer(c, games);
+    reports = c.getSharedPreferences("reports", Context.MODE_PRIVATE);
   }
 
   void show(MainActivity a) {
@@ -77,7 +83,8 @@ final class App {
       return;
     }
     try {
-      if (GameFiles.read(Games.apks(p.applicationInfo)).hasWrapper != t.optBoolean("restore")) {
+      GameFiles now = GameFiles.read(Games.apks(p.applicationInfo));
+      if (t.optBoolean("update") ? now.hasWrapper && installer.isCurrent(now.wrapperCrc) : now.hasWrapper != t.optBoolean("restore")) {
         installer.finished(t);
       }
     } catch (IOException e) {
@@ -132,7 +139,12 @@ final class App {
       JSONObject s = new JSONObject();
       JSONArray list = new JSONArray();
       for (JSONObject g : found.values()) {
-        list.put(g.put("original", installer.hasOriginal(g.getString("package"))));
+        String p = g.getString("package");
+        g.put("original", installer.hasOriginal(p));
+        if (g.getString("status").equals("installed")) {
+          g.put("old", !installer.isCurrent(g.optLong("wrapper"))).put("report", reports.getString(p, "")).put("played", reports.getLong("played:" + p, 0));
+        }
+        list.put(g);
       }
       JSONArray kept = new JSONArray();
       File[] originals = new File(context.getFilesDir(), "originals").listFiles();
@@ -225,6 +237,22 @@ final class App {
     });
   }
 
+  void update(final String packageName, final String name) {
+    if (installer.task() != null) {
+      return;
+    }
+    run("Updating Remix Plus in " + name, new Work() {
+      @Override public void run() throws Exception {
+        installer.prepareUpdate(packageName, name, new Patcher.Progress() {
+          @Override public void at(int n) {
+            busy("Updating Remix Plus in " + name, n);
+          }
+        });
+        nextSoon();
+      }
+    });
+  }
+
   void restore(final String packageName, final String name) {
     if (installer.task() != null) {
       return;
@@ -253,7 +281,7 @@ final class App {
       return;
     }
     String packageName = t.optString("package");
-    if (games.info(packageName) != null) {
+    if (games.info(packageName) != null && !t.optBoolean("update")) {
       if (screen != null) {
         screen.startActivityForResult(new Intent(Intent.ACTION_UNINSTALL_PACKAGE, Uri.parse("package:" + packageName)).putExtra(Intent.EXTRA_RETURN_RESULT, true), UNINSTALL);
       }
@@ -353,6 +381,9 @@ final class App {
     if (unity) {
       start.putExtra("unity", "-force-gles");
     }
+    Intent report = new Intent("remixplus.mobile.app.REPORT").setClass(context, ReportReceiver.class).putExtra("package", packageName);
+    start.putExtra("remixplus.report", PendingIntent.getBroadcast(context, packageName.hashCode(), report, PendingIntent.FLAG_UPDATE_CURRENT | Installer.MUTABLE));
+    reports.edit().remove(packageName).putLong("played:" + packageName, System.currentTimeMillis()).apply();
     main.postDelayed(new Runnable() {
       @Override public void run() {
         if (screen != null) {
@@ -360,6 +391,21 @@ final class App {
         }
       }
     }, 600);
+  }
+
+  void reported(String packageName, String text) {
+    if (packageName != null && text != null) {
+      reports.edit().putString(packageName, text.length() > 12000 ? text.substring(0, 12000) : text).apply();
+      changed();
+    }
+  }
+
+  /** Text for a bug report: the game, the phone and what the wrapper said. */
+  synchronized String reportFor(String packageName) {
+    JSONObject g = found.get(packageName);
+    String said = reports.getString(packageName, "");
+    return (g == null ? "" : g.optString("name") + " " + g.optString("version") + ", " + (g.optString("engine").isEmpty() ? "unknown engine" : g.optString("engine")) + "\n") + packageName + "\n"
+        + Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + ", " + (graphics == null ? "" : graphics[0]) + "\n" + (said.isEmpty() ? "The wrapper did not report from the game." : said);
   }
 
   /** Opens the list of devices in the browser. */

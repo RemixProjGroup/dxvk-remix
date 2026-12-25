@@ -17,6 +17,8 @@ void JNICALL nativeTouch(JNIEnv*, jclass, jint action, jfloat x, jfloat y) { rpm
 jboolean JNICALL nativeRegion(JNIEnv* env, jclass, jfloatArray out) { const rpm_menu::Region r = rpm_menu::region(); const jfloat v[4] = { r.x0, r.y0, r.x1, r.y1 }; env->SetFloatArrayRegion(out, 0, 4, v); return r.visible; }
 void JNICALL nativeDisplay(JNIEnv*, jclass, jfloat dp, jfloat l, jfloat t, jfloat r, jfloat b) { rpm_menu::display({ dp, l, t, r, b }); }
 
+jstring JNICALL nativeReport(JNIEnv* env, jclass) { return env->NewStringUTF(rpm_menu::report().c_str()); }
+
 JavaVM* findVm() {
   if (g_vm) return g_vm;
   using Get = jint (*)(JavaVM**, jsize, jsize*);
@@ -33,8 +35,9 @@ const char* startJava(JNIEnv* env) {
   jobject bytes = env->NewDirectByteBuffer(const_cast<unsigned char*>(kDex), sizeof(kDex));
   jobject own = env->NewObject(memory, env->GetMethodID(memory, "<init>", "(Ljava/nio/ByteBuffer;Ljava/lang/ClassLoader;)V"), bytes, parent); if (env->ExceptionCheck() || !own) return "loading the menu class";
   auto touch = static_cast<jclass>(env->CallObjectMethod(own, env->GetMethodID(loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;"), env->NewStringUTF("remixplus.mobile.RemixTouch"))); if (env->ExceptionCheck() || !touch) return "finding the menu class";
-  const JNINativeMethod methods[] = { { const_cast<char*>("nativeTouch"), const_cast<char*>("(IFF)V"), reinterpret_cast<void*>(nativeTouch) }, { const_cast<char*>("nativeRegion"), const_cast<char*>("([F)Z"), reinterpret_cast<void*>(nativeRegion) }, { const_cast<char*>("nativeDisplay"), const_cast<char*>("(FFFFF)V"), reinterpret_cast<void*>(nativeDisplay) } };
-  if (env->RegisterNatives(touch, methods, 3) != JNI_OK) return "native methods";
+  const JNINativeMethod methods[] = { { const_cast<char*>("nativeTouch"), const_cast<char*>("(IFF)V"), reinterpret_cast<void*>(nativeTouch) }, { const_cast<char*>("nativeRegion"), const_cast<char*>("([F)Z"), reinterpret_cast<void*>(nativeRegion) }, { const_cast<char*>("nativeDisplay"), const_cast<char*>("(FFFFF)V"), reinterpret_cast<void*>(nativeDisplay) },
+    { const_cast<char*>("nativeReport"), const_cast<char*>("()Ljava/lang/String;"), reinterpret_cast<void*>(nativeReport) } };
+  if (env->RegisterNatives(touch, methods, 4) != JNI_OK) return "native methods";
   env->CallStaticVoidMethod(touch, env->GetStaticMethodID(touch, "start", "()V")); if (env->ExceptionCheck()) return "starting";
   env->NewGlobalRef(touch); // stays loaded with the library
   return nullptr;
@@ -45,7 +48,7 @@ extern "C" __attribute__((visibility("default"))) jint JNICALL JNI_OnLoad(JavaVM
 
 namespace rpm_menu {
 void startTouch() {
-  static bool done = false; if (done) return; done = true;
+  static std::atomic<bool> done{ false }; if (done.exchange(true)) return; // the game and Android's windows both get here
   JavaVM* vm = findVm(); if (!vm) { rpm::logf("the menu gets no touches: no Java VM found (needs Android 12)"); return; }
   void* raw = nullptr; const bool attach = vm->GetEnv(&raw, JNI_VERSION_1_6) == JNI_EDETACHED;
 #ifdef __ANDROID__
