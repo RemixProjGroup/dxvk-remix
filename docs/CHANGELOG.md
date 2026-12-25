@@ -30,6 +30,14 @@ Entry format:
 
 ## 2026-12-24
 
+### The radiance cache also answers behind leaves and fences
+The SHARC query refuses a surface that is closer to the previous one than the diagonal of a cache cell, because the two may share a cell. It measured only the last piece of the ray. A ray that passes through a hole in a leaf, a fence or another cutout, or through a portal, starts again there, so a surface shortly behind the cutout counted as too close however far the ray had come. The path then sampled a light and could trace another bounce where the cache had an answer. The test now takes the length of the whole ray, as the test for glossy rays beside it already did.
+- Options: none.
+- Presets: nothing to set. Rays that meet no cutout or portal are judged as before, apart from the rounding of the stored length (half precision).
+- Not measured yet: how many more hits the cache answers in foliage (`cacheHit=` and `missClose=` in the `[SceneStats]` log line), and what that saves.
+- Commits: the commit that adds this entry.
+- Docs: [SharcRadianceCache.md](../documentation/SharcRadianceCache.md)
+
 ### Shader compile times can be measured on a busy PC
 `scripts/measure_shader_compile.py` counted only the wall time, so other programs made a compile look several times slower and two runs of one shader differ by tens of seconds. A run now counts the wall time or the processor time of the compile, whichever is shorter, and a changed shader is compiled side by side with its base in every run, so both see the same load. A base shader that does not compile is named in the report, and its pipeline is left out of the comparison and the total.
 - Options: none.
