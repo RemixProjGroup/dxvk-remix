@@ -53,10 +53,10 @@ A cell holds one non-directional radiance value, which is the source of most of 
   separately, which is why emissive surfaces are excluded. Lookups accept a cell from its first
   sample; `rtx.sharc.minSampleCount` applies to the deposit ceiling and the resolve only.
 - **Distance.** A vertex is served only when the path travelled more than the cell's diagonal since the
-  last vertex that scattered it, because a nearer one may share that vertex's cell. The holes of a
-  cutout, a portal and glass that the path went straight through do not restart that length.
+  previous vertex, because a nearer one may share that vertex's cell. The length of the whole segment
+  counts, also when the ray passed through the holes of a cutout on its way.
 - **Lobe footprint.** A path arriving by a specular lobe is served only once that lobe has spread
-  wider than the cell, tested against the same length. This is what keeps an
+  wider than the cell, tested against the length of the whole segment. This is what keeps an
   isotropic cell out of a narrow reflection, and it is tested instead of, not in addition to, a
   stricter roughness floor on the receiving surface.
 - **Update roughness clamp.** `rtx.sharc.updateRoughnessClamp` roughens a material during the update

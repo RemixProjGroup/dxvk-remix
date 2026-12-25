@@ -85,11 +85,6 @@ struct PathState : IBasePayloadState
   
   uint mediumMaterialIndex;
   f16vec3 _direction;
-  // Length of the path since the last vertex that scattered it.
-  // Cutouts, clipped geometry, portal quads and teleports re-trace from the interaction and restart
-  // _segmentHitDistance, so that field alone is the last leg. This one also spans glass and cutouts
-  // that the path went straight through as vertices.
-  float16_t _scatterDistance;
   uint8_t _flags; // continueResolving(bool:1b) 
                   // continuePath(bool:1b) 
                   // insideMedium(bool:1b) 
@@ -109,6 +104,10 @@ struct PathState : IBasePayloadState
   uint8_t _sharcDiffuseArrival;
 #endif
 #if SHARC_QUERY
+  // Length of the secondary segment in flight, summed over every resolve leg. Cutouts,
+  // clipped geometry, portal quads and teleports re-trace from the interaction and restart
+  // _segmentHitDistance, so that field alone is the last leg rather than the whole segment.
+  float16_t _sharcSegmentDistance;
   // Perceptual roughness of the surface that launched the segment in flight, for the
   // query footprint gate.
   float16_t _sharcLaunchPerceptualRoughness;
@@ -448,13 +447,13 @@ struct PathState : IBasePayloadState
       set { _segmentFlags = packedFlagAssign(_segmentFlags, 1 << 1, newValue); }
   }
 
-  property float scatterDistance
+#if SHARC_QUERY
+  property float sharcSegmentDistance
   {
-      get { return float(_scatterDistance); }
-      set { _scatterDistance = float16_t(clamp(newValue, 0.0f, 65504.0f)); }
+      get { return float(_sharcSegmentDistance); }
+      set { _sharcSegmentDistance = float16_t(clamp(newValue, 0.0f, 65504.0f)); }
   }
 
-#if SHARC_QUERY
   property float sharcLaunchPerceptualRoughness
   {
       get { return float(_sharcLaunchPerceptualRoughness); }

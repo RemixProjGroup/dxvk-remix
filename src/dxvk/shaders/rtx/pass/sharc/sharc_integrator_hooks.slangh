@@ -222,6 +222,28 @@ void sharcOnLaunch(inout PathState pathState, uvec2 pixel, float firstHitPercept
 #endif
 }
 
+// Called once per secondary segment, before its first trace.
+void sharcOnSegmentBegin(inout PathState pathState)
+{
+#if ENABLE_SHARC && SHARC_QUERY
+  pathState.sharcSegmentDistance = 0.0f;
+#endif
+}
+
+// Called after every resolve leg of a segment, whether resolving stops there or re-traces.
+// Cutouts, clipped geometry, portal quads and teleports each restart segmentHitDistance from the
+// interaction, so on its own that is the last leg rather than the distance from the previous vertex.
+void sharcOnResolveLeg(inout PathState pathState)
+{
+#if ENABLE_SHARC && SHARC_QUERY
+  // Misses carry kMissHitDistance.
+  if (pathState.segmentHitDistance > 0.0f)
+  {
+    pathState.sharcSegmentDistance = pathState.sharcSegmentDistance + pathState.segmentHitDistance;
+  }
+#endif
+}
+
 // Called once the continuation lobe has been sampled at an opaque or translucent vertex, before
 // the next segment is traced. The query at the next vertex gates on the lobe that launched the
 // segment and cannot see this vertex, so what it needs is carried on the path state.
@@ -373,7 +395,6 @@ void sharcOnSegmentEnd(inout PathState pathState, uvec2 pixel, GeometryFlags geo
   pathState.mediumMaterialIndex = mediumMaterialIndex;
   pathState.insideMedium = geometryFlags.insideMedium;
   pathState.solidAnglePdf = solidAnglePdf;
-  pathState.scatterDistance = 0.0f;
   // A cosine lobe is a diffuse gather.
   pathState.sharcDiffuseArrival = true;
   pathState.continuePath = true;
@@ -493,12 +514,12 @@ bool sharcOnResolvedVertex(
     vec3 cachedRadiance = vec3(0.0f);
     // The voxel diagonal: a vertex closer than this to the previous one may share its cell.
     const float sharcTooCloseDistance = 1.732051f * voxelSize;
-    const bool farEnough = pathState.scatterDistance > sharcTooCloseDistance;
+    const bool farEnough = pathState.sharcSegmentDistance > sharcTooCloseDistance;
     // The footprint gate only ever refuses a specular arrival and does not replace the distance
     // guard above. Above roughly 0.7 perceptual launching roughness the lobe has spread past the
     // voxel before the segment clears the voxel diagonal, so both tests are kept.
     const bool footprintOk = pathState.sharcDiffuseArrival
-      || sharcFootprintValid(pathState.sharcLaunchPerceptualRoughness, pathState.scatterDistance, voxelSize);
+      || sharcFootprintValid(pathState.sharcLaunchPerceptualRoughness, pathState.sharcSegmentDistance, voxelSize);
     const bool cacheHit = farEnough && footprintOk
       && SharcGetCachedRadianceFromHash(sharcParameters, sharcHit, key, cachedRadiance, false)
       && isValidValue(cachedRadiance);
