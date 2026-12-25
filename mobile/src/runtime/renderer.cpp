@@ -133,7 +133,7 @@ bool Renderer::allocate(const VkMemoryRequirements& req, MemKind kind, bool imag
     for (int attempt = 0; attempt < 2; ++attempt) {
       for (uint32_t b = 0; b < p.blocks.size(); ++b) {
         Block& block = p.blocks[b];
-        if (!block.memory) continue;
+        if (!block.memory || ((want & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && !block.map)) continue;
         for (size_t i = 0; i < block.free.size(); ++i) {
           Range r = block.free[i];
           VkDeviceSize start = alignUp(r.offset, req.alignment), pad = start - r.offset;
@@ -150,7 +150,11 @@ bool Renderer::allocate(const VkMemoryRequirements& req, MemKind kind, bool imag
       VkMemoryAllocateInfo ai{ VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, image ? nullptr : &flags, std::max(kBlockSize, req.size), type };
       Block block{ VK_NULL_HANDLE, ai.allocationSize, nullptr, { { 0, ai.allocationSize } } };
       if (vkAllocateMemory(m_dev, &ai, nullptr, &block.memory) != VK_SUCCESS) break;
-      if ((want & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && vkMapMemory(m_dev, block.memory, 0, VK_WHOLE_SIZE, 0, &block.map) != VK_SUCCESS) { vkFreeMemory(m_dev, block.memory, nullptr); break; }
+      // Mapped whenever it can be, not only when asked for: a phone can have one kind of memory for everything, and then uploads land in this block too.
+      if ((m_memProps.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && vkMapMemory(m_dev, block.memory, 0, VK_WHOLE_SIZE, 0, &block.map) != VK_SUCCESS) {
+        block.map = nullptr;
+        if (want & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) { vkFreeMemory(m_dev, block.memory, nullptr); break; }
+      }
       m_memoryBytes += block.size;
       auto slot = std::find_if(p.blocks.begin(), p.blocks.end(), [](const Block& b) { return !b.memory; });
       if (slot != p.blocks.end()) *slot = std::move(block); else p.blocks.push_back(std::move(block));

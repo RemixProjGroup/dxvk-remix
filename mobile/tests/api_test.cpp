@@ -126,6 +126,10 @@ int main(int argc, char** argv) {
   // Destroying things in use and passing stale handles must be safe.
   draw(cube); R.DestroyMesh(cube); CHECK(R.DestroyMesh(cube) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS); R.DestroyTexture(tex); R.DestroyMaterial(textured);
   CHECK(R.Present(nullptr) == REMIXAPI_ERROR_CODE_SUCCESS);
+  // More geometry than one memory block holds. On GPUs with a single kind of memory, meshes and what the GPU builds from them share the blocks.
+  { std::vector<remixapi_HardcodedVertex> v; std::vector<uint32_t> i; for (int k = 0; k < 3000; ++k) { const float o[3] = { 50 + float(k % 60), float(k / 60), 5 }, a[3] = { .4f, 0, 0 }, b[3] = { 0, .4f, 0 }; quad(v, i, o, a, b); }
+    std::vector<remixapi_MeshHandle> many; for (uint64_t k = 0; k < 72; ++k) { many.push_back(mesh(5000 + k, v, i, white)); draw(many.back(), 0, 0, float(k)); if (k % 6 == 5) CHECK(R.Present(nullptr) == REMIXAPI_ERROR_CODE_SUCCESS); }
+    remixapi_mobile_GetStats(&st); std::printf("large scene %.0f MB\n", st.deviceMemoryBytes / 1048576.0); CHECK(st.deviceMemoryBytes > 48u << 20); for (auto m : many) R.DestroyMesh(m); CHECK(R.Present(nullptr) == REMIXAPI_ERROR_CODE_SUCCESS); }
   R.SetConfigVariable("mobile.syncPresent", "False");
   for (uint64_t k = 0; k < 60; ++k) { // churn, asynchronous
     remixapi_mobile_SetOutputSize(uint32_t(128 + k % 5 * 32), 128);
