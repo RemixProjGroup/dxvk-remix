@@ -30,6 +30,30 @@ Entry format:
 
 ## 2026-12-24
 
+### Opacity micromaps can be baked from a small min/max copy of the texture
+A bake read every texel under every micro-triangle, up to 64 each, so in scenes with much foliage the bake budget finished only a few triangles per frame and most cutouts never got a micromap. With `rtx.opacityMicromap.building.minMaxBake.enable`, Remix first builds a copy of the opacity texture that holds the lowest and highest opacity of every 4x4 texels, and of 2x2 cells of that and so on. One look at a few cells settles a micro-triangle in an even area. The texels are read only at the edges, by the same code as before, and a micro-triangle over the texel tap limit now gets a state too.
+- A 4-state micromap baked this way gets at most subdivision level 6 (`minMaxBake.maxSubdivisionLevel`). Without the copy this level would leave most micro-triangles unknown. 2-state micromaps (decals) keep their level.
+- The image does not change: what the bake marks unknown is still alpha tested. The exception are the indirect rays of `rtx.foliageRays.cullNonOpaqueFromBounce` and `rtx.foliageRays.cullNonOpaqueOnDiffuseRays` (both off by default), which go by the micromap states alone.
+- Ray portals, split billboards, opacity that depends on the texture's color, mirrored or bordered textures, repeating textures whose size is no power of two, and float textures are baked as before.
+- The copies hold at most 32 MiB at a time and are released two seconds after their last bake. If one cannot be allocated, the bake goes on without it. The budget charges the copies and the reads the new bake takes.
+- `minMaxBake.check` also bakes from the texels alone and logs the differences as `[OmmMinMaxCheck]`. `[OmmCoverage]` has the meshes baked this way and the copies.
+- Options: added `rtx.opacityMicromap.building.minMaxBake.enable` (off), `rtx.opacityMicromap.building.minMaxBake.maxSubdivisionLevel` (6), `rtx.opacityMicromap.building.minMaxBake.check` (off). The graphics presets do not set them: they change bake time, memory and ray cost, not the image.
+- Measured: not yet on a graphics card. A processor model over 339 meshes of an API host gives 11 to 24 times as many triangles for the same GPU time, micromap memory of about 0.7 KiB per triangle at level 6 instead of 10.7 KiB at level 8, and 30% of the baked area left to the alpha test instead of 14%.
+- Checked: on a software Vulkan device the new and the old shader gave the same state for every micro-triangle within the tap limit, in 1,200 random cases with 39 million micro-triangles.
+- Commits: the commit that adds this entry, and the one before it with the rules and their test.
+- Docs: [OpacityMicromap.md](../documentation/OpacityMicromap.md)
+- Tests: `tests/rtx/unit/test_opacity_chain.cpp`.
+
+### Geometry that follows the wind no longer asks for opacity micromaps
+With `rtx.windDeform.enable`, leaves with holes had a micromap baked that their swaying BLAS never binds, because a BLAS with a micromap cannot be refit. It took bake time and memory from geometry that needs one. Such an instance now asks once its geometry stands still. The picture does not change.
+- Swaying geometry in a merged BLAS and software micromaps (`rtx.alphaBake.softwareOmm`) keep theirs, because both work while it sways.
+- Log: `[OmmCoverage]` counts these triangles as `notUser` with the reason `sways`.
+- Options: none.
+- Measured: not yet.
+- Commits: the commit that adds this entry.
+- Docs: [D3D9-Performance.md](D3D9-Performance.md)
+- Tests: `tests/rtx/unit/test_omm_coverage_rules.cpp`.
+
 ### Shader compile times can be measured on a busy PC
 `scripts/measure_shader_compile.py` counted only the wall time, so other programs made a compile look several times slower and two runs of one shader differ by tens of seconds. A run now counts the wall time or the processor time of the compile, whichever is shorter, and a changed shader is compiled side by side with its base in every run, so both see the same load. A base shader that does not compile is named in the report, and its pipeline is left out of the comparison and the total.
 - Options: none.
@@ -38,6 +62,28 @@ Entry format:
 - Docs: `.agents/skills/shader-compile-time/SKILL.md`
 
 ## 2026-12-23
+
+### Opacity micromaps: waiting requests are no longer thrown away
+The idle trim deleted micromap requests that had only waited too long for their bake, and most of the surfaces that wanted them never asked again. In four logs of an API host, each run lost 3,700 to 5,100 requests this way while about 500 micromaps were baked. The picture does not change. More foliage gets a micromap over time.
+- The trim and the eviction under memory pressure now only look at micromaps that hold memory. An unfinished bake that made no progress for the whole idle time gives its memory back and keeps its place in the queue.
+- A request shared by several surfaces now ends only with the surface it is baked from. The others are then found and asked again, 1,024 surfaces per frame. Failed or rejected micromaps are not asked for again.
+- Surfaces of the retained scene that ask again get the updates their bake needs. Before, the bake dropped them as idle.
+- Log: `[OmmChurn]` has `requestsDropped`, `bakesRestarted` and "dropped while queued", `[OmmCache]` has the requests waiting without memory and the longest wait, and the trim line counts the queued requests it kept.
+- Options: none. `rtx.opacityMicromap.rerequestLostMicromaps` (on) now also covers requests that ended before their bake.
+- Commits: the commit that adds this entry.
+- Docs: [OpacityMicromap.md](../documentation/OpacityMicromap.md), [D3D9-Performance.md](D3D9-Performance.md)
+- Tests: `tests/rtx/unit/test_omm_request_lifetime.cpp`.
+
+### Large alpha-tested meshes get opacity micromaps, and the log says why triangles have none
+In a 16-minute session of an API host on an RTX 5080, 90-94% of the alpha-tested instances had a micromap, but only 15-21% of their triangles. Adaptive subdivision put every mesh at level 8 (65,536 micro-triangles and 16 KiB per triangle), so the bake budget finished about 2 triangles a frame. The queue bakes the smallest meshes first and never reached one above about 500 triangles, while most of the 1,536 MiB memory budget stayed unused.
+- The size cap now lowers large meshes to a level whose micromap fits 16 MiB, but not below the level at which the mesh would fail the texel-tap check and get no micromap. A mesh so large that the whole budget could never hold it at that level is still lowered and rejected.
+- The request that has waited longest (60 frames or more) gets half of each frame's bake budget, so a large mesh finishes while new small ones keep arriving. A request that still waits for its textures or for memory is passed over.
+- Meshes of 65,533 to 65,535 triangles use 32-bit micromap indices. Their last one to three triangles had 16-bit indices that Vulkan reserves for triangles without a micromap.
+- A new `[OmmCoverage]` line (every 300 frames with `rtx.profile.detailedLogging`) gives the alpha-tested triangles by stage, the reasons for the excluded ones, the waiting triangles by mesh size, the levels picked and how much of the bake budget was spent.
+- Options: default changed `rtx.opacityMicromap.cache.maxItemSizeMB` 128 → 16. The graphics presets do not set it: it changes memory, bake time and ray cost, not the image.
+- Commits: the commit that adds this entry.
+- Docs: [OpacityMicromap.md](../documentation/OpacityMicromap.md), [D3D9-Performance.md](D3D9-Performance.md)
+- Tests: `tests/rtx/unit/test_omm_coverage_rules.cpp`.
 
 ### Point instancers out of range cost nothing on the GPU
 The culling pass hides every copy of a point instancer beyond `rtx.pointInstancer.cullingRadius`, but each hidden copy still had a surface record, a material record and an acceleration structure entry, written again every frame. An instancer whose copies are all out of range is now left out as a whole. It leaves at 1.10 times the radius and returns at 1.05 times, decided with the camera position of the same frame, so the picture is the same also after a camera jump. Instancers from the Remix API are only left out with `rtx.pointInstancer.cullHostInstancers`.

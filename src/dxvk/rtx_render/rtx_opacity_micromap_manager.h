@@ -29,6 +29,9 @@
 #include "rtx_option.h"
 #include "rtx_common_object.h"
 #include "rtx_staging.h"
+#include "rtx_omm_coverage_rules.h"
+#include "rtx_opacity_chain_pool.h"
+#include "rtx_omm_request_lifetime.h"
 #include "rtx_omm_request_stats_purge.h"
 #include "rtx_slot_ranges.h"
 #include <vector>
@@ -63,8 +66,8 @@ namespace dxvk {
                "The most opacity micromaps rtx.opacityMicromap.rebakeOnTextureChange drops for rebaking per frame.");
     RTX_OPTION("rtx.opacityMicromap", bool, rerequestLostMicromaps, true,
                "When an instance finds that its registered opacity micromap is no longer cached (evicted, dropped for a "
-               "rebake, or destroyed with another instance that shared it), registers it again. Without this, such an "
-               "instance traces without a micromap until it is recreated.");
+               "rebake, or destroyed with another instance that shared it), or its request ended before the micromap was "
+               "built, registers it again. Without this, such an instance traces without a micromap until it is recreated.");
 
 
     struct Cache {
@@ -83,10 +86,14 @@ namespace dxvk {
                                                                          "If the min amount is not available, then the budget will be set to 0.");
       RTX_OPTION("rtx.opacityMicromap.cache", int, maxBudgetSizeMB, 1536, "Budget: Max Allowed Size [MB].");
       RTX_OPTION("rtx.opacityMicromap.cache", float, maxVidmemSizePercentage, 0.15, "Budget: Max Video Memory Size %.");
-      RTX_OPTION("rtx.opacityMicromap.cache", int, maxItemSizeMB, 128,
-                 "A 4-state micromap of one mesh that would reserve more than this gets a lower subdivision level.\n"
-                 "Each level less needs a quarter of the memory and bake work. Rays still alpha-test every micro-triangle\n"
-                 "the bake marks unknown, so the image does not change, but those rays cost more on that mesh. 0 = no limit.");
+      RTX_OPTION("rtx.opacityMicromap.cache", int, maxItemSizeMB, 16,
+                 "A 4-state micromap of one mesh that would reserve more than this gets a lower subdivision level, but not\n"
+                 "below the level at which too many of its triangles would need more texel taps per micro-triangle than\n"
+                 "rtx.opacityMicromap.building.conservativeEstimation.maxTexelTapsPerMicroTriangle (the mesh would get no micromap),\n"
+                 "unless the whole budget could never hold the mesh at that level.\n"
+                 "Each level less needs a quarter of the memory, so large meshes such as foliage and combined meshes bake sooner\n"
+                 "and more of them fit the budget. Rays still alpha-test every micro-triangle the bake marks unknown, so the image\n"
+                 "does not change, but those rays cost more on that mesh. 0 = no limit.");
       RTX_OPTION("rtx.opacityMicromap.cache", int, minUsageFrameAgeBeforeEviction, 60 * 15, 
                  "Min Opacity Micromap usage frame age before eviction.\n"
                  "Opacity Micromaps unused longer than this can be evicted when freeing up memory for new Opacity Micromaps.");
@@ -208,6 +215,26 @@ namespace dxvk {
                    "The higher the value, the lower latency in getting OMM data generated,\n"
                    "but at the cost of increasing CPU load per frame on the draw call submission thread.");
       };
+
+      struct MinMaxBake {
+        friend class OpacityMicromapManager;
+
+        RTX_OPTION("rtx.opacityMicromap.building.minMaxBake", bool, enable, false,
+                   "Bakes Opacity Micromaps from a small copy of the opacity texture that holds the lowest and highest opacity of\n"
+                   "every 4x4 texels, and reads the texels only where the copy cannot tell.\n"
+                   "Many more triangles get an Opacity Micromap for the same GPU time, and the total memory for them grows\n"
+                   "within the Opacity Micromap budget. The image does not change, except for indirect rays that\n"
+                   "rtx.foliageRays.cullNonOpaqueFromBounce or rtx.foliageRays.cullNonOpaqueOnDiffuseRays lets go by the micromaps alone.\n"
+                   "Needs rtx.opacityMicromap.building.conservativeEstimation.enable. Ray portals, particles split into quads, meshes whose\n"
+                   "opacity depends on the texture's color, and textures with a mirrored or bordered address mode are baked without the copy.");
+        RTX_OPTION_ARGS("rtx.opacityMicromap.building.minMaxBake", int, maxSubdivisionLevel, 6,
+                   "The highest subdivision level of a 4-state Opacity Micromap baked with rtx.opacityMicromap.building.minMaxBake.enable.\n"
+                   "One level more takes four times the bake work and memory per triangle and leaves a smaller part of the triangle\n"
+                   "to the alpha test. Meshes that need less keep their lower level.",
+                   args.minValue = 3, args.maxValue = 12);
+        RTX_OPTION("rtx.opacityMicromap.building.minMaxBake", bool, check, false,
+                   "Debug: also bakes from the texels alone and counts the differences in the log ([OmmMinMaxCheck]). Bakes far fewer triangles per second.");
+      };
     };
   };
 
@@ -297,7 +324,9 @@ namespace dxvk {
     uint16_t subdivisionLevel = UINT16_MAX;
     uint32_t numTriangles = UINT32_MAX;
     VkOpacityMicromapFormatEXT ommFormat = VK_OPACITY_MICROMAP_FORMAT_2_STATE_EXT;
+    // Only valid while the item holds device memory. A request waiting in the bake queue has nothing to evict.
     std::list<XXH64_hash_t>::iterator leastRecentlyUsedListIter;
+    bool isInLeastRecentlyUsedList = false;
 
     // Iterator to a cache state list for the current cacheState.
     // Since the iterator is moved between the lists, it is initalized only once
@@ -335,6 +364,8 @@ namespace dxvk {
     uint64_t bakeTexturePatch = 0;
     // Set when a BLAS first binds this micromap ([D3d9Alpha] builtNeverBound).
     bool everBound = false;
+    // The frame the item was last put in the bake queue (the oldest waiting item gets a share of the bake budget).
+    uint32_t queuedFrame = 0;
 
     // Opacity micromap compaction. Written by the compact pass when baking
     // finished; the build waits for the mixed-triangle count (compactCounter, host visible).
@@ -353,7 +384,7 @@ namespace dxvk {
 
     OpacityMicromapCacheItem();
     OpacityMicromapCacheItem(DxvkDevice& device, OpacityMicromapCacheState _cacheState, const uint32_t subdivisionLevel, const bool enableVertexAndTextureOperations,
-                             uint32_t currentFrameIndex, std::list<XXH64_hash_t>::iterator _mostRecentlyUsedListIter, std::list<XXH64_hash_t>::iterator _cacheStateListIter,
+                             uint32_t currentFrameIndex, std::list<XXH64_hash_t>::iterator _cacheStateListIter,
                              const OmmRequest& ommRequest, bool software = false);
     OpacityMicromapCacheItem(const OpacityMicromapCacheItem& src) 
     : cacheState(src.cacheState)
@@ -363,6 +394,7 @@ namespace dxvk {
     , subdivisionLevel(src.subdivisionLevel)
     , ommFormat(src.ommFormat)
     , leastRecentlyUsedListIter(src.leastRecentlyUsedListIter)
+    , isInLeastRecentlyUsedList(src.isInLeastRecentlyUsedList)
     , cacheStateListIter(src.cacheStateListIter)
     , isUnprocessedCacheStateListIterValid(src.isUnprocessedCacheStateListIterValid)
     , bakedOpacityTextureIndex(src.bakedOpacityTextureIndex)
@@ -376,6 +408,7 @@ namespace dxvk {
     , bakedOpacityImageHash(src.bakedOpacityImageHash)
     , bakedSecondaryOpacityImageHash(src.bakedSecondaryOpacityImageHash)
     , everBound(src.everBound)
+    , queuedFrame(src.queuedFrame)
     , compactIndexBuffer(src.compactIndexBuffer)
     , compactTriangleArray(src.compactTriangleArray)
     , compactCounter(src.compactCounter)
@@ -442,6 +475,7 @@ namespace dxvk {
       ommRetryAfterFrame = 0;
       needsToCalculateNumTexelsPerMicroTriangle = false;
       ommBuildRequested = false;
+      skippedWhileSwaying = false;
     }
   private:
     XXH64_hash_t ommSrcHash = kEmptyHash;
@@ -453,6 +487,9 @@ namespace dxvk {
     bool usesOMM : 1;
     bool needsToCalculateNumTexelsPerMicroTriangle : 1;
     bool ommBuildRequested : 1;
+    // Counts as requested without a request, because its BLAS follows the wind.
+    bool skippedWhileSwaying : 1;
+    OmmCoverageRules::NotUserReason notUserReason = OmmCoverageRules::NotUserReason::None;
   };
 
   // OpacityMicromapManager generates and manages Opacity Micromap data
@@ -497,6 +534,7 @@ namespace dxvk {
     VkDeviceSize getCacheBudgetBytes() const { return m_memoryManager.getBudget(); }
 
     // Evicts, at the next onFrameStart, every cached micromap not used for at least minAgeFrames traced frames.
+    // Requests waiting in the bake queue stay. An unfinished bake that stalled that long gives its memory back and waits again.
     // The VRAM budget calls it when the scene changes, so the old scene's micromaps do not pin memory.
     void requestTrim(uint32_t minAgeFrames) { m_trimMinAgeFrames = std::max(minAgeFrames, 1u); }
 
@@ -547,7 +585,9 @@ namespace dxvk {
 
     static bool checkIsOpacityMicromapSupported(DxvkDevice& device);
 
-    static bool calculateInstanceUsesOpacityMicromap(const RtInstance& instance);
+    // Returns whether the instance can use a micromap.
+    // Returns the reason it cannot in pReason when that is not null.
+    static bool calculateInstanceUsesOpacityMicromap(const RtInstance& instance, OmmCoverageRules::NotUserReason* pReason = nullptr);
 
     // Must be called before a BLAS build is kicked off if an opacity micromap may have been bound for it
     // Should be called sparingly/once a frame after opacity micromaps have been bound to BLASes
@@ -581,6 +621,11 @@ namespace dxvk {
     uint32_t countBuiltNeverBound() const;
     // Logs the [OmmCache] line: what the cache's budget and buffers hold (walks the cache; logging only).
     void logCacheCensus() const;
+    // Adds an instance's triangles to the [OmmCoverage] tally under the stage its micromap is at.
+    // Instances without an alpha test are left out.
+    void tallyCoverage(const RtInstance& instance, uint32_t prims, OmmCoverageRules::Tally& tally) const;
+    // Logs the [OmmCoverage] line for the tally and the bake counters since the last call, then resets them.
+    void logCoverage(const OmmCoverageRules::Tally& tally);
 
     // Internal use only
     void onInstanceUnlinked(const RtInstance& instance);
@@ -643,6 +688,16 @@ namespace dxvk {
       return m_ommCandidates.find(const_cast<RtInstance*>(&instance)) != m_ommCandidates.end();
     }
 
+    // Hands over the instances that asked for a lost micromap again since the last call. Registering needs
+    // instance-update events, which the retained scene only raises for instances it knows are waiting.
+    template<typename Visit>
+    void takeRerequestedInstances(Visit visit) {
+      for (RtInstance* instance : m_rerequestedInstances) {
+        visit(instance);
+      }
+      m_rerequestedInstances.clear();
+    }
+
     // rtx.opacityMicromap.cache.keepMergedBlasMicromapsInUse: marks the micromap held by a BLAS
     // under this hash as used this frame, if it is still the cache's live one.
     void touchBoundOmm(XXH64_hash_t ommSrcHash, const DxvkResource* buffers);
@@ -653,6 +708,9 @@ namespace dxvk {
       uint32_t slotReusedSkips = 0;       // baked slot now holds another texture: not a change, kept
       uint32_t sameExtentSkips = 0;       // same texture, new view of the same or a smaller size: kept
       uint32_t lostRerequests = 0;        // rtx.opacityMicromap.rerequestLostMicromaps
+      uint32_t droppedRerequests = 0;     // the part of lostRerequests found by rerequestDroppedRequests
+      uint32_t requestsDropped = 0;       // requests that ended before their micromap was built
+      uint32_t bakesRestarted = 0;        // unfinished bakes whose memory was evicted, still queued
       uint32_t evictions = 0;             // LRU evictions
       uint32_t evictedYoungerThan900 = 0; // evictions forced by a budget decrease
       uint32_t mergedTouches = 0;         // keepMergedBlasMicromapsInUse refreshes
@@ -708,6 +766,12 @@ namespace dxvk {
     bool insertToUnprocessedList(const OmmRequest& ommRequest, std::list<XXH64_hash_t>::iterator& cacheStateListIter);
     void destroyOmmData(OpacityMicromapCache::iterator ommCacheIterator, bool destroyParentInstanceOmmRequestContainer = true);
     void destroyOmmData(XXH64_hash_t ommSrcHash);
+    // Evicts an item to free its memory. A request in the bake queue is never lost by it.
+    OmmRequestLifetime::Eviction evictOmmData(OpacityMicromapCache::iterator ommCacheItemIter);
+    void restartBake(OpacityMicromapCacheItem& ommCacheItem);
+    void markUsed(OpacityMicromapCacheItem& ommCacheItem);
+    // Remembers a request that ended before its micromap was built, for rerequestDroppedRequests.
+    void noteDroppedRequest(XXH64_hash_t ommSrcHash);
     static OpacityMicromapInstanceData& getOmmInstanceData(const RtInstance& instance);
 
     // Destroys references to an instance, but retains associated cached baked/built OMM data that doesn't depend on lifetime of the instance
@@ -731,14 +795,42 @@ namespace dxvk {
       static constexpr uint32_t kNumLevelBins = 13;
       uint32_t numTrianglesScanned = 0;
       double texelAreaPerLevel[kNumLevelBins] = {};
+      uint32_t trianglesPerLevel[kNumLevelBins] = {};
       uint16_t subdivisionLevel = UINT16_MAX;
+      bool levelResolved = false;  // the size cap and tap floor have been applied to subdivisionLevel
+
+      // rtx.opacityMicromap.building.minMaxBake, decided with the level. A bake with a chain gives a 4-state
+      // micro-triangle a state for any number of texels, so none of the mesh's triangles is over the tap limit.
+      bool usesOpacityChain = false;
+      bool hasNoTapLimit = false;
     };
+
+    // [OmmCoverage] counters since the last line.
+    struct CoverageCounters {
+      uint32_t meshesPerLevel[NumTexelsPerMicroTriangleCalculationData::kNumLevelBins] = {};
+      uint32_t loweredForSize = 0;      // meshes the size cap (cache.maxItemSizeMB) gave a lower level
+      uint32_t heldAtTapFloor = 0;      // meshes the size cap would have pushed below the texel-tap floor
+      uint32_t frames = 0;              // frames with bake work
+      uint32_t framesBudgetSpent = 0;   // frames that spent the whole bake budget
+      uint64_t budgetIssued = 0;        // bake budget units handed out
+      uint64_t budgetSpent = 0;
+      uint64_t oldestShareSpent = 0;    // units spent on the longest-waiting item
+      uint32_t meshesBaked = 0;
+      uint64_t trianglesBaked = 0;
+      uint32_t meshesBakedWithChain = 0; // rtx.opacityMicromap.building.minMaxBake
+    };
+    CoverageCounters m_coverage;
+    std::vector<std::list<XXH64_hash_t>::iterator> m_bakeQueueScratch;
 
     static uint32_t calculateNumTexelsPerMicroTriangle(Vector2 triangleTexcoords[3], float rcpNumMicroTrianglesAlongEdge, Vector2 textureResolution);
     void calculateNumTexelsPerMicroTriangle(NumTexelsPerMicroTriangleCalculationData& numTexelsPerMicroTriangle, const RtInstance& instance, const uint32_t numTriangles);
     void calculateNumTexelsPerMicroTriangle(const RtInstance& instance);
     OmmResult getNumTexelsPerMicroTriangle(const RtInstance& instance, NumTexelsPerMicroTriangle** numTexelsPerMicroTriangle,
-                                           uint16_t* subdivisionLevel = nullptr);
+                                           uint16_t* subdivisionLevel = nullptr, bool* usesOpacityChain = nullptr);
+    // Whether the bake of the instance can use the min/max opacity chain of the texture (minMaxBake.enable).
+    bool canBakeFromOpacityChain(const RtInstance& instance, const TextureRef& opacityTexture) const;
+    // Counts the differences minMaxBake.check found since the last frame, and logs the totals.
+    void updateOpacityChainCheck(uint32_t currentFrameIndex);
 
     // Called whenever a new instance has been added to the database
     void onInstanceAdded(const RtInstance& instance);
@@ -827,7 +919,7 @@ namespace dxvk {
     uint32_t m_numMicroTrianglesBuilt = 0;    // Per frame
 
     // LRU management
-    std::list<XXH64_hash_t> m_leastRecentlyUsedList;  // Items stored in their usage order starting with least recently used item
+    std::list<XXH64_hash_t> m_leastRecentlyUsedList;  // Items that hold device memory, starting with least recently used item
 
     fast_unordered_cache<OMMBuildRequestStatistics> m_ommBuildRequestStatistics;
 
@@ -851,6 +943,9 @@ namespace dxvk {
     int m_prevBuildingSubdivisionLevel = OpacityMicromapOptions::Building::subdivisionLevel();
     bool m_prevBuildingAdaptiveSubdivision = OpacityMicromapOptions::Building::adaptiveSubdivision();
     bool m_prevBuildingEnableVertexAndTextureOperations = OpacityMicromapOptions::Building::enableVertexAndTextureOperations();
+    bool m_prevMinMaxBakeEnable = OpacityMicromapOptions::Building::MinMaxBake::enable();
+    int m_prevMinMaxBakeMaxSubdivisionLevel = OpacityMicromapOptions::Building::MinMaxBake::maxSubdivisionLevel();
+    bool m_prevMinMaxBakeCheck = OpacityMicromapOptions::Building::MinMaxBake::check();
 
     uint32_t m_numTrianglesToCalculateForNumTexelsPerMicroTriangle = 
       OpacityMicromapOptions::Building::ConservativeEstimation::maxTrianglesToCalculateTexelDensityForPerFrame();
@@ -872,6 +967,8 @@ namespace dxvk {
     // condition (filter age/count, texture residency).  Retried each frame via
     // processOmmCandidates().
     std::unordered_set<RtInstance*> m_ommCandidates;
+    std::unordered_set<RtInstance*> m_rerequestedInstances;  // see takeRerequestedInstances
+    OmmRequestLifetime::LostRequestSweep m_lostRequests;
 
     // Set to true whenever buildOpacityMicromapsInternal transitions any OMM to
     // the Built state.  The accel manager uses this to force a scene rebuild so
@@ -960,6 +1057,16 @@ namespace dxvk {
     bool dispatchCompact(Rc<DxvkContext> ctx, OpacityMicromapCacheItem& ommCacheItem, uint32_t numTriangles,
                          uint32_t bytesPerTriangle);
 
+    // rtx.opacityMicromap.building.minMaxBake.
+    OpacityChainPool m_opacityChains;
+    // minMaxBake.check: the counters the bakes add to, which wrap around, and the totals read from them.
+    static constexpr uint32_t kOpacityChainCheckCounters = 8;
+    Rc<DxvkBuffer> m_opacityChainCheckBuffer;
+    uint32_t m_opacityChainCheckSeen[kOpacityChainCheckCounters] = {};
+    uint64_t m_opacityChainCheckTotals[kOpacityChainCheckCounters] = {};
+    uint64_t m_opacityChainCheckLogged = 0;
+    uint32_t m_opacityChainCheckLogFrame = 0;
+
     // rtx.alphaBake.softwareOmm.
     bool m_software = false;
     // Instead of buildOpacityMicromapsInternal: packs finished, compacted arrays into software stores.
@@ -967,8 +1074,12 @@ namespace dxvk {
     OmmResult buildSoftwareOmm(Rc<DxvkContext> ctx, XXH64_hash_t ommSrcHash, OpacityMicromapCacheItem& ommCacheItem);
     // Hands an item's bindless slot to the release queue (destroyOmmData, clear).
     void queueSoftwareSlotRelease(OpacityMicromapCacheItem& ommCacheItem);
+    // Makes a registered instance a candidate again, for the next frame.
+    void requestAgain(const RtInstance& instance);
     // rtx.opacityMicromap.rerequestLostMicromaps for an instance whose registered micromap is no longer in the cache.
     void rerequestLostMicromap(const RtInstance& instance, XXH64_hash_t ommSrcHash);
+    // The same for instances whose request was dropped before a BLAS could miss it, spread over frames.
+    void rerequestDroppedRequests(const InstanceManager& instanceManager);
     std::vector<uint32_t> m_softSlotsToRelease;
     // Per instance: the source hash of a fresh request (as a hardware bind builds it), recomputed when the instance is
     // updated outside the preserve path.

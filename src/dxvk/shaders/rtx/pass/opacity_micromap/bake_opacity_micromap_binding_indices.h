@@ -34,6 +34,10 @@
 
 #define BINDING_BAKE_OPACITY_MICROMAP_ARRAY_OUTPUT                5
 
+// Only the variants with a min/max opacity chain (opacity_chain_shared.h) bind these.
+#define BINDING_BAKE_OPACITY_MICROMAP_CHAIN_INPUT                 6
+#define BINDING_BAKE_OPACITY_MICROMAP_CHAIN_CHECK_OUTPUT          7
+
 #define BAKE_OPACITY_MICROMAP_NUM_THREAD_PER_COMPUTE_BLOCK        256
 
 // NV-DXVK start: [OmmBake] hard bounds. Every data-dependent loop in the bake shader

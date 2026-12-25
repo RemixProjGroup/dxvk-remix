@@ -143,6 +143,14 @@ namespace dxvk {
       float costPerTexelTapPerMicroTriangleBudget;
       const std::vector<uint16_t>& numTexelsPerMicrotriangle;
 
+      // rtx.opacityMicromap.building.minMaxBake: the min/max opacity chain of the opacity texture, or null to bake from
+      // the texels alone. A texture axis either repeats or is clamped to its edge.
+      Rc<DxvkBuffer> opacityChain;
+      bool opacityChainRepeatsU = false;
+      bool opacityChainRepeatsV = false;
+      // Set to also bake from the texels alone and count the differences here (minMaxBake.check).
+      Rc<DxvkBuffer> opacityChainCheckCounters;
+
       BakeOpacityMicromapDesc(const std::vector<uint16_t>& _numTexelsPerMicrotriangle)
         : numTexelsPerMicrotriangle(_numTexelsPerMicrotriangle) { }
     };
@@ -174,6 +182,9 @@ namespace dxvk {
       BakeOpacityMicromapState& bakeState,
       uint32_t& availableBakingBudget,
       Rc<DxvkBuffer> opacityMicromapBuffer) const;
+
+    // Builds the min/max opacity chain of mip 0 of a texture (rtx/pass/opacity_micromap/opacity_chain_shared.h).
+    void dispatchBuildOpacityChain(const Rc<DxvkContext>& ctx, const Rc<DxvkImageView>& opacityView, const Rc<DxvkBuffer>& chain) const;
 
     struct TextureConversionInfo {
       ReplacementMaterialTextureType::Enum type = ReplacementMaterialTextureType::Count;
