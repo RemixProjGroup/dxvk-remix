@@ -42,6 +42,7 @@
 #include "rtx/pass/opacity_micromap/omm_class_census_args.h"
 #include "rtx/pass/opacity_micromap/omm_micro_census_args.h"
 #include "rtx/pass/opacity_micromap/software_omm_shared.h"
+#include "rtx/pass/opacity_micromap/opacity_chain_shared.h"
 #include "rtx_fork_d3d9_alpha.h"
 #include "rtx_fork_light_bvh_pass.h" // The software micromap counters live in the LightSamplingStats buffer.
 
@@ -64,6 +65,27 @@ namespace dxvk {
     bool swaysInOwnBlas(const RtInstance& instance) {
       const BlasEntry* blasEntry = instance.getBlas();
       return blasEntry != nullptr && blasEntry->dynamicBlas != nullptr && blasEntry->input.getSkinningState().wind.has_value();
+    }
+
+    // Returns whether the bake's opacity only rises or only falls with the texture's opacity and does not use its color.
+    // A min/max opacity chain bounds nothing else. The texture stage operations of the alpha channel all only rise.
+    bool isOpacityMonotonic(const RtSurface::AlphaState& alphaState) {
+      switch (alphaState.alphaTestType) {
+      case AlphaTestType::kNever:
+      case AlphaTestType::kGreater:
+      case AlphaTestType::kGreaterOrEqual:
+      case AlphaTestType::kAlways:
+        break;
+      default:
+        return false;
+      }
+      return alphaState.isBlendingDisabled || alphaState.blendType == BlendType::kAlpha || alphaState.blendType == BlendType::kReverseAlpha;
+    }
+
+    // Returns whether the cells of a chain line up with the way a texture axis continues beyond its edge.
+    bool isAddressModeSupported(VkSamplerAddressMode mode, uint32_t texels) {
+      return mode == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE ||
+             (mode == VK_SAMPLER_ADDRESS_MODE_REPEAT && (texels & (texels - 1)) == 0);
     }
   }
 
@@ -309,6 +331,7 @@ namespace dxvk {
     : CommonDeviceObject(device)
     , m_memoryManager(device)
     , m_ommGeneration(s_nextOmmGeneration++)
+    , m_opacityChains(device)
     , m_software(software) {
     if (m_software) {
       const SoftOmmSettings settings = RtxOptions::getSoftwareOmmSettings();
@@ -715,6 +738,7 @@ namespace dxvk {
 
     m_memoryManager.releaseAll();
     m_amountOfMemoryMissing = 0;
+    m_opacityChains.clear();
 
     // There's no need to clear m_blackListedList
   }
@@ -799,6 +823,13 @@ namespace dxvk {
         "rtx.opacityMicromap.building.adaptiveSubdivision. Each mesh gets the lowest level at which micro-triangles are at most\n"
         "one texel across, capped by the Subdivision Level option. Coarse meshes then need a fraction of the memory, so more\n"
         "of them fit the budget. Switching it rebuilds every micromap.");
+      RemixGui::Checkbox("Bake from a Min/Max Copy of the Texture", &OpacityMicromapOptions::Building::MinMaxBake::enableObject());
+      RemixGui::SetTooltipToLastRow(
+        "rtx.opacityMicromap.building.minMaxBake.enable. Bakes from a small copy of the opacity texture that holds the lowest and\n"
+        "highest opacity of every 4x4 texels, and reads the texels only where the copy cannot tell. Many more triangles get a\n"
+        "micromap for the same GPU time. Switching it rebuilds every micromap.");
+      RemixGui::DragInt("Max Subdivision Level with the Min/Max Copy", &OpacityMicromapOptions::Building::MinMaxBake::maxSubdivisionLevelObject(), 1.f, 3, 12, "%d", sliderFlags);
+      ADVANCED(RemixGui::Checkbox("Compare the Min/Max Bake with the Full Bake (Slow, See Log)", &OpacityMicromapOptions::Building::MinMaxBake::checkObject()));
       ADVANCED(RemixGui::Checkbox("Vertex, Texture Ops & Emissive Blending", &OpacityMicromapOptions::Building::enableVertexAndTextureOperationsObject()));
       ADVANCED(RemixGui::Checkbox("Allow 2 State Opacity Micromaps", &OpacityMicromapOptions::Building::allow2StateOpacityMicromapsObject()));
       ADVANCED(RemixGui::Checkbox("Force 2 State Opacity Micromaps", &OpacityMicromapOptions::Building::force2StateOpacityMicromapsObject()));
@@ -1165,10 +1196,25 @@ namespace dxvk {
     // The floor needs the adaptive scan's per-level triangle counts, so it only applies with adaptive subdivision.
     if (!numTexelsPerMicroTriangle.levelResolved) {
       numTexelsPerMicroTriangle.levelResolved = true;
-      const uint32_t wantedLevel = numTexelsPerMicroTriangle.subdivisionLevel;
+      uint32_t wantedLevel = numTexelsPerMicroTriangle.subdivisionLevel;
+
+      // rtx.opacityMicromap.building.minMaxBake. Split billboards keep the bake without a chain, because their texel
+      // footprints are computed again on every frame.
+      if (!usesSplitBillboardOpacityMicromap(instance) && canBakeFromOpacityChain(instance, opacityTexture)) {
+        numTexelsPerMicroTriangle.usesOpacityChain = true;
+        // A 2-state micromap has no unknown state for what a lower level mixes, so it keeps its level.
+        const OmmRequest request(instance, m_device->getCommon()->getSceneManager().getInstanceManager(), OmmRequest::kInvalidIndex);
+        if (request.ommFormat == VK_OPACITY_MICROMAP_FORMAT_4_STATE_EXT) {
+          numTexelsPerMicroTriangle.hasNoTapLimit = true;
+          // The option is at least 3, the floor of the compact and software paths.
+          wantedLevel = std::min(wantedLevel, uint32_t(OpacityMicromapOptions::Building::MinMaxBake::maxSubdivisionLevel()));
+        }
+      }
+
       const uint32_t sizeCappedLevel = capSubdivisionLevelForItemSize(instance, numTriangles, wantedLevel);
       uint32_t level = sizeCappedLevel;
-      if (sizeCappedLevel < wantedLevel && numTexelsPerMicroTriangle.numTrianglesScanned == numTriangles && numTriangles != 0) {
+      if (sizeCappedLevel < wantedLevel && !numTexelsPerMicroTriangle.hasNoTapLimit &&
+          numTexelsPerMicroTriangle.numTrianglesScanned == numTriangles && numTriangles != 0) {
         const uint32_t tapFloor = OmmCoverageRules::lowestLevelWithinTaps(
           numTexelsPerMicroTriangle.trianglesPerLevel, NumTexelsPerMicroTriangleCalculationData::kNumLevelBins,
           uint32_t(std::max(1, OpacityMicromapOptions::Building::ConservativeEstimation::maxTexelTapsPerMicroTriangle())),
@@ -1215,7 +1261,9 @@ namespace dxvk {
 
         uint32_t iNumTexelsPerMicroTriangle = calculateNumTexelsPerMicroTriangle(texcoords, rcpNumMicroTrianglesPerEdge, opacityTextureResolution);
 
-        if (iNumTexelsPerMicroTriangle > kMaxTexelTapsPerMicroTriangle) {
+        if (numTexelsPerMicroTriangle.hasNoTapLimit) {
+          iNumTexelsPerMicroTriangle = std::clamp<uint32_t>(iNumTexelsPerMicroTriangle, 1u, UINT16_MAX);
+        } else if (iNumTexelsPerMicroTriangle > kMaxTexelTapsPerMicroTriangle) {
           iNumTexelsPerMicroTriangle = 0;
         }
 
@@ -1242,6 +1290,64 @@ namespace dxvk {
         numTexelsPerMicroTriangle.status = OmmResult::Rejected;
       }
     }
+  }
+
+  bool OpacityMicromapManager::canBakeFromOpacityChain(const RtInstance& instance, const TextureRef& opacityTexture) const {
+    if (!OpacityMicromapOptions::Building::MinMaxBake::enable() ||
+        !OpacityMicromapOptions::Building::ConservativeEstimation::enable() ||
+        !m_opacityChains.isAvailable() ||
+        // A ray portal takes its opacity from two textures.
+        instance.getMaterialType() == MaterialDataType::RayPortal) {
+      return false;
+    }
+
+    // Only an opaque material applies the vertex and texture operations, the alpha test and the blend mode.
+    if (OpacityMicromapOptions::Building::enableVertexAndTextureOperations() &&
+        instance.getMaterialType() == MaterialDataType::Opaque && !isOpacityMonotonic(instance.surface.alphaState)) {
+      return false;
+    }
+
+    const DxvkImageView* view = opacityTexture.getImageView();
+    if (view == nullptr || !OpacityChainPool::isSupported(*view)) {
+      return false;
+    }
+
+    const std::vector<Rc<DxvkSampler>>& samplers = m_device->getCommon()->getSceneManager().getSamplerTable();
+    const uint32_t samplerIndex = instance.getSamplerIndex();
+    if (samplerIndex >= samplers.size() || samplers[samplerIndex] == nullptr) {
+      return false;
+    }
+    const DxvkSamplerCreateInfo& samplerInfo = samplers[samplerIndex]->info();
+    const VkExtent3D extent = view->mipLevelExtent(0);
+    return isAddressModeSupported(samplerInfo.addressModeU, extent.width) &&
+           isAddressModeSupported(samplerInfo.addressModeV, extent.height);
+  }
+
+  void OpacityMicromapManager::updateOpacityChainCheck(uint32_t currentFrameIndex) {
+    static_assert(kOpacityChainCheckCounters == OPACITY_CHAIN_CHECK_COUNTERS);
+    if (m_opacityChainCheckBuffer == nullptr) {
+      return;
+    }
+    const volatile uint32_t* counters = static_cast<const volatile uint32_t*>(m_opacityChainCheckBuffer->mapPtr(0));
+    for (uint32_t i = 0; i < kOpacityChainCheckCounters; i++) {
+      const uint32_t value = counters[i];
+      m_opacityChainCheckTotals[i] += value - m_opacityChainCheckSeen[i];
+      m_opacityChainCheckSeen[i] = value;
+    }
+
+    const uint64_t* totals = m_opacityChainCheckTotals;
+    if (totals[OPACITY_CHAIN_CHECK_COMPARED] == m_opacityChainCheckLogged || currentFrameIndex - m_opacityChainCheckLogFrame < 300) {
+      return;
+    }
+    m_opacityChainCheckLogged = totals[OPACITY_CHAIN_CHECK_COMPARED];
+    m_opacityChainCheckLogFrame = currentFrameIndex;
+    const uint64_t errors = totals[OPACITY_CHAIN_CHECK_DIFFERENT] + totals[OPACITY_CHAIN_CHECK_CONTRADICTED];
+    Logger::info(str::format("[OmmMinMaxCheck] ", errors == 0 ? "OK" : "ERROR", ": microTriangles=", totals[OPACITY_CHAIN_CHECK_COMPARED],
+      " different=", totals[OPACITY_CHAIN_CHECK_DIFFERENT], " contradicted=", totals[OPACITY_CHAIN_CHECK_CONTRADICTED],
+      " (both must be 0) | same=", totals[OPACITY_CHAIN_CHECK_SAME], " withoutTexels=", totals[OPACITY_CHAIN_CHECK_WITHOUT_TEXELS],
+      " | over the tap limit: newlyKnownConfirmed=", totals[OPACITY_CHAIN_CHECK_CONFIRMED],
+      " newlyKnownTooLargeToConfirm=", totals[OPACITY_CHAIN_CHECK_TOO_LARGE],
+      " unknownOtherHalf=", totals[OPACITY_CHAIN_CHECK_UNKNOWN_SPLIT]));
   }
 
   void OpacityMicromapManager::calculateNumTexelsPerMicroTriangle(const RtInstance& instance) {
@@ -2455,6 +2561,9 @@ namespace dxvk {
       " | bake: meshes=", c.meshesBaked, " tris=", c.trianglesBaked,
       " budgetUsed=", pct(c.budgetSpent, c.budgetIssued), "% framesBudgetSpent=", c.framesBudgetSpent, "/", c.frames,
       " oldestShare=", pct(c.oldestShareSpent, c.budgetSpent), "%",
+      " | minMaxBake=", OpacityMicromapOptions::Building::MinMaxBake::enable() ? 1 : 0, " meshes=", c.meshesBakedWithChain,
+      " copiesBuilt=", m_opacityChains.getBuiltCount(), " copiesHeld=", m_opacityChains.getChainCount(),
+      " (", m_opacityChains.getUsedBytes() >> 10, " KiB)",
       " | maxItemSizeMB=", OpacityMicromapOptions::Cache::maxItemSizeMB(),
       " bakeMillionPerSecond=", OpacityMicromapOptions::Building::maxMicroTrianglesToBakeMillionPerSecond()));
     m_coverage = {};
@@ -2761,7 +2870,8 @@ namespace dxvk {
   OpacityMicromapManager::OmmResult OpacityMicromapManager::getNumTexelsPerMicroTriangle(
     const RtInstance& instance,
     NumTexelsPerMicroTriangle** numTexelsPerMicroTriangle,
-    uint16_t* subdivisionLevel) {
+    uint16_t* subdivisionLevel,
+    bool* usesOpacityChain) {
 
     // Note: this is not expected to be called for non-reference instances which
     // goes along the design choice of non-reference OMM instances not being used for generating OMMs
@@ -2791,6 +2901,9 @@ namespace dxvk {
     *numTexelsPerMicroTriangle = &numTexelsPerMicroTriangleCalculationData->result;
     if (subdivisionLevel != nullptr) {
       *subdivisionLevel = numTexelsPerMicroTriangleCalculationData->subdivisionLevel;
+    }
+    if (usesOpacityChain != nullptr) {
+      *usesOpacityChain = numTexelsPerMicroTriangleCalculationData->usesOpacityChain;
     }
     return numTexelsPerMicroTriangleCalculationData->status;
   }
@@ -2823,7 +2936,8 @@ namespace dxvk {
     // Check if the data has already been calculated
     NumTexelsPerMicroTriangle* numTexelsPerMicroTriangle;
     uint16_t texelDataSubdivisionLevel = UINT16_MAX;
-    const OmmResult texelBudgetCheckResult = getNumTexelsPerMicroTriangle(instance, &numTexelsPerMicroTriangle, &texelDataSubdivisionLevel);
+    bool usesOpacityChain = false;
+    const OmmResult texelBudgetCheckResult = getNumTexelsPerMicroTriangle(instance, &numTexelsPerMicroTriangle, &texelDataSubdivisionLevel, &usesOpacityChain);
     if (texelBudgetCheckResult != OmmResult::Success) {
       // If the instance hasn't been updated this frame, it means it's kept around by other means 
       // and NumTexelsPerMicroTriangle won't be able to be generated since the draw calls for it are no longer being issued.
@@ -2847,6 +2961,17 @@ namespace dxvk {
       }
       getOmmInstanceData(instance).needsToCalculateNumTexelsPerMicroTriangle = true;
       return OmmResult::DependenciesUnavailable;
+    }
+
+    // rtx.opacityMicromap.building.minMaxBake. When the texture or the material no longer allows a chain, the level that
+    // was picked for one is dropped too. A bake that already holds memory keeps its level and goes on without the chain.
+    if (usesOpacityChain && !canBakeFromOpacityChain(instance, textures[instance.getAlbedoOpacityTextureIndex()])) {
+      usesOpacityChain = false;
+      if (ommCacheItem.getDeviceSize() == 0) {
+        m_numTexelsPerMicroTriangle.erase(getOpacityMicromapHash(instance));
+        getOmmInstanceData(instance).needsToCalculateNumTexelsPerMicroTriangle = true;
+        return OmmResult::DependenciesUnavailable;
+      }
     }
 
     // The bake reads the instance's surface record, which an instance outside this frame's surface table does not have.
@@ -2990,7 +3115,43 @@ namespace dxvk {
         desc.resolveTransparencyThreshold = std::max(desc.resolveTransparencyThreshold, OpacityMicromapOptions::Building::decalsMinResolveTransparencyThreshold());
 
       const auto& samplers = ctx->getCommonObjects()->getSceneManager().getSamplerTable();
-            
+
+      if (usesOpacityChain) {
+        const TextureRef& opacityTexture = textures[instance.getAlbedoOpacityTextureIndex()];
+        const XXH64_hash_t imageHash = opacityTexture.getImageHash();
+        const OpacityChainPool::Result chainResult = m_opacityChains.acquire(
+          ctx, opacityTexture.getImageView(), imageHash, m_device->getCommon()->getTextureManager().texturePatch(imageHash),
+          availableBakingBudget, desc.opacityChain);
+        if (OpacityMicromapOptions::Building::enableUnlimitedBakingAndBuildingBudgets()) {
+          availableBakingBudget = UINT32_MAX;
+        }
+        // Building the chain may have taken the rest of the budget.
+        if (chainResult == OpacityChainPool::Result::Wait || availableBakingBudget == 0) {
+          return OmmResult::DependenciesUnavailable;
+        }
+        const DxvkSamplerCreateInfo& samplerInfo = samplers[instance.getSamplerIndex()]->info();
+        desc.opacityChainRepeatsU = samplerInfo.addressModeU == VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        desc.opacityChainRepeatsV = samplerInfo.addressModeV == VK_SAMPLER_ADDRESS_MODE_REPEAT;
+
+        if (desc.opacityChain != nullptr && OpacityMicromapOptions::Building::MinMaxBake::check()) {
+          if (m_opacityChainCheckBuffer == nullptr) {
+            DxvkBufferCreateInfo info;
+            info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+            info.stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+            info.access = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+            info.size = kOpacityChainCheckCounters * sizeof(uint32_t);
+            m_opacityChainCheckBuffer = m_device->createBuffer(info, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                                                               DxvkMemoryStats::Category::RTXOpacityMicromap, "OMM min/max bake check counters");
+            if (m_opacityChainCheckBuffer != nullptr && m_opacityChainCheckBuffer->mapPtr(0) != nullptr) {
+              std::memset(m_opacityChainCheckBuffer->mapPtr(0), 0, info.size);
+            } else {
+              m_opacityChainCheckBuffer = nullptr;
+            }
+          }
+          desc.opacityChainCheckCounters = m_opacityChainCheckBuffer;
+        }
+      }
+
       // Bake micro triangles
       do {
         // NV-DXVK: [OmmBake] inputs that fail validation are dropped (and blacklisted by the caller)
@@ -3016,6 +3177,10 @@ namespace dxvk {
       } while (true);
 
       ctx->getCommandList()->trackResource<DxvkAccess::Write>(ommCacheItem.ommArrayBuffer);
+
+      if (desc.opacityChain != nullptr && ommCacheItem.bakingState.numMicroTrianglesBaked >= ommCacheItem.bakingState.numMicroTrianglesToBake) {
+        m_coverage.meshesBakedWithChain++;
+      }
     }
 
     m_numMicroTrianglesBaked += ommCacheItem.bakingState.numMicroTrianglesBakedInLastBake;
@@ -3584,6 +3749,9 @@ namespace dxvk {
         " | micromaps per subdivision level ", levels, " (adaptive ", OpacityMicromapOptions::Building::adaptiveSubdivision() ? 1 : 0, ")"));
     }
 
+    m_opacityChains.onFrameStart();
+    updateOpacityChainCheck(currentFrameIndex);
+
     // Clear caches if we need to rebuild OMMs
     {
       bool forceRebuildOMMs = OpacityMicromapOptions::enableResetEveryFrame();
@@ -3599,6 +3767,10 @@ namespace dxvk {
                                           m_prevBuildingAdaptiveSubdivision);
       forceRebuildOMMs |= hasValueChanged(OpacityMicromapOptions::Building::enableVertexAndTextureOperations(), 
                                           m_prevBuildingEnableVertexAndTextureOperations);
+      forceRebuildOMMs |= hasValueChanged(OpacityMicromapOptions::Building::MinMaxBake::enable(), m_prevMinMaxBakeEnable);
+      forceRebuildOMMs |= hasValueChanged(OpacityMicromapOptions::Building::MinMaxBake::maxSubdivisionLevel(),
+                                          m_prevMinMaxBakeMaxSubdivisionLevel);
+      forceRebuildOMMs |= hasValueChanged(OpacityMicromapOptions::Building::MinMaxBake::check(), m_prevMinMaxBakeCheck);
 
       if (forceRebuildOMMs) {
         clear();

@@ -387,6 +387,8 @@ dxvk_src = files([
   'rtx_render/rtx_omm_coverage_rules.h',
   'rtx_render/rtx_omm_request_lifetime.h',
   'rtx_render/rtx_omm_request_stats_purge.h',
+  'rtx_render/rtx_opacity_chain_pool.cpp',
+  'rtx_render/rtx_opacity_chain_pool.h',
   'rtx_render/rtx_opacity_micromap_manager.cpp',
   'rtx_render/rtx_opacity_micromap_manager.h',
   'rtx_render/rtx_option.cpp',

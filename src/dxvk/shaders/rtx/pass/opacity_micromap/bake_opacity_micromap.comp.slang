@@ -19,6 +19,20 @@
 * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 * DEALINGS IN THE SOFTWARE.
 */
+
+//!variant bake_opacity_micromap.comp
+
+// rtx.opacityMicromap.building.minMaxBake: tests a micro-triangle against the texture's min/max opacity chain first.
+//!variant bake_opacity_micromap_chain.comp
+//!>       OPACITY_CHAIN
+
+// The same with rtx.opacityMicromap.building.minMaxBake.check: also bakes from the texels alone and counts differences.
+//!variant bake_opacity_micromap_chain_check.comp
+//!>       OPACITY_CHAIN
+//!>       OPACITY_CHAIN_CHECK
+
+//!end-variants
+
 #include "bake_opacity_micromap_binding_indices.h"
 
 #include "bake_opacity_micromap_rtx_dependencies.slangh"
@@ -54,6 +68,29 @@ StructuredBuffer<Surface> Surfaces;
 
 layout(binding = BINDING_BAKE_OPACITY_MICROMAP_ARRAY_OUTPUT)
 RWStructuredBuffer<uint8_t> OpacityMicromapArray;
+
+#ifdef OPACITY_CHAIN
+#include "opacity_chain_shared.h"
+
+layout(push_constant)
+ConstantBuffer<OpacityChainBakeArgs> chainCb;
+
+layout(binding = BINDING_BAKE_OPACITY_MICROMAP_CHAIN_INPUT)
+StructuredBuffer<uint16_t> OpacityChain;
+
+// Set when every texel of the current micro-triangle's footprint was sampled.
+static bool g_isFootprintSampled = false;
+#endif
+
+#ifdef OPACITY_CHAIN_CHECK
+layout(binding = BINDING_BAKE_OPACITY_MICROMAP_CHAIN_CHECK_OUTPUT)
+RWStructuredBuffer<uint> ChainCheckCounters;
+
+static uint g_maxTexelTaps = 0;
+#define MAX_TEXEL_TAPS g_maxTexelTaps
+#else
+#define MAX_TEXEL_TAPS cb.conservativeEstimationMaxTexelTapsPerMicroTriangle
+#endif
 
 void loadVertexData(uint triIdx, Surface surface, out float2 vertexTexcoords[3], out float16_t vertexOpacities[3]) 
 {
@@ -221,7 +258,7 @@ void sampleOpacityConservative(Surface surface,
   // extent, inf - inf = NaN, the NaN passed every `>` test, and uint(NaN) is undefined in SPIR-V (the
   // product check could then wrap, e.g. 0xFFFFFFFF^2 == 1). Every comparison below is written so NaN
   // fails it, and the tap budget itself is capped by a compile-time constant.
-  const float maxTaps = float(min(cb.conservativeEstimationMaxTexelTapsPerMicroTriangle, uint(BAKE_OPACITY_MICROMAP_MAX_TEXEL_TAPS_HARD_CAP)));
+  const float maxTaps = float(min(MAX_TEXEL_TAPS, uint(BAKE_OPACITY_MICROMAP_MAX_TEXEL_TAPS_HARD_CAP)));
   if (!(texelSampleDimsFloat.x >= 1.0f && texelSampleDimsFloat.x <= maxTaps &&
         texelSampleDimsFloat.y >= 1.0f && texelSampleDimsFloat.y <= maxTaps &&
         texelSampleDimsFloat.x * texelSampleDimsFloat.y <= maxTaps) ||
@@ -266,6 +303,9 @@ void sampleOpacityConservative(Surface surface,
     }
   }
   g_microTriangleCoverage = opacitySum / float(max(numTaps, 1u));
+#ifdef OPACITY_CHAIN
+  g_isFootprintSampled = true;
+#endif
 }
 
 enum OpacityState 
@@ -364,6 +404,10 @@ OpacityState calculateOpacityMicromapValue(uint uIdx, float rcpNumSubdivisions, 
   return calculateOpacityMicromapValue(minOpacity, maxOpacity);
 }
 
+#ifdef OPACITY_CHAIN
+#include "bake_opacity_micromap_chain.slangh"
+#endif
+
 [shader("compute")]
 [numthreads(BAKE_OPACITY_MICROMAP_NUM_THREAD_PER_COMPUTE_BLOCK, 1, 1)]
 void main(uint globalId: SV_DispatchThreadID, uint groupId : SV_GroupID, uint threadId : SV_GroupThreadID)
@@ -397,6 +441,10 @@ void main(uint globalId: SV_DispatchThreadID, uint groupId : SV_GroupID, uint th
   loadVertexData(triIdx, cb.surface, vertexTexcoords, vertexOpacities);
   
   uint8_t compactResult = 0;
+#ifdef OPACITY_CHAIN
+  bakeFromOpacityChain(globalThreadlIdx * numTrisPerThread - triIdx * cb.numMicroTrianglesPerTriangle, numTrisPerThread,
+                       numBitsPerMicroTriangle, rcpNumSubdivisions, cb.surface, vertexTexcoords, vertexOpacities, compactResult);
+#else
   for (uint i=0; i<numTrisPerThread; i++)
   {
     const uint sharedResultOffset = (i << (numBitsPerMicroTriangle - 1));
@@ -408,5 +456,6 @@ void main(uint globalId: SV_DispatchThreadID, uint groupId : SV_GroupID, uint th
 
     compactResult |= ommValue << sharedResultOffset;
   }
+#endif
   OpacityMicromapArray[cb.threadIndexOffset + globalId] = compactResult;
 }

@@ -30,6 +30,20 @@ Entry format:
 
 ## 2026-12-24
 
+### Opacity micromaps can be baked from a small min/max copy of the texture
+A bake read every texel under every micro-triangle, up to 64 each, so in scenes with much foliage the bake budget finished only a few triangles per frame and most cutouts never got a micromap. With `rtx.opacityMicromap.building.minMaxBake.enable`, Remix first builds a copy of the opacity texture that holds the lowest and highest opacity of every 4x4 texels, and of 2x2 cells of that and so on. One look at a few cells settles a micro-triangle in an even area. The texels are read only at the edges, by the same code as before, and a micro-triangle over the texel tap limit now gets a state too.
+- A 4-state micromap baked this way gets at most subdivision level 6 (`minMaxBake.maxSubdivisionLevel`). Without the copy this level would leave most micro-triangles unknown. 2-state micromaps (decals) keep their level.
+- The image does not change: what the bake marks unknown is still alpha tested. The exception are the indirect rays of `rtx.foliageRays.cullNonOpaqueFromBounce` and `rtx.foliageRays.cullNonOpaqueOnDiffuseRays` (both off by default), which go by the micromap states alone.
+- Ray portals, split billboards, opacity that depends on the texture's color, mirrored or bordered textures, repeating textures whose size is no power of two, and float textures are baked as before.
+- The copies hold at most 32 MiB at a time and are released two seconds after their last bake. If one cannot be allocated, the bake goes on without it. The budget charges the copies and the reads the new bake takes.
+- `minMaxBake.check` also bakes from the texels alone and logs the differences as `[OmmMinMaxCheck]`. `[OmmCoverage]` has the meshes baked this way and the copies.
+- Options: added `rtx.opacityMicromap.building.minMaxBake.enable` (off), `rtx.opacityMicromap.building.minMaxBake.maxSubdivisionLevel` (6), `rtx.opacityMicromap.building.minMaxBake.check` (off). The graphics presets do not set them: they change bake time, memory and ray cost, not the image.
+- Measured: not yet on a graphics card. A processor model over 339 meshes of an API host gives 11 to 24 times as many triangles for the same GPU time, micromap memory of about 0.7 KiB per triangle at level 6 instead of 10.7 KiB at level 8, and 30% of the baked area left to the alpha test instead of 14%.
+- Checked: on a software Vulkan device the new and the old shader gave the same state for every micro-triangle within the tap limit, in 1,200 random cases with 39 million micro-triangles.
+- Commits: the commit that adds this entry, and the one before it with the rules and their test.
+- Docs: [OpacityMicromap.md](../documentation/OpacityMicromap.md)
+- Tests: `tests/rtx/unit/test_opacity_chain.cpp`.
+
 ### Geometry that follows the wind no longer asks for opacity micromaps
 With `rtx.windDeform.enable`, leaves with holes had a micromap baked that their swaying BLAS never binds, because a BLAS with a micromap cannot be refit. It took bake time and memory from geometry that needs one. Such an instance now asks once its geometry stands still. The picture does not change.
 - Swaying geometry in a merged BLAS and software micromaps (`rtx.alphaBake.softwareOmm`) keep theirs, because both work while it sways.

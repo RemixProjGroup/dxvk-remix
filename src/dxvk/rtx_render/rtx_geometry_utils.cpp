@@ -28,6 +28,9 @@
 #include <rtx_shaders/gpu_skinning.h>
 #include <rtx_shaders/view_model_correction.h>
 #include <rtx_shaders/bake_opacity_micromap.h>
+#include <rtx_shaders/bake_opacity_micromap_chain.h>
+#include <rtx_shaders/bake_opacity_micromap_chain_check.h>
+#include <rtx_shaders/opacity_chain.h>
 #include <rtx_shaders/decode_and_add_opacity.h>
 #include <rtx_shaders/interleave_geometry.h>
 #include <rtx_shaders/smooth_normals.h>
@@ -44,6 +47,7 @@
 
 #include "rtx/pass/view_model/view_model_correction_binding_indices.h"
 #include "rtx/pass/opacity_micromap/bake_opacity_micromap_binding_indices.h"
+#include "rtx/pass/opacity_micromap/opacity_chain_shared.h"
 #include "rtx/pass/opacity_micromap/omm_class_census_args.h"
 #include "rtx/pass/opacity_micromap/omm_micro_census_args.h"
 #include "rtx/pass/opacity_micromap/omm_sw_pack_args.h"
@@ -124,6 +128,56 @@ namespace dxvk {
     };
 
     PREWARM_SHADER_PIPELINE(BakeOpacityMicromapShader);
+
+    // rtx.opacityMicromap.building.minMaxBake. Not prewarmed, since it only runs with the option on.
+    class OpacityChainShader : public ManagedShader {
+      SHADER_SOURCE(OpacityChainShader, VK_SHADER_STAGE_COMPUTE_BIT, opacity_chain)
+
+      PUSH_CONSTANTS(OpacityChainBuildArgs)
+
+      BEGIN_PARAMETER()
+        SAMPLER2D(OPACITY_CHAIN_BINDING_TEXTURE_INPUT)
+        RW_STRUCTURED_BUFFER(OPACITY_CHAIN_BINDING_CHAIN)
+      END_PARAMETER()
+    };
+
+    class BakeOpacityMicromapChainShader : public ManagedShader {
+      SHADER_SOURCE(BakeOpacityMicromapChainShader, VK_SHADER_STAGE_COMPUTE_BIT, bake_opacity_micromap_chain)
+
+      BINDLESS_ENABLED()
+
+      PUSH_CONSTANTS(OpacityChainBakeArgs)
+
+      BEGIN_PARAMETER()
+        STRUCTURED_BUFFER(BINDING_BAKE_OPACITY_MICROMAP_TEXCOORD_INPUT)
+        SAMPLER2D(BINDING_BAKE_OPACITY_MICROMAP_OPACITY_INPUT)
+        SAMPLER2D(BINDING_BAKE_OPACITY_MICROMAP_SECONDARY_OPACITY_INPUT)
+        STRUCTURED_BUFFER(BINDING_BAKE_OPACITY_MICROMAP_BINDING_SURFACE_DATA_INPUT)
+        CONSTANT_BUFFER(BINDING_BAKE_OPACITY_MICROMAP_CONSTANTS)
+        RW_STRUCTURED_BUFFER(BINDING_BAKE_OPACITY_MICROMAP_ARRAY_OUTPUT)
+        STRUCTURED_BUFFER(BINDING_BAKE_OPACITY_MICROMAP_CHAIN_INPUT)
+      END_PARAMETER()
+    };
+
+    // rtx.opacityMicromap.building.minMaxBake.check. Not prewarmed, since it only runs with the option on.
+    class BakeOpacityMicromapChainCheckShader : public ManagedShader {
+      SHADER_SOURCE(BakeOpacityMicromapChainCheckShader, VK_SHADER_STAGE_COMPUTE_BIT, bake_opacity_micromap_chain_check)
+
+      BINDLESS_ENABLED()
+
+      PUSH_CONSTANTS(OpacityChainBakeArgs)
+
+      BEGIN_PARAMETER()
+        STRUCTURED_BUFFER(BINDING_BAKE_OPACITY_MICROMAP_TEXCOORD_INPUT)
+        SAMPLER2D(BINDING_BAKE_OPACITY_MICROMAP_OPACITY_INPUT)
+        SAMPLER2D(BINDING_BAKE_OPACITY_MICROMAP_SECONDARY_OPACITY_INPUT)
+        STRUCTURED_BUFFER(BINDING_BAKE_OPACITY_MICROMAP_BINDING_SURFACE_DATA_INPUT)
+        CONSTANT_BUFFER(BINDING_BAKE_OPACITY_MICROMAP_CONSTANTS)
+        RW_STRUCTURED_BUFFER(BINDING_BAKE_OPACITY_MICROMAP_ARRAY_OUTPUT)
+        STRUCTURED_BUFFER(BINDING_BAKE_OPACITY_MICROMAP_CHAIN_INPUT)
+        RW_STRUCTURED_BUFFER(BINDING_BAKE_OPACITY_MICROMAP_CHAIN_CHECK_OUTPUT)
+      END_PARAMETER()
+    };
 
     class DecodeAndAddOpacityShader : public ManagedShader {
       SHADER_SOURCE(DecodeAndAddOpacityShader, VK_SHADER_STAGE_COMPUTE_BIT, decode_and_add_opacity)
@@ -524,6 +578,22 @@ namespace dxvk {
       ctx->getCommandList()->trackResource<DxvkAccess::Write>(geo.normalBuffer.buffer());
   }
 
+  namespace {
+    // Returns the reads the bake budget charges a uTriangle of the triangle for.
+    float calculateChargedTexelTaps(const RtxGeometryUtils::BakeOpacityMicromapDesc& desc, uint32_t triangleIndex) {
+      const uint32_t numTexels = desc.numTexelsPerMicrotriangle[desc.triangleOffset + triangleIndex];
+      if (desc.opacityChain != nullptr) {
+        const float reads = opacityChainExpectedReads(static_cast<float>(numTexels));
+        // The check also reads all texels, up to the hard cap of the shader.
+        return desc.opacityChainCheckCounters != nullptr
+          ? reads + static_cast<float>(std::min<uint32_t>(numTexels, BAKE_OPACITY_MICROMAP_MAX_TEXEL_TAPS_HARD_CAP))
+          : reads;
+      }
+      // The shader takes no taps in a footprint over the limit.
+      return numTexels <= desc.conservativeEstimationMaxTexelTapsPerMicroTriangle ? static_cast<float>(numTexels) : 0.f;
+    }
+  }
+
   // Calculates number of uTriangles to bake considering their triangle specific cost and an available budget.
   // Expects a bakeState with non-zero remaining micro triangles to be baked.
   // Returns values 1 or greater
@@ -558,7 +628,7 @@ namespace dxvk {
       // Calculate baking cost of a uTriangle for this triangle
       const float microTriangleCost = bakingWeightScale * 
         (1 +
-         desc.numTexelsPerMicrotriangle[desc.triangleOffset + triangleIndex] * desc.costPerTexelTapPerMicroTriangleBudget);
+         calculateChargedTexelTaps(desc, triangleIndex) * desc.costPerTexelTapPerMicroTriangleBudget);
 
       // Calculate baking cost of this triangle (i.e. including all of its remaining uTriangles that still need to be baked).
       // Note: take a ceil to overestimate rather than underestimate the cost
@@ -796,7 +866,22 @@ namespace dxvk {
     ctx->bindResourceBuffer(BINDING_BAKE_OPACITY_MICROMAP_ARRAY_OUTPUT,
                             DxvkBufferSlice(opacityMicromapBuffer, 0, opacityMicromapBuffer->info().size));
 
-    ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, BakeOpacityMicromapShader::getShader());
+    if (desc.opacityChain != nullptr) {
+      ctx->bindResourceBuffer(BINDING_BAKE_OPACITY_MICROMAP_CHAIN_INPUT, DxvkBufferSlice(desc.opacityChain));
+      OpacityChainBakeArgs chainArgs {};
+      chainArgs.repeatU = desc.opacityChainRepeatsU;
+      chainArgs.repeatV = desc.opacityChainRepeatsV;
+      ctx->setPushConstantBank(DxvkPushConstantBank::RTX);
+      ctx->pushConstants(0, sizeof(OpacityChainBakeArgs), &chainArgs);
+      if (desc.opacityChainCheckCounters != nullptr) {
+        ctx->bindResourceBuffer(BINDING_BAKE_OPACITY_MICROMAP_CHAIN_CHECK_OUTPUT, DxvkBufferSlice(desc.opacityChainCheckCounters));
+        ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, BakeOpacityMicromapChainCheckShader::getShader());
+      } else {
+        ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, BakeOpacityMicromapChainShader::getShader());
+      }
+    } else {
+      ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, BakeOpacityMicromapShader::getShader());
+    }
 
     if (!bakeState.initialized) {
       // OpacityMicromapCacheItem limits the subdivision level so that this count fits in 32 bits.
@@ -852,6 +937,7 @@ namespace dxvk {
         " subdiv ", uint32_t(desc.subdivisionLevel),
         " uTris ", numMicroTrianglesToBake, " from ", bakeState.numMicroTrianglesBaked, "/", bakeState.numMicroTrianglesToBake,
         " taps ", args.conservativeEstimationMaxTexelTapsPerMicroTriangle, args.useConservativeEstimation ? " cons" : " center",
+        desc.opacityChain != nullptr ? " chain" : "",
         " uvStride ", args.texcoordStride));
       ctx->deviceDiagnosticCheckpoint(label);
       auto& perfInfo = ctx->getCommandList()->perfInfo();
@@ -890,6 +976,36 @@ namespace dxvk {
     // Make sure the geom buffers are tracked for liveness
     ctx->getCommandList()->trackResource<DxvkAccess::Write>(opacityMicromapBuffer);
     return true;
+  }
+
+  void RtxGeometryUtils::dispatchBuildOpacityChain(const Rc<DxvkContext>& ctx, const Rc<DxvkImageView>& opacityView,
+                                                   const Rc<DxvkBuffer>& chain) const {
+    ScopedGpuProfileZone(ctx, "Opacity Chain");
+    const VkExtent3D extent = opacityView->mipLevelExtent(0);
+    const Rc<DxvkSampler> sampler = device()->getCommon()->getResources().getSampler(
+      VK_FILTER_NEAREST, VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+
+    ctx->bindResourceView(OPACITY_CHAIN_BINDING_TEXTURE_INPUT, opacityView, nullptr);
+    ctx->bindResourceSampler(OPACITY_CHAIN_BINDING_TEXTURE_INPUT, sampler);
+    ctx->bindResourceBuffer(OPACITY_CHAIN_BINDING_CHAIN, DxvkBufferSlice(chain));
+    // The view may be replaced while the command list is in flight.
+    ctx->getCommandList()->trackResource<DxvkAccess::Read>(opacityView);
+    ctx->getCommandList()->trackResource<DxvkAccess::Read>(opacityView->image());
+    ctx->setPushConstantBank(DxvkPushConstantBank::RTX);
+    ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, OpacityChainShader::getShader());
+
+    // Every level reads the one before it, and the context places the barriers between the dispatches.
+    OpacityChainBuildArgs args {};
+    args.textureWidth = extent.width;
+    args.textureHeight = extent.height;
+    const uint32_t numLevels = opacityChainLevelCount(extent.width, extent.height);
+    for (args.level = 0; args.level < numLevels; args.level++) {
+      ctx->pushConstants(0, sizeof(OpacityChainBuildArgs), &args);
+      const VkExtent3D workgroups = util::computeBlockCount(
+        VkExtent3D { opacityChainCells(extent.width, args.level), opacityChainCells(extent.height, args.level), 1 },
+        VkExtent3D { OPACITY_CHAIN_THREADS_PER_EDGE, OPACITY_CHAIN_THREADS_PER_EDGE, 1 });
+      ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
+    }
   }
 
   void RtxGeometryUtils::decodeAndAddOpacity(

@@ -30,6 +30,7 @@
 #include "rtx_common_object.h"
 #include "rtx_staging.h"
 #include "rtx_omm_coverage_rules.h"
+#include "rtx_opacity_chain_pool.h"
 #include "rtx_omm_request_lifetime.h"
 #include "rtx_omm_request_stats_purge.h"
 #include "rtx_slot_ranges.h"
@@ -213,6 +214,26 @@ namespace dxvk {
                    "Max number of triangles for which to calculate texel density in a frame.\n"
                    "The higher the value, the lower latency in getting OMM data generated,\n"
                    "but at the cost of increasing CPU load per frame on the draw call submission thread.");
+      };
+
+      struct MinMaxBake {
+        friend class OpacityMicromapManager;
+
+        RTX_OPTION("rtx.opacityMicromap.building.minMaxBake", bool, enable, false,
+                   "Bakes Opacity Micromaps from a small copy of the opacity texture that holds the lowest and highest opacity of\n"
+                   "every 4x4 texels, and reads the texels only where the copy cannot tell.\n"
+                   "Many more triangles get an Opacity Micromap for the same GPU time, and the total memory for them grows\n"
+                   "within the Opacity Micromap budget. The image does not change, except for indirect rays that\n"
+                   "rtx.foliageRays.cullNonOpaqueFromBounce or rtx.foliageRays.cullNonOpaqueOnDiffuseRays lets go by the micromaps alone.\n"
+                   "Needs rtx.opacityMicromap.building.conservativeEstimation.enable. Ray portals, particles split into quads, meshes whose\n"
+                   "opacity depends on the texture's color, and textures with a mirrored or bordered address mode are baked without the copy.");
+        RTX_OPTION_ARGS("rtx.opacityMicromap.building.minMaxBake", int, maxSubdivisionLevel, 6,
+                   "The highest subdivision level of a 4-state Opacity Micromap baked with rtx.opacityMicromap.building.minMaxBake.enable.\n"
+                   "One level more takes four times the bake work and memory per triangle and leaves a smaller part of the triangle\n"
+                   "to the alpha test. Meshes that need less keep their lower level.",
+                   args.minValue = 3, args.maxValue = 12);
+        RTX_OPTION("rtx.opacityMicromap.building.minMaxBake", bool, check, false,
+                   "Debug: also bakes from the texels alone and counts the differences in the log ([OmmMinMaxCheck]). Bakes far fewer triangles per second.");
       };
     };
   };
@@ -777,6 +798,11 @@ namespace dxvk {
       uint32_t trianglesPerLevel[kNumLevelBins] = {};
       uint16_t subdivisionLevel = UINT16_MAX;
       bool levelResolved = false;  // the size cap and tap floor have been applied to subdivisionLevel
+
+      // rtx.opacityMicromap.building.minMaxBake, decided with the level. A bake with a chain gives a 4-state
+      // micro-triangle a state for any number of texels, so none of the mesh's triangles is over the tap limit.
+      bool usesOpacityChain = false;
+      bool hasNoTapLimit = false;
     };
 
     // [OmmCoverage] counters since the last line.
@@ -791,6 +817,7 @@ namespace dxvk {
       uint64_t oldestShareSpent = 0;    // units spent on the longest-waiting item
       uint32_t meshesBaked = 0;
       uint64_t trianglesBaked = 0;
+      uint32_t meshesBakedWithChain = 0; // rtx.opacityMicromap.building.minMaxBake
     };
     CoverageCounters m_coverage;
     std::vector<std::list<XXH64_hash_t>::iterator> m_bakeQueueScratch;
@@ -799,7 +826,11 @@ namespace dxvk {
     void calculateNumTexelsPerMicroTriangle(NumTexelsPerMicroTriangleCalculationData& numTexelsPerMicroTriangle, const RtInstance& instance, const uint32_t numTriangles);
     void calculateNumTexelsPerMicroTriangle(const RtInstance& instance);
     OmmResult getNumTexelsPerMicroTriangle(const RtInstance& instance, NumTexelsPerMicroTriangle** numTexelsPerMicroTriangle,
-                                           uint16_t* subdivisionLevel = nullptr);
+                                           uint16_t* subdivisionLevel = nullptr, bool* usesOpacityChain = nullptr);
+    // Whether the bake of the instance can use the min/max opacity chain of the texture (minMaxBake.enable).
+    bool canBakeFromOpacityChain(const RtInstance& instance, const TextureRef& opacityTexture) const;
+    // Counts the differences minMaxBake.check found since the last frame, and logs the totals.
+    void updateOpacityChainCheck(uint32_t currentFrameIndex);
 
     // Called whenever a new instance has been added to the database
     void onInstanceAdded(const RtInstance& instance);
@@ -912,6 +943,9 @@ namespace dxvk {
     int m_prevBuildingSubdivisionLevel = OpacityMicromapOptions::Building::subdivisionLevel();
     bool m_prevBuildingAdaptiveSubdivision = OpacityMicromapOptions::Building::adaptiveSubdivision();
     bool m_prevBuildingEnableVertexAndTextureOperations = OpacityMicromapOptions::Building::enableVertexAndTextureOperations();
+    bool m_prevMinMaxBakeEnable = OpacityMicromapOptions::Building::MinMaxBake::enable();
+    int m_prevMinMaxBakeMaxSubdivisionLevel = OpacityMicromapOptions::Building::MinMaxBake::maxSubdivisionLevel();
+    bool m_prevMinMaxBakeCheck = OpacityMicromapOptions::Building::MinMaxBake::check();
 
     uint32_t m_numTrianglesToCalculateForNumTexelsPerMicroTriangle = 
       OpacityMicromapOptions::Building::ConservativeEstimation::maxTrianglesToCalculateTexelDensityForPerFrame();
@@ -1022,6 +1056,16 @@ namespace dxvk {
     uint32_t m_compactLogFrame = 0;
     bool dispatchCompact(Rc<DxvkContext> ctx, OpacityMicromapCacheItem& ommCacheItem, uint32_t numTriangles,
                          uint32_t bytesPerTriangle);
+
+    // rtx.opacityMicromap.building.minMaxBake.
+    OpacityChainPool m_opacityChains;
+    // minMaxBake.check: the counters the bakes add to, which wrap around, and the totals read from them.
+    static constexpr uint32_t kOpacityChainCheckCounters = 8;
+    Rc<DxvkBuffer> m_opacityChainCheckBuffer;
+    uint32_t m_opacityChainCheckSeen[kOpacityChainCheckCounters] = {};
+    uint64_t m_opacityChainCheckTotals[kOpacityChainCheckCounters] = {};
+    uint64_t m_opacityChainCheckLogged = 0;
+    uint32_t m_opacityChainCheckLogFrame = 0;
 
     // rtx.alphaBake.softwareOmm.
     bool m_software = false;

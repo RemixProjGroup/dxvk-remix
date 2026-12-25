@@ -1,0 +1,266 @@
+/*
+* Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+*
+* Permission is hereby granted, free of charge, to any person obtaining a
+* copy of this software and associated documentation files (the "Software"),
+* to deal in the Software without restriction, including without limitation
+* the rights to use, copy, modify, merge, publish, distribute, sublicense,
+* and/or sell copies of the Software, and to permit persons to whom the
+* Software is furnished to do so, subject to the following conditions:
+*
+* The above copyright notice and this permission notice shall be included in
+* all copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+* THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+* FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+* DEALINGS IN THE SOFTWARE.
+*/
+#pragma once
+
+// The bake with a min/max opacity chain (opacity_chain_shared.h). It is included by bake_opacity_micromap.comp.slang and
+// uses its bindings and functions.
+//
+// A micro-triangle whose footprint lies in an even area gets its state from a few cells. A mixed one within the texel tap
+// limit is baked from its texels as without a chain, so its state is the same. One over the limit, which is unknown
+// without a chain, gets a second test with more cells.
+
+// The texels a micro-triangle covers.
+struct TexelRect
+{
+  int2 first;
+  int2 last;
+  float numTexels;
+  bool isValid;
+};
+
+// Returns the texels sampleOpacityConservative reads, and possibly the next ones to them, because the two calculations may
+// round differently.
+TexelRect calculateTexelRect(float2 microTriangleVertexTexcoords[3])
+{
+  const float2 lowest = calculateTriangleTexcoordBBoxMin(microTriangleVertexTexcoords) * cb.textureResolution;
+  const float2 highest = calculateTriangleTexcoordBBoxMax(microTriangleVertexTexcoords) * cb.textureResolution;
+  const float2 tolerance = 0.001f + max(abs(lowest), abs(highest)) * 1.0e-6f;
+  const float2 indexMin = floor(lowest - 0.5f - tolerance);
+  const float2 indexMax = floor(highest + 0.5f + tolerance);
+
+  TexelRect rect;
+  // Written so that NaN fails it.
+  rect.isValid = all(indexMin >= -OPACITY_CHAIN_MAX_TEXEL_INDEX) && all(indexMax <= OPACITY_CHAIN_MAX_TEXEL_INDEX) &&
+                 all(indexMin <= indexMax);
+  rect.first = rect.isValid ? int2(indexMin) : int2(0, 0);
+  rect.last = rect.isValid ? int2(indexMax) : int2(0, 0);
+  const float2 size = float2(rect.last - rect.first + 1);
+  rect.numTexels = size.x * size.y;
+  return rect;
+}
+
+OpacityChainFootprint calculateChainFootprint(int2 first, int2 last, uint maxCells)
+{
+  return opacityChainFootprint(first.x, first.y, last.x, last.y, uint(cb.textureResolution.x), uint(cb.textureResolution.y),
+                               chainCb.repeatU != 0, chainCb.repeatV != 0, maxCells);
+}
+
+// Reads the footprint's cell at position and moves position on to the next one, row by row.
+uint readNextChainCell(OpacityChainFootprint footprint, inout uint2 position)
+{
+  const uint u = opacityChainCell(footprint.u, position.x, footprint.cellsU, chainCb.repeatU != 0);
+  const uint v = opacityChainCell(footprint.v, position.y, footprint.cellsV, chainCb.repeatV != 0);
+  position.x++;
+  if (position.x == footprint.u.count)
+  {
+    position.x = 0;
+    position.y++;
+  }
+  return uint(OpacityChain[footprint.offset + v * footprint.cellsU + u]);
+}
+
+float16_t calculateOpacityAtBound(float opacity, float16_t vertexOpacity, Surface surface)
+{
+  if (cb.applyVertexAndTextureOperations)
+  {
+    // The host only builds a chain when these operations do not use the color.
+    const float16_t vertexOpacities[3] = { vertexOpacity, vertexOpacity, vertexOpacity };
+    applyVertexAndTextureOperationsToOpacity(opacity, vec3(0.0f), float3(1.0f, 0.0f, 0.0f), surface, vertexOpacities);
+  }
+  return float16_t(opacity);
+}
+
+// Returns the opacity at both ends of a cell's range, after the vertex and texture operations. The operations the host
+// allows with a chain only rise or only fall with the opacity, so everything in the cell lies between the two.
+void calculateOpacityRange(uint cell, float16_t vertexOpacityRange[2], Surface surface, out float16_t minOpacity, out float16_t maxOpacity)
+{
+  const float16_t a = calculateOpacityAtBound(opacityChainDecodeLowest(opacityChainLowest(cell)), vertexOpacityRange[0], surface);
+  const float16_t b = calculateOpacityAtBound(opacityChainDecodeHighest(opacityChainHighest(cell)), vertexOpacityRange[1], surface);
+  minOpacity = min(a, b);
+  maxOpacity = max(a, b);
+}
+
+// The first test. Returns true with the state when all texels of the footprint have the same known one.
+bool isKnownFromChain(int2 first, int2 last, float16_t vertexOpacityRange[2], Surface surface, out OpacityState state)
+{
+  const OpacityChainFootprint footprint = calculateChainFootprint(first, last, OPACITY_CHAIN_MAX_CELLS_COARSE);
+  const uint numCells = min(footprint.u.count * footprint.v.count, uint(OPACITY_CHAIN_MAX_CELLS_COARSE));
+  uint merged = opacityChainPack(255, 0);
+  uint2 position = uint2(0, 0);
+  for (uint i = 0; i < numCells; i++)
+  {
+    merged = opacityChainMerge(merged, readNextChainCell(footprint, position));
+  }
+
+  float16_t minOpacity;
+  float16_t maxOpacity;
+  calculateOpacityRange(merged, vertexOpacityRange, surface, minOpacity, maxOpacity);
+  state = getOpacityState(minOpacity);
+  return state == getOpacityState(maxOpacity) && (state == OpacityState::Transparent || state == OpacityState::Opaque);
+}
+
+// The second test, with more cells. An unknown state is split by the mean of the cells' ranges, which stands in for the
+// mean opacity of the texels.
+OpacityState calculateStateFromChain(int2 first, int2 last, float16_t vertexOpacityRange[2], Surface surface)
+{
+  const OpacityChainFootprint footprint = calculateChainFootprint(first, last, OPACITY_CHAIN_MAX_CELLS_FINE);
+  const uint numCells = min(footprint.u.count * footprint.v.count, uint(OPACITY_CHAIN_MAX_CELLS_FINE));
+  float16_t minOpacity = float16_t(1.0f);
+  float16_t maxOpacity = float16_t(0.0f);
+  float opacitySum = 0.0f;
+  uint2 position = uint2(0, 0);
+  for (uint i = 0; i < numCells; i++)
+  {
+    float16_t cellMinOpacity;
+    float16_t cellMaxOpacity;
+    calculateOpacityRange(readNextChainCell(footprint, position), vertexOpacityRange, surface, cellMinOpacity, cellMaxOpacity);
+    minOpacity = min(minOpacity, cellMinOpacity);
+    maxOpacity = max(maxOpacity, cellMaxOpacity);
+    opacitySum += 0.5f * (float(cellMinOpacity) + float(cellMaxOpacity));
+  }
+  g_microTriangleCoverage = opacitySum / float(max(numCells, 1u));
+  return calculateOpacityMicromapValue(minOpacity, maxOpacity);
+}
+
+#ifdef OPACITY_CHAIN_CHECK
+void checkAgainstTexels(OpacityState state, uint uIdx, float rcpNumSubdivisions, Surface surface, float2 vertexTexcoords[3],
+                        float16_t vertexOpacities[3], inout uint counters[OPACITY_CHAIN_CHECK_COUNTERS])
+{
+  g_isFootprintSampled = false;
+  const OpacityState stateFromTexels = calculateOpacityMicromapValue(uIdx, rcpNumSubdivisions, surface, vertexTexcoords, vertexOpacities);
+  counters[OPACITY_CHAIN_CHECK_COMPARED]++;
+
+  if (state == stateFromTexels)
+  {
+    counters[OPACITY_CHAIN_CHECK_SAME]++;
+  }
+  else if (g_isFootprintSampled || cb.is2StateOMMFormat)
+  {
+    counters[OPACITY_CHAIN_CHECK_DIFFERENT]++;
+  }
+  else if (state != OpacityState::Transparent && state != OpacityState::Opaque)
+  {
+    counters[OPACITY_CHAIN_CHECK_UNKNOWN_SPLIT]++;
+  }
+  else
+  {
+    g_maxTexelTaps = BAKE_OPACITY_MICROMAP_MAX_TEXEL_TAPS_HARD_CAP;
+    const OpacityState stateFromAllTexels = calculateOpacityMicromapValue(uIdx, rcpNumSubdivisions, surface, vertexTexcoords, vertexOpacities);
+    g_maxTexelTaps = cb.conservativeEstimationMaxTexelTapsPerMicroTriangle;
+    if (!g_isFootprintSampled)
+    {
+      counters[OPACITY_CHAIN_CHECK_TOO_LARGE]++;
+    }
+    else if (state == stateFromAllTexels)
+    {
+      counters[OPACITY_CHAIN_CHECK_CONFIRMED]++;
+    }
+    else
+    {
+      counters[OPACITY_CHAIN_CHECK_CONTRADICTED]++;
+    }
+  }
+}
+#endif
+
+// Bakes the micro-triangles of one thread, which are next to each other, and packs their states into result.
+void bakeFromOpacityChain(uint firstMicroTriangle, uint numMicroTriangles, uint numBitsPerMicroTriangle, float rcpNumSubdivisions,
+                          Surface surface, float2 vertexTexcoords[3], float16_t vertexOpacities[3], inout uint8_t result)
+{
+#ifdef OPACITY_CHAIN_CHECK
+  g_maxTexelTaps = cb.conservativeEstimationMaxTexelTapsPerMicroTriangle;
+  uint counters[OPACITY_CHAIN_CHECK_COUNTERS] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+#endif
+  const float maxTaps = float(min(cb.conservativeEstimationMaxTexelTapsPerMicroTriangle, uint(BAKE_OPACITY_MICROMAP_MAX_TEXEL_TAPS_HARD_CAP)));
+
+  // The range of the interpolated vertex opacity, widened by more than the interpolation can round.
+  const float lowestVertexOpacity = float(min(min(vertexOpacities[0], vertexOpacities[1]), vertexOpacities[2]));
+  const float highestVertexOpacity = float(max(max(vertexOpacities[0], vertexOpacities[1]), vertexOpacities[2]));
+  const float16_t vertexOpacityRange[2] = { float16_t(lowestVertexOpacity * 0.998f), float16_t(highestVertexOpacity * 1.002f) };
+
+  // A 2-state micromap has no unknown state. Over the tap limit it is opaque without a chain, and it stays that.
+  TexelRect rects[BAKE_OPACITY_MICROMAP_MAX_MICRO_TRIANGLES_PER_THREAD];
+  bool canUseChain[BAKE_OPACITY_MICROMAP_MAX_MICRO_TRIANGLES_PER_THREAD];
+  bool canUseChainForAll = true;
+  int2 firstOfAll = int2(0, 0);
+  int2 lastOfAll = int2(0, 0);
+  for (uint i = 0; i < numMicroTriangles; i++)
+  {
+    float2 microTriangleCenterTexcoord;
+    float2 microTriangleVertexTexcoords[3];
+    float3 microTriangleCenterBary;
+    float3 microTriangleVertexBarys[3];
+    micromeshDistToTexcoord(firstMicroTriangle + i, cb.subdivisionLevel, rcpNumSubdivisions, vertexTexcoords,
+                            microTriangleCenterTexcoord, microTriangleVertexTexcoords,
+                            microTriangleCenterBary, microTriangleVertexBarys);
+    rects[i] = calculateTexelRect(microTriangleVertexTexcoords);
+    canUseChain[i] = rects[i].isValid && (!cb.is2StateOMMFormat || rects[i].numTexels <= maxTaps);
+    canUseChainForAll = canUseChainForAll && canUseChain[i];
+    firstOfAll = i == 0 ? rects[i].first : min(firstOfAll, rects[i].first);
+    lastOfAll = i == 0 ? rects[i].last : max(lastOfAll, rects[i].last);
+  }
+
+  // Most micro-triangles lie in an even area together with their neighbours, and one test settles all of them.
+  OpacityState stateOfAll = OpacityState::Transparent;
+  const bool isKnownForAll = canUseChainForAll && isKnownFromChain(firstOfAll, lastOfAll, vertexOpacityRange, surface, stateOfAll);
+
+  for (uint i = 0; i < numMicroTriangles; i++)
+  {
+    const uint uIdx = firstMicroTriangle + i;
+    OpacityState state = stateOfAll;
+    bool isKnown = isKnownForAll;
+
+    // Reading a small footprint's texels costs no more than testing its cells.
+    if (!isKnown && canUseChain[i] && rects[i].numTexels > float(OPACITY_CHAIN_MAX_CELLS_COARSE))
+    {
+      isKnown = isKnownFromChain(rects[i].first, rects[i].last, vertexOpacityRange, surface, state);
+    }
+#ifdef OPACITY_CHAIN_CHECK
+    counters[OPACITY_CHAIN_CHECK_WITHOUT_TEXELS] += isKnown ? 1 : 0;
+#endif
+
+    if (!isKnown)
+    {
+      g_isFootprintSampled = false;
+      state = calculateOpacityMicromapValue(uIdx, rcpNumSubdivisions, surface, vertexTexcoords, vertexOpacities);
+      if (!g_isFootprintSampled && canUseChain[i] && !cb.is2StateOMMFormat)
+      {
+        state = calculateStateFromChain(rects[i].first, rects[i].last, vertexOpacityRange, surface);
+      }
+    }
+
+#ifdef OPACITY_CHAIN_CHECK
+    checkAgainstTexels(state, uIdx, rcpNumSubdivisions, surface, vertexTexcoords, vertexOpacities, counters);
+#endif
+    result |= uint8_t(state) << (i << (numBitsPerMicroTriangle - 1));
+  }
+
+#ifdef OPACITY_CHAIN_CHECK
+  for (uint i = 0; i < OPACITY_CHAIN_CHECK_COUNTERS; i++)
+  {
+    if (counters[i] != 0)
+    {
+      InterlockedAdd(ChainCheckCounters[i], counters[i]);
+    }
+  }
+#endif
+}
