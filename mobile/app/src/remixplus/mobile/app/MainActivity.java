@@ -11,6 +11,9 @@ import android.webkit.ValueCallback;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /** Shows assets/index.html, which holds the whole interface. The page has no network access. */
 public final class MainActivity extends Activity {
   private static final String PAGE = "file:///android_asset/index.html";
@@ -57,6 +60,16 @@ public final class MainActivity extends Activity {
   @Override protected void onActivityResult(int request, int result, Intent data) {
     if (request == App.UNINSTALL) {
       app.uninstallAnswered();
+    } else if (request == App.PICK && result == RESULT_OK && data != null) {
+      List<Uri> files = new ArrayList<>();
+      ClipData many = data.getClipData();
+      for (int i = 0; many != null && i < many.getItemCount(); i++) {
+        files.add(many.getItemAt(i).getUri());
+      }
+      if (many == null && data.getData() != null) {
+        files.add(data.getData());
+      }
+      app.picked(files);
     }
   }
 
@@ -104,6 +117,9 @@ public final class MainActivity extends Activity {
       case "scan": app.scan(); break;
       case "install": app.install(a); break;
       case "restore": app.restore(a, b); break;
+      case "pick": app.pick(); break;
+      case "installPicked": app.installPicked(); break;
+      case "forgetPicked": app.forgetPicked(); break;
       case "update": app.update(a, b); break;
       case "copyReport": copy(app.reportFor(a)); break;
       case "next": app.next(); break;

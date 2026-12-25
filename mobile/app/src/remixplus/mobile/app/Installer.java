@@ -67,16 +67,28 @@ final class Installer {
   }
 
   /** Copies the original, makes the patched copy and leaves a task that waits for the original to be uninstalled. */
-  void prepare(String packageName, final Patcher.Progress progress) throws Exception {
+  void prepare(String packageName, Patcher.Progress progress) throws Exception {
     PackageInfo p = games.info(packageName);
     if (p == null) {
       throw new IOException("The game is no longer installed.");
     }
-    JSONObject g = games.inspect(p);                      // read again, whatever the list showed
+    make(games.inspect(p), Games.apks(p.applicationInfo), progress);   // read again, whatever the list showed
+  }
+
+  /** The same for picked files. When the game is installed, the installed one has to go first, unless this app made it. */
+  void prepareFiles(List<File> files, Patcher.Progress progress) throws Exception {
+    JSONObject g = games.inspectFiles(files);
+    PackageInfo installed = games.info(g.getString("package"));
+    boolean ours = installed != null && GameFiles.read(Games.apks(installed.applicationInfo)).hasWrapper;
+    make(g, files, progress);
+    setTask(task().put("file", true).put("update", ours).put("step", installed == null || ours ? "install" : "uninstall"));
+  }
+
+  private void make(JSONObject g, List<File> source, final Patcher.Progress progress) throws Exception {
+    String packageName = g.getString("package");
     if (!g.getString("status").equals("ready")) {
       throw new IOException(g.getJSONArray("findings").length() > 0 ? "This game has anti-cheat or tamper protection." : g.getString("reason"));
     }
-    List<File> source = Games.apks(p.applicationInfo);
     long bytes = 0;
     for (File f : source) {
       bytes += f.length();
@@ -162,8 +174,12 @@ final class Installer {
   /** The game is still installed, so stopping here changes nothing. */
   void cancel() {
     JSONObject t = task();
-    if (t != null && t.optBoolean("update")) {
-      delete(patched(t.optString("package")));
+    if (t != null && (t.optBoolean("update") || t.optBoolean("file"))) {
+      String p = t.optString("package");
+      delete(patched(p));
+      if (t.optBoolean("file") && !t.optBoolean("update")) {
+        delete(originals(p));
+      }
       setTask(null);
       return;
     }
@@ -231,7 +247,7 @@ final class Installer {
     }
   }
 
-  private static void copy(InputStream in, OutputStream out) throws IOException {
+  static void copy(InputStream in, OutputStream out) throws IOException {
     byte[] b = new byte[1 << 18];
     for (int n; (n = in.read(b)) > 0;) {
       out.write(b, 0, n);

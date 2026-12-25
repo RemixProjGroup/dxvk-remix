@@ -31,6 +31,36 @@ public final class ManifestEditor {
     return m.write();
   }
 
+  /** The package that the manifest names. */
+  public static String packageName(byte[] manifest) throws IOException {
+    return rootAttribute(manifest, "package");
+  }
+
+  /** The name of a split, or null for a base APK. */
+  public static String splitName(byte[] manifest) throws IOException {
+    return rootAttribute(manifest, "split");
+  }
+
+  private static String rootAttribute(byte[] manifest, String name) throws IOException {
+    ManifestEditor m = new ManifestEditor();
+    m.read(manifest);
+    for (byte[] n : m.nodes) {
+      ByteBuffer b = wrap(n);
+      if (b.getShort(0) != START || !"manifest".equals(m.strings.get(b.getInt(20)))) {
+        continue;
+      }
+      int first = 16 + (b.getShort(24) & 0xffff);
+      for (int k = 0; k < (b.getShort(28) & 0xffff); k++) {
+        int a = first + k * (b.getShort(26) & 0xffff);
+        if (name.equals(m.strings.get(b.getInt(a + 4))) && b.getInt(a + 8) >= 0) {
+          return m.strings.get(b.getInt(a + 8));
+        }
+      }
+      return null;
+    }
+    throw new IOException("the manifest names no app");
+  }
+
   private static ByteBuffer wrap(byte[] b) {
     return ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN);
   }

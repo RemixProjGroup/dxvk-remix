@@ -58,7 +58,7 @@ label.check input { width: 22px; height: 22px; margin: 0; accent-color: var(--ac
 'use strict';
 const act = (what, a, b) => phone.act(what, a || '', b || '');
 const main = document.getElementById('main'), sheet = document.getElementById('sheet'), icons = new Map();
-let state = {}, shown = null, drawn = '', recheck = null;
+let state = {}, shown = null, drawn = '', recheck = null, wasPicked = false;
 
 // el('p.dim', 'text' or children, { onclick })
 function el(tag, content, props) {
@@ -88,6 +88,7 @@ function refresh() {
   drawn = text;
   state = JSON.parse(text);
   draw();
+  if (state.picked && !wasPicked) { wasPicked = true; openPicked(); } else if (!state.picked) wasPicked = false;
   if (shown && !document.activeElement?.closest?.('label.check')) openGame(shown, true); else recheck?.();
 }
 
@@ -132,13 +133,16 @@ function draw() {
   }
   if (state.scanning) out.push(el('p.dim', games.length ? 'Still looking for games…' : 'Looking for games…', { style: 'margin-top:24px' }));
   else if (!games.length) out.push(el('p.dim', 'No games were found on this phone.', { style: 'margin-top:24px' }));
-  if (!state.scanning) out.push(buttons(button('Look again', () => act('scan'))));
+  if (!state.scanning) out.push(buttons(button('Look again', () => act('scan')), !state.gpuLacks && button('Choose an APK file', () => act('pick'), false, waiting())));
   main.replaceChildren(...out);
 }
 
 function taskBox(t) {
   if (t.update) {
     return box(el('h2', `Finish updating ${t.name}`), el('p.dim.small', 'The game stays installed and keeps its data.'), buttons(button('Continue', () => act('next'), true), button('Cancel', () => act('cancel'))));
+  }
+  if (t.file && t.step === 'install') {
+    return box(el('h2', `Finish installing ${t.name}`), el('p.dim.small', 'The copy with Remix Plus is ready.'), buttons(button('Continue', () => act('next'), true), button('Cancel', () => act('cancel'))));
   }
   const removed = t.step === 'install';
   if (!removed) {
@@ -210,6 +214,25 @@ function openGame(p, update) {
   document.body.classList.add('open');
 }
 
+// An APK from a file. Nothing is uninstalled unless the same game is already on the phone.
+function openPicked() {
+  const g = state.picked, out = [el('h2', g.name, { id: 'sheet-title' }), el('p.dim.small', [g.version && 'Version ' + g.version, g.engine, size(g.bytes), 'from a file'].filter(Boolean).join(', '))];
+  const leave = () => { close(); act('forgetPicked'); };
+  shown = null;
+  if (g.status !== 'ready') {
+    out.push(el('p', g.status === 'blocked' ? (playOnly(g) ? 'Google Play\'s protection lets only the original copy open, so Remix Plus cannot be put into this game.' : g.findings.map(f => `${f.product}, found by: ${f.evidence}`).join('. ') + '. This game stays as it is.') : g.reason, { style: 'margin-top:14px' }), buttons(button('Close', leave)));
+  } else {
+    out.push(el('ul', [g.installed ? 'The installed copy of this game is replaced. If it did not come from this app, its saves and settings on this phone are deleted.' : 'A copy with Remix Plus inside is installed on this phone.', 'The file you picked stays as it is.', 'No known anti-cheat was found, but the check cannot prove there is none. Do not use the copy for online matches.'].map(l => el('li', l))));
+    const agree = el('input', null, { type: 'checkbox', id: 'agree' }), go = button('Install Remix Plus', () => { close(); act('installPicked'); }, true);
+    recheck = () => { go.disabled = (g.installed && !agree.checked) || waiting() || !state.canInstall || state.gpuLacks !== ''; }; agree.onchange = recheck; recheck();
+    if (g.installed) out.push(el('label.check', [agree, el('span', 'I understand that this can delete the game\'s data on this phone.')]));
+    if (!state.canInstall) out.push(el('p.bad.small', 'Allow installing games first. The button is on the main page.'));
+    out.push(buttons(go, button('Close', leave)));
+  }
+  sheet.replaceChildren(...out);
+  document.body.classList.add('open');
+}
+
 function askRestore(g) {
   sheet.replaceChildren(el('h2', `Put the original ${g.name} back?`, { id: 'sheet-title' }), el('p', 'The copy with Remix Plus is uninstalled, and its saves and settings on this phone are deleted.', { style: 'margin-top:14px' }),
     buttons(button('Put the original back', () => { close(); act('restore', g.package, g.name); }, true), button('Keep Remix Plus', close)));
@@ -218,8 +241,8 @@ function askRestore(g) {
 
 function close() { shown = null; document.body.classList.remove('open'); }
 // Called by the phone's back button. Returns whether there was something to close.
-function back() { const open = document.body.classList.contains('open'); close(); return open; }
-document.getElementById('shade').onclick = close;
+function back() { const open = document.body.classList.contains('open'); if (open && state.picked) act('forgetPicked'); close(); return open; }
+document.getElementById('shade').onclick = back;
 </script>
 </body>
 </html>

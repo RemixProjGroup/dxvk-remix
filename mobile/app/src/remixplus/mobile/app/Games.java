@@ -17,6 +17,7 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -87,8 +88,25 @@ final class Games {
 
   /** Reads the game's files. A game that cannot be read is never offered for installing. */
   JSONObject inspect(PackageInfo p) throws JSONException {
+    return inspect(p, apks(p.applicationInfo), false);
+  }
+
+  /** The same for files that are not installed. Whoever picked them says it is a game. */
+  JSONObject inspectFiles(List<File> files) throws JSONException, IOException {
+    PackageInfo p = packages.getPackageArchiveInfo(files.get(0).getPath(), 0);
+    if (p == null || p.applicationInfo == null) {
+      throw new IOException("Android cannot read this APK.");
+    }
+    p.applicationInfo.sourceDir = p.applicationInfo.publicSourceDir = files.get(0).getPath();   // for its label
+    JSONObject g = inspect(p, files, true);
+    if (g.getString("status").equals("installed")) {
+      g.put("status", "unsupported").put("reason", "This file already has Remix Plus inside. Pick the original.");
+    }
+    return g;
+  }
+
+  private JSONObject inspect(PackageInfo p, List<File> files, boolean picked) throws JSONException {
     ApplicationInfo app = p.applicationInfo;
-    List<File> files = apks(app);
     JSONObject g = new JSONObject();
     JSONArray findings = new JSONArray();
     long bytes = 0;
@@ -100,7 +118,7 @@ final class Games {
     try {
       GameFiles own = GameFiles.read(files);
       g.put("engine", own.engine);
-      game |= !own.engine.isEmpty();
+      game |= picked || !own.engine.isEmpty();
       g.put("game", game);
       if (!game) {
         return g.put("status", "other");

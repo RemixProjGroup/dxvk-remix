@@ -17,8 +17,12 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -26,6 +30,7 @@ import java.util.concurrent.Executors;
 /** The app's state, apart from the screen that shows it. Long work runs on one background thread. */
 final class App {
   static final int UNINSTALL = 1;
+  static final int PICK = 2;
   private static final String DEVICES = "https://github.com/Murray2k6/dxvk-remix/blob/feat/20261224-remix-plus-mobile/mobile/docs/Compatibility.md";
   private static App only;
 
@@ -44,6 +49,9 @@ final class App {
   private String message = "";
   private boolean messageIsError;
   private String[] graphics;
+  /** The files somebody picked, copied into this app, and what they are. */
+  private List<File> pickedFiles;
+  private JSONObject picked;
 
   static synchronized App get(Context c) {
     if (only == null) {
@@ -158,6 +166,7 @@ final class App {
       }
       s.put("games", list).put("kept", kept).put("scanning", scanning).put("busy", busy).put("percent", percent).put("message", message).put("messageIsError", messageIsError).put("task", task == null ? JSONObject.NULL : task);
       s.put("gpu", graphics == null ? "" : graphics[0]).put("gpuLacks", graphics == null ? JSONObject.NULL : graphics[1]);
+      s.put("picked", picked == null ? JSONObject.NULL : picked.put("installed", games.info(picked.getString("package")) != null));
       s.put("canTurnOn", Phone.canTurnOn(context)).put("canInstall", Phone.canInstall(context)).put("root", Phone.hasRoot());
       s.put("command", "adb shell pm grant " + context.getPackageName() + " " + Phone.PERMISSION);
       return s.toString();
@@ -232,6 +241,84 @@ final class App {
             busy("Making a copy with Remix Plus", n);
           }
         });
+        nextSoon();
+      }
+    });
+  }
+
+  /** Asks for an APK, its splits, or a bundle of them. */
+  void pick() {
+    if (screen != null && installer.task() == null) {
+      screen.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), PICK);
+    }
+  }
+
+  void picked(final List<Uri> files) {
+    if (files.isEmpty()) {
+      return;
+    }
+    run("Reading the files", new Work() {
+      @Override public void run() throws Exception {
+        forgetPicked();
+        File work = work();
+        if (!work.mkdirs()) {
+          throw new IOException("Could not create a folder for the files.");
+        }
+        try {
+          List<File> copies = new ArrayList<>();
+          for (Uri u : files) {
+            File copy = new File(work, "picked_" + copies.size() + ".apk");
+            try (InputStream in = context.getContentResolver().openInputStream(u); FileOutputStream out = new FileOutputStream(copy)) {
+              if (in == null) {
+                throw new IOException("This file cannot be opened.");
+              }
+              Installer.copy(in, out);
+            }
+            copies.add(copy);
+          }
+          List<File> apks = ApkFiles.collect(copies, work);
+          JSONObject g = games.inspectFiles(apks);
+          synchronized (App.this) {
+            pickedFiles = apks;
+            picked = g;
+          }
+        } catch (Exception e) {
+          forgetPicked();
+          throw e;
+        }
+      }
+    });
+  }
+
+  private File work() {
+    return new File(context.getFilesDir(), "picked");
+  }
+
+  void forgetPicked() {
+    synchronized (this) {
+      pickedFiles = null;
+      picked = null;
+    }
+    Installer.delete(work());
+    changed();
+  }
+
+  void installPicked() {
+    final List<File> files = pickedFiles;
+    if (files == null || installer.task() != null) {
+      return;
+    }
+    run("Making a copy with Remix Plus", new Work() {
+      @Override public void run() throws Exception {
+        if (!Phone.graphics()[1].isEmpty()) {
+          throw new IOException("This phone cannot ray trace, so nothing was changed.");
+        }
+        installer.prepareFiles(files, new Patcher.Progress() {
+          @Override public void at(int n) {
+            busy("Making a copy with Remix Plus", n);
+          }
+        });
+        forgetPicked();
         nextSoon();
       }
     });

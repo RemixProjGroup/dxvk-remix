@@ -24,6 +24,7 @@ public final class GameFiles {
   /** The build of the wrapper to use, arm64-v8a or armeabi-v7a. */
   public String wrapperAbi;
   public boolean hasWrapper;
+  public boolean hasLibraries;
   /** Tells one build of the wrapper from another. */
   public long wrapperCrc;
   /** Runs games made for another system, and draws them with a Vulkan driver of its own. */
@@ -52,6 +53,7 @@ public final class GameFiles {
           if (parts.length != 3 || !parts[0].equals("lib") || !parts[2].endsWith(".so")) {
             continue;
           }
+          g.hasLibraries = true;
           boolean known = false;
           for (int k = 0; k < names.length; k++) {
             if (parts[1].equals(names[k])) {

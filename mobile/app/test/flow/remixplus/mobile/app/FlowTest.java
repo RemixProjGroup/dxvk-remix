@@ -103,6 +103,31 @@ public class FlowTest {
     // The app was closed before Android answered, and the installation went through.
     s.answer = new android.app.PendingIntent(); s.answer.intent = new android.content.Intent("lost"); s.answer.intent.target = Lost.class; s.allow(new File(t, "i3")); app.resumed(); settle();
     check(status("com.maze").equals("ready") && state().isNull("task") && !new File(app(), "originals/com.maze").exists(), "finishes a restore whose answer was missed");
+
+    // APKs that somebody picked.
+    File maze = new File(t, "bundle.xapk");
+    PatcherSamples.bundle(maze, "icon.png", null, "config.arm64_v8a.apk", split, "../../com.sample.game.apk", base);
+    app.pick(); check(opened().equals("pick"), "asks for a file");
+    app.picked(Arrays.asList(android.net.Uri.parse(maze.getPath()))); settle();
+    JSONObject g = state().getJSONObject("picked");
+    check(g.getString("package").equals("com.sample.game") && g.getString("status").equals("ready") && !g.getBoolean("installed"), "reads a bundle: " + state().getString("message"));
+    app.installPicked(); settle(); s = pm.installer.last;
+    check(s.name.equals("com.sample.game") && s.files.size() == 2 && !opened().equals("uninstall") && state().isNull("picked") && !new File(app(), "picked").exists(), "a game that is not installed is installed right away");
+    app.cancel(); check(state().isNull("task") && !new File(app(), "patched/com.sample.game").exists() && !new File(app(), "originals/com.sample.game").exists(), "cancel leaves nothing behind");
+    app.picked(Arrays.asList(android.net.Uri.parse(split.getPath()), android.net.Uri.parse(base.getPath()))); settle(); app.installPicked(); settle(); pm.installer.last.allow(new File(t, "i5")); settle();
+    check(status("com.sample.game").equals("installed") && game("com.sample.game").getBoolean("original") && state().isNull("task"), "installed from an APK and its split");
+    app.picked(Arrays.asList(android.net.Uri.parse(new File(t, "i5/base.apk").getPath()), android.net.Uri.parse(new File(t, "i5/split_1.apk").getPath()))); settle();
+    check(state().getJSONObject("picked").getString("status").equals("unsupported"), "a file that already has Remix Plus is refused"); app.forgetPicked();
+    app.picked(Arrays.asList(android.net.Uri.parse(maze.getPath()))); settle(); app.installPicked(); settle(); pm.installer.last.allow(new File(t, "i6")); settle();
+    check(status("com.sample.game").equals("installed") && state().isNull("task"), "a newer file goes over our own copy without uninstalling");
+    pm.put("com.sample.game", "Sample", 0, 0, base, split); app.resumed(); settle();
+    app.picked(Arrays.asList(android.net.Uri.parse(maze.getPath()))); settle(); check(state().getJSONObject("picked").getBoolean("installed"), "says when the game is installed");
+    app.installPicked(); settle(); check(opened().equals("uninstall") && pm.all.containsKey("com.sample.game"), "the store's copy is only replaced after asking"); app.cancel();
+    app.picked(Arrays.asList(android.net.Uri.parse(new File(t, "pairip.apk").getPath()))); settle();
+    check(state().getJSONObject("picked").getString("status").equals("blocked"), "the anti-cheat check covers files too");
+    app.installPicked(); settle(); check(state().isNull("task") && state().getString("message").contains("anti-cheat"), "and holds when asked directly"); app.forgetPicked();
+    app.picked(Arrays.asList(android.net.Uri.parse(split.getPath()))); settle(); check(state().isNull("picked") && state().getString("message").contains("main APK"), "a split alone: " + state().getString("message"));
+    app.picked(Arrays.asList(android.net.Uri.parse(new File(t, "k.p12").getPath()))); settle(); check(state().isNull("picked") && !state().getString("message").isEmpty() && !new File(app(), "picked").exists(), "not an APK at all: " + state().getString("message"));
     System.exit(failures);
   }
 
