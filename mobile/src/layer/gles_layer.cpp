@@ -85,7 +85,9 @@ template <typename T> uint64_t hashValue(const T& v, uint64_t seed) { return has
 // ---------------------------------------------------------------- shadow state
 
 struct BufferObj { std::vector<uint8_t> data; uint32_t version = 0; void* mapped = nullptr; size_t mapOffset = 0, mapSize = 0; GLbitfield access = 0; };
+struct Sampling { bool nearest = false, clampU = false, clampV = false; };
 struct TextureObj {
+  Sampling sampling;
   uint64_t hash = 0, sent = 0; uint32_t width = 0, height = 0; GLenum internal = 0; bool is2D = false, failed = false; uint64_t renderedFrame = 0;
 };
 struct Attrib { bool on = false, norm = false, integer = false; GLuint buffer = 0, divisor = 0; GLint size = 4; GLenum type = GL_FLOAT; GLsizei stride = 0; const void* ptr = nullptr; };
@@ -108,11 +110,11 @@ struct Program {
   Program() { std::fill(std::begin(role), std::end(role), -1); }
 };
 // Buffers, textures and programs belong to a context and those that share with it. Another context uses the same numbers for its own.
-struct Objects { std::unordered_map<GLuint, BufferObj> buffers; std::unordered_map<GLuint, TextureObj> textures; std::unordered_map<GLuint, Program> programs; std::unordered_map<GLuint, bool> discards; };
+struct Objects { std::unordered_map<GLuint, BufferObj> buffers; std::unordered_map<GLuint, TextureObj> textures; std::unordered_map<GLuint, Program> programs; std::unordered_map<GLuint, bool> discards; std::unordered_map<GLuint, Sampling> samplers; };
 struct Context {
   std::shared_ptr<Objects> objects = std::make_shared<Objects>();
   int version = 0; std::unordered_map<GLenum, GLuint> bound; std::map<GLuint, std::array<GLintptr, 3>> uniformBuffers;
-  std::unordered_map<GLuint, Vao> vaos; GLuint vao = 0; float current[kAttribs][4]; GLuint program = 0, unit = 0, tex2D[kUnits] = {}, drawFbo = 0, readFbo = 0;
+  std::unordered_map<GLuint, Vao> vaos; GLuint vao = 0; float current[kAttribs][4]; GLuint program = 0, unit = 0, tex2D[kUnits] = {}, sampler[kUnits] = {}, drawFbo = 0, readFbo = 0;
   std::unordered_map<GLuint, Fbo> fbos; bool blend = false, depthTest = false, depthMask = true, cull = false, colorMask = true; GLenum src = GL_ONE, dst = GL_ZERO, cullFace = GL_BACK, frontFace = GL_CCW;
   GLint viewport[4] = {};
   GLuint overlayProgram = 0, copyProgram = 0, overlayTexture = 0, copyFbo = 0, copyTexture = 0; GLint copySrgb = -1; int overlayW = 0, overlayH = 0, copySize = 0;
@@ -125,7 +127,7 @@ struct SceneMesh { remixapi_MeshHandle handle = nullptr; uint64_t used = 0; uint
 struct Capture { GLuint buffer; uint32_t count; std::vector<remixapi_HardcodedVertex> vertices; std::vector<uint32_t> indices; };
 struct Record {
   uint64_t mesh = 0; float clip[16], world[16], viewProj[16], view[16], proj[16], modelView[16]; bool hasWorld = false, hasViewProj = false, hasViewAndProj = false, hasModelView = false;
-  uint32_t triangles = 0; GLuint texture = 0, program = 0; float tint[4], st[4]; bool additive = false, blend = false, cutout = false, doubleSided = false, sky = false; GLenum src = GL_ONE, dst = GL_ZERO; int capture = -1;
+  uint32_t triangles = 0; GLuint texture = 0, program = 0; Sampling sampling; float tint[4], st[4]; bool additive = false, blend = false, cutout = false, doubleSided = false, sky = false; GLenum src = GL_ONE, dst = GL_ZERO; int capture = -1;
 };
 
 struct Config {
@@ -579,14 +581,15 @@ void sendTexture(Context& c, const StateGuard& guard, TextureObj& t, GLuint id) 
 
 remixapi_MaterialHandle materialFor(const Record& r, uint64_t texture) {
   float key[8]; for (int i = 0; i < 4; ++i) { key[i] = std::round(r.tint[i] * 255) / 255; key[4 + i] = std::round(r.st[i] * 4096) / 4096; }
-  uint64_t hash = hashBytes(key, sizeof(key), hashValue(texture, 0x6d61746cull)); auto& slot = g_materials[hash]; slot.second = g_frame;
+  const uint8_t sampling[3] = { r.sampling.nearest, r.sampling.clampU, r.sampling.clampV };
+  uint64_t hash = hashBytes(key, sizeof(key), hashBytes(sampling, sizeof(sampling), hashValue(texture, 0x6d61746cull))); auto& slot = g_materials[hash]; slot.second = g_frame;
   if (slot.first) return slot.first;
   wchar_t path[24]; std::swprintf(path, 24, L"0x%016llX", static_cast<unsigned long long>(texture));
   remixapi_MaterialInfoTextureTransformEXT uv{}; uv.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TEXTURE_TRANSFORM_EXT; uv.textureScale_hasvalue = 1; uv.textureScale_value = { key[4], key[5] }; uv.textureOffset = { key[6], key[7] };
   remixapi_MaterialInfoOpaqueAlbedoTintEXT tint{}; tint.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_ALBEDO_TINT_EXT; tint.pNext = &uv; tint.albedoTint = { key[0], key[1], key[2] };
   remixapi_MaterialInfoOpaqueEXT o{}; o.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_EXT; o.pNext = &tint; o.opacityConstant = key[3]; o.roughnessConstant = 0.7f; o.alphaTestType = 7; o.useDrawCallAlphaState = 1;
   auto linear = [](float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }; o.albedoConstant = { linear(key[0]), linear(key[1]), linear(key[2]) };
-  remixapi_MaterialInfo m{}; m.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO; m.pNext = &o; m.hash = hash; m.albedoTexture = texture ? path : nullptr; m.filterMode = m.wrapModeU = m.wrapModeV = 1;
+  remixapi_MaterialInfo m{}; m.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO; m.pNext = &o; m.hash = hash; m.albedoTexture = texture ? path : nullptr; m.filterMode = !r.sampling.nearest; m.wrapModeU = !r.sampling.clampU; m.wrapModeV = !r.sampling.clampV;
   // Additive draws glow. Their texture is the light, so the runtime reads it as the emission.
   g_remix.CreateMaterial(&m, &slot.first);
   return slot.first;
@@ -926,6 +929,10 @@ bool onDraw(const DrawCall& d) {
   std::memcpy(r.tint, one, 16); if (p.tint >= 0) { int n = p.uniforms[p.tint].type == GL_FLOAT_VEC3 ? 3 : 4; readFloats(p, p.tint, n, r.tint); }
   std::memcpy(r.st, unit, 16); if (p.st >= 0) readFloats(p, p.st, 4, r.st);
   if (p.color >= 0 && g_config.vertexColors && !vaoColorOn(c, p)) { const float* k = c.current[p.color]; if (k[0] + k[1] + k[2] > 0) for (int i = 0; i < 4; ++i) r.tint[i] *= k[i]; } // a constant color attribute is a tint
+  if (r.texture) { // a sampler object overrules the texture's own settings
+    r.sampling = allTextures()[r.texture].sampling; const GLint unit = p.units[p.sampler];
+    if (const GLuint s = unit >= 0 && unit < GLint(kUnits) ? c.sampler[unit] : 0) if (auto o = c.objects->samplers.find(s); o != c.objects->samplers.end()) r.sampling = o->second;
+  }
   const bool flip = (c.frontFace == GL_CW) != (c.cull && c.cullFace == GL_FRONT); const Vao& vao = c.vaos[c.vao];
 
   if (p.skinned && p.capture) {
@@ -1059,6 +1066,13 @@ void hook_glProgramUniformMatrix4fv(GLuint p, GLint l, GLsizei n, GLboolean t, c
 
 void hook_glActiveTexture(GLenum t) { next_glActiveTexture(t); Lock l(g_lock); ctx().unit = t - GL_TEXTURE0; }
 void hook_glBindTexture(GLenum t, GLuint x) { next_glBindTexture(t, x); Lock l(g_lock); Context& c = ctx(); if (t == GL_TEXTURE_2D && c.unit < kUnits) { c.tex2D[c.unit] = x; if (x) allTextures()[x].is2D = true; } }
+void setSampling(Sampling& s, GLenum name, GLint v) { if (name == GL_TEXTURE_MAG_FILTER) s.nearest = v == GL_NEAREST; else if (name == GL_TEXTURE_WRAP_S) s.clampU = v == GL_CLAMP_TO_EDGE; else if (name == GL_TEXTURE_WRAP_T) s.clampV = v == GL_CLAMP_TO_EDGE; }
+void texParameter(GLenum t, GLenum n, GLint v) { Lock l(g_lock); Context& c = ctx(); if (t == GL_TEXTURE_2D && c.unit < kUnits && c.tex2D[c.unit]) setSampling(allTextures()[c.tex2D[c.unit]].sampling, n, v); }
+void hook_glTexParameteri(GLenum t, GLenum n, GLint v) { next_glTexParameteri(t, n, v); texParameter(t, n, v); }
+void hook_glTexParameterf(GLenum t, GLenum n, GLfloat v) { next_glTexParameterf(t, n, v); texParameter(t, n, GLint(v)); }
+void hook_glTexParameteriv(GLenum t, GLenum n, const GLint* v) { next_glTexParameteriv(t, n, v); if (v) texParameter(t, n, v[0]); }
+void hook_glBindSampler(GLuint u, GLuint s) { next_glBindSampler(u, s); Lock l(g_lock); if (u < kUnits) ctx().sampler[u] = s; }
+void hook_glSamplerParameteri(GLuint s, GLenum n, GLint v) { next_glSamplerParameteri(s, n, v); Lock l(g_lock); setSampling(ctx().objects->samplers[s], n, v); }
 void hook_glDeleteTextures(GLsizei n, const GLuint* t) { next_glDeleteTextures(n, t); Lock l(g_lock); Context& c = ctx(); for (GLsizei i = 0; i < n; ++i) if (t[i]) { allTextures().erase(t[i]); if (c.objects == g_scene) g_wanted.erase(t[i]); for (GLuint& b : c.tex2D) if (b == t[i]) b = 0; } }
 
 size_t pixelBytes(GLenum f, GLenum t) {
