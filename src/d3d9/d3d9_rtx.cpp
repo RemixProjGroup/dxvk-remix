@@ -3244,7 +3244,8 @@ namespace dxvk {
     const bool noAnswer = pRecipe == nullptr || pRecipe->rung == Rung::Unknown;
     const bool layeredPass = part || (pRecipe != nullptr && pRecipe->layered) || proven || (colourAnswer && m_probeDraw.layersInShader) ||
                              (noAnswer && shaderPaints != 0);
-    const bool blendedColour = colourAnswer && m_probeDraw.desc.blend == BlendClass::Alpha;
+    // A pass that writes depth is a surface of its own, such as the water of a pool, and no paint on the ground.
+    const bool blendedColour = colourAnswer && m_probeDraw.desc.blend == BlendClass::Alpha && !d3d9State().renderStates[D3DRS_ZWRITEENABLE];
     auto found = m_groundSurfaces.find(surfaceKey);
     if (found == m_groundSurfaces.end()) {
       // Line candidates are only looked for once some surface is ground.
@@ -3373,6 +3374,12 @@ namespace dxvk {
     // rtx.materialProbe.groundWholeMesh: the mesh's own opaque passes are the base of the layers over them.
     if (MaterialProbe::groundNeedsOpaqueBase() && !line && !surface.base && !part &&
         !(WorldSpaceCapture::paintedLayersAsDecals() && liesOnOpaqueDraw())) {
+      ++m_groundCensus.noBase;
+      outcome(GroundPassOutcome::NotGround);
+      return;
+    }
+    // Ground that shows its own layers is not in the bake, so a pass blended over it finds nothing there to cover.
+    if (WorldSpaceCapture::shaderLayers() && m_layeredGround && !surface.base && m_probeDraw.desc.blend != BlendClass::Opaque) {
       ++m_groundCensus.noBase;
       outcome(GroundPassOutcome::NotGround);
       return;
@@ -4695,6 +4702,7 @@ namespace dxvk {
     state.removeCategory(InstanceCategories::Terrain);
     state.groundRatio = DrawCallState::GroundRatio();
     state.keepsBakedGround = false;
+    m_layeredGround = true;
     // The bake alone showed a repeated pass, which hid it.
     if (m_worldSpaceDraw.paintMixRepeat) {
       state.removeCategory(InstanceCategories::Hidden);
@@ -4744,6 +4752,7 @@ namespace dxvk {
         if (pTexture != nullptr && pColour != nullptr &&
             (pTexture->GetSampleView(false).ptr() == pColour || pTexture->GetSampleView(true).ptr() == pColour)) {
           leaveBake();
+          m_layeredGround = true;
           ++m_layerCensus.oneTexture;
           return;
         }
@@ -4812,6 +4821,7 @@ namespace dxvk {
     m_layerCensus.layeredOutOfBake += state.categories.test(InstanceCategories::Terrain) || state.groundRatio.active ? 1 : 0;
     ++m_layerCensus.layered;
     leaveBake();
+    m_layeredGround = m_layeredGround || ground;
     if (m_worldSpaceDraw.paintMixRepeat) {
       // A later opaque pass covers what the mesh showed so far. It was hidden as a repeat pass, and shows as itself when it
       // cannot take that place.

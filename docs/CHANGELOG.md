@@ -74,6 +74,12 @@ Terrain, roads and painted lots mix up to seven textures in one shader or in sev
 - Docs: [ShaderLayers.md](../documentation/ShaderLayers.md)
 - Tests: `test_layer_recipe.cpp`.
 
+### Stains and pools over ground keep their own see-through material
+A stain, a painted line or the water of a small pool can be a see-through sheet a little above the ground. Such a sheet was painted into the ground bake and then drawn solid with the baked ground, and it cast a shadow. With `rtx.worldSpaceCapture.shaderLayers` the ground itself leaves the bake, so the sheet turned black. A see-through sheet that writes depth now always keeps its own material, and any other one does once some ground shows its own layers.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [ShaderLayers.md](../documentation/ShaderLayers.md), [ShaderMaterialProbe.md](../documentation/ShaderMaterialProbe.md)
+
 ### Ground that cannot be layered is baked with all its paints
 Where the mix is not found in the shader, the terrain baker can paint the game's own passes into its cascades without their lighting. The cascades snap to a grid, keep the paint of levels that did not change, and bake only the edge a move uncovered. A replacement texture in an sRGB format no longer comes out too dark.
 - Options: added `rtx.materialProbe.bakeGround`, `groundFromShaderLayers`, `groundVertexWeights`, `groundWeightedPaints` (default **on**, acts only with `groundFromShaderLayers`), `groundNeedsOpaqueBase`, `groundWholeMesh`, `groundKeepsRoute`, `groundBeforeAnswer`, `groundFlipDelayFrames` (0), `groundMinFootprint` (1), `groundStackGap` (0.3), `groundStackByTriangles`, `groundSkirtHeight` (0), `groundDebugOutput` (0) and `logGroundOutside`. Added `rtx.terrainBaker.bakeOnlyChangedLevels`, `keepBakingBounds`, `maxGroundTilesPerFrame` (0), `bakeOnlyUncoveredTexels` (default **on**) and `maxLevelBakesPerFrame` (default **2**). The last two act only with `bakeOnlyChangedLevels` and do not change the picture.

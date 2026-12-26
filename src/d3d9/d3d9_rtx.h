@@ -1966,6 +1966,8 @@ namespace dxvk {
     uint32_t m_encodedMixes = 0;
     // Planes and surfaces of opaque draws shown with layers. A blended pass over them is a pass of layered ground.
     std::unordered_set<uint64_t> m_layeredPlanes;
+    // Whether some ground has left the ground bake to show layers of its own.
+    bool m_layeredGround = false;
     // Why a blended pass of layered ground is not shown.
     enum class LayerHidden : uint8_t {
       Blend,        // no group mode says its blend

@@ -175,6 +175,9 @@ picture as a whole, which is its tone curve and not the colour of its ground.
 
 Draws that get no recipe, no maps or no route stay as they were, including in the bake.
 
+Once some ground has left the bake, a blended pass over a mesh of its own stays out of it as well, such as a stain or a
+painted line (`decideGroundDraw`). The bake holds no ground below it there, so it would show a black sheet.
+
 ## Blended passes
 
 Some games paint more ground over a layered surface with blended passes: lot paint on the lot's own mesh, or pieces of
@@ -278,7 +281,7 @@ mask nor a detail texture.
   into the surface's space once. Hits after the first bounce read the colours only.
 - **Replacement materials** work as described below, for each paint alone.
 
-Blended passes are not joined to such a surface. They stay what they are without layers.
+Blended passes are not joined to such a surface. They are shown with their own material, as a decal where they are one.
 
 ## Replacement materials
 
