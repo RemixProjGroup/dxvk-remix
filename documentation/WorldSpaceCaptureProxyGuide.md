@@ -15,9 +15,9 @@ a game's shader draws to the fixed-function pipeline (FFP). This guide and its t
 
 | | FFP conversion proxy | World-space capture proxy (this guide) |
 | :-- | :-- | :-- |
-| The game's shaders | Taken off the draws that Remix should ray trace | Stay on. Every draw is passed on unchanged. |
+| The game's shaders | Taken off the draws that Remix should ray trace | Stay on. The draws are passed on as they are. |
 | Who finds the camera and places the geometry | The proxy, usually from registers you look up for each game | Remix, with [world-space capture](WorldSpaceShaderCaptureGuide.md) |
-| What the proxy adds | The matrices and texture stages of fixed function | The names of the constants, where the shaders lost them |
+| What the proxy adds | The matrices and texture stages of fixed function | Only what Remix cannot know: lost names of constants, the place of the camera, the engine's own lamps |
 | `rtx.worldSpaceCapture.enable` | Not needed | Must be on |
 
 Settings and advice for one kind do not apply to the other. Do not run both on the same draws: capture reads the vertex
@@ -32,7 +32,9 @@ Often not. Try the game with Remix alone first.
 | The game renders, and capture finds the camera | No proxy. Set the game up in `rtx.conf`. |
 | The log lists matrices as `traced`, and capture picks a wrong one, or none | The shaders have lost their constant names. A proxy can give them back. |
 | You want to name textures in `rtx.worldSpaceCapture.albedoSamplers` or `normalSamplers`, but the log shows `samplers: none` | The same. These options find a texture only by its name in the shader. |
-| The game's D3D9 calls do not hold what you need, such as the lights | A [Remix API plugin](RemixApi-Plugin-Guide.md). A proxy can be the way your plugin gets into the game. |
+| The world shakes, or slides along with the player | The engine draws relative to the camera. The proxy [adds the camera's position](#the-place-of-the-camera). |
+| Rooms are lit by daylight from behind you, or lamps are missing | The engine keeps back what it does not need for its own picture. The proxy [asks it for more](#what-the-engine-keeps-back). |
+| The game's D3D9 calls do not hold what you need, such as the sun or the weather | A [Remix API plugin](RemixApi-Plugin-Guide.md). A proxy can be the way your plugin gets into the game. |
 | The device uses software or mixed vertex processing | Capture does not work with such a device, whatever the proxy names. |
 
 The log lines are in `remix-dxvk.log`, with capture on:
@@ -59,8 +61,9 @@ game.exe
 Rename only the `d3d9.dll` next to the game. The one in `.trex` keeps its name.
 
 **Keep the proxy small.** World-space capture finds the camera, places the geometry and reads the materials. A proxy
-that converts geometry or replaces matrices on top of that works against it. Two jobs are left for the proxy: giving
-names back, and logging.
+that converts geometry on top of that works against it. The template does two jobs: it gives names back, and it logs.
+Some engines need [more than that](#what-else-a-proxy-can-do). Add a job only when a step of the
+[setup guide](WorldSpaceShaderCaptureGuide.md) shows that you need it.
 
 ## Giving shaders their names back
 
@@ -113,7 +116,7 @@ rtx.worldSpaceCapture.normalSamplers = NormalMap
 ```
 
 If it still picks a wrong matrix, name the camera yourself. The
-[setup guide](WorldSpaceShaderCaptureGuide.md#when-auto-detection-is-not-enough) lists the options.
+[setup guide](WorldSpaceShaderCaptureGuide.md#step-1-geometry-and-camera) lists the options.
 
 ### What to watch for
 
@@ -125,6 +128,74 @@ If it still picks a wrong matrix, name the camera yourself. The
   of matrices, such as bones, is not a matrix to Remix, so give it its array length.
 - **Row or column order rarely matters.** Remix takes the layout from the shader's own instructions when they read all of
   the matrix's registers in one way. The table's order counts only when they do not.
+
+## What else a proxy can do
+
+None of this is in the template, because each engine needs its own code. The jobs are in the order in which they matter
+most for the picture.
+
+### The place of the camera
+
+Some engines keep the camera at the origin and move the world around it. Their view transform only rotates. Remix then
+sees a camera that never moves, and the world slides along with the player.
+
+If the engine sets its view with `SetTransform`, replace that call. Find the camera's position in the engine's memory, or
+in a shader constant, and put it into the view matrix. If the engine also sets world transforms relative to the camera,
+add it there too. Then use these options, which need no names:
+
+```
+rtx.worldSpaceCapture.autoDetect = False
+rtx.worldSpaceCapture.autoDetectMaterials = True
+rtx.worldSpaceCapture.fixedFunctionCamera = True
+rtx.worldSpaceCapture.relativeClipMatrices = True
+```
+
+- Change only the views the engine sets for the scene. A menu, a map or a shadow has a camera of its own.
+- Leave a view alone that already has a position. A mod may have added it.
+- Take the position the engine uses for this frame, not the one of the last frame. A mistake shows as a jump whenever the
+  player starts or stops.
+- **Check it:** the debug view **Geometry Hash** keeps its colours while you walk.
+
+### What the engine keeps back
+
+A game sends only what its own picture needs. The path tracer needs more.
+
+- **Lamps.** Many engines hand a shader only the few lamps next to an object. Read the engine's own list and set each lit
+  lamp with `SetLight` and `LightEnable`. Lamp colours are display values, so raise them to the power of 2.2, and use the
+  engine's radius as the range. `d3d9.maxEnabledLights` in `dxvk.conf` raises the limit of 8. Send every lit lamp in
+  every frame and set `rtx.suppressLightKeeping = True`, so that a lamp goes out when the game switches it off.
+- **Whole rooms.** An engine draws only what the camera sees, so daylight falls in through the wall behind the player.
+  Hand the rest of the room to the engine's own culling code as visible. Leave very large halls out and turn on
+  `rtx.antiCulling.object.enable` there, because every extra object costs time.
+- **Glow.** Some engines add the glow of a lamp to the light of the room before the shader sees it. Put the glow colour
+  into the material state with `SetMaterial` right before the draw, and set
+  `rtx.worldSpaceCapture.materialGlowIntensity`.
+
+### What the engine draws too much
+
+- **Its own shadows, reflections and HDR.** The path tracer replaces them, and they show the scene again from other
+  cameras. Turn them off with the engine's own settings. Leave the refraction of water on: Remix knows water by its copy
+  of the scene. Turn multisampling off as well.
+- **Imitated light.** Flat cards for light beams, halos and fog add light that belongs to no lamp. Leave them out where
+  the picture is too bright around lamps, and keep neon tubes, screens and fire.
+- **A coarse copy of the land** under the near ground. Rays meet it where it is higher than the detailed ground.
+- **The glare of the sun.** It is drawn as a flat picture in the middle of the scene, which can make Remix take the scene
+  for finished.
+
+### Sun, weather and exposure
+
+Send what no draw holds through the Remix API: the direction of the sun, the weather, and whether the player is in a room.
+The keys are in [RemixSkyAPI.md](../docs/RemixSkyAPI.md). `SetConfigVariable` changes an option while the game runs, for
+example the strength of lamps in rooms and outdoors. In a 32-bit game, read
+[Using the Remix API at the same time](#using-the-remix-api-at-the-same-time) first.
+
+### Changing the engine's code
+
+- Compare the bytes before you change them. If they are not what you expect, another version or another mod is there.
+  Leave the place alone, and write that into the log.
+- Expect other mods to hook the same functions. Call what was there before you.
+- Read settings when you need them, not once at the start. Mods change them.
+- Give every job a switch and a log line, so that a player's log shows what is on.
 
 ## Adding your own hooks
 
@@ -151,6 +222,11 @@ A 32-bit plugin finds the API with `remixapi::bridge_initRemixApi`, which looks 
 now the proxy, so the template passes `remixapi_InitializeLibrary` and `remixapi_RegisterCallbacks` on. Functions that a
 plugin looks up by name itself, such as `remixapi_RegisterHostSetting`, need the same treatment, or the plugin can look
 for them in `d3d9_remix.dll`.
+
+The bridge answers only with `exposeRemixApi = True` in `bridge.conf`. Take the functions from the interface that
+`remixapi_InitializeLibrary` fills, such as `remix.SetGameValue`. Do not look them up by name: the 32-bit bridge exports
+several of them under a decorated name, `_remixapi_SetGameValue@8` for this one, so `GetProcAddress` with the plain name finds
+nothing. Write a line into your log when a function is missing. Otherwise the calls do nothing and nobody notices.
 
 ## Check the result
 
