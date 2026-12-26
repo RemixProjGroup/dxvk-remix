@@ -1090,6 +1090,10 @@ namespace dxvk {
     if (callInjectRtx) {
       // Fallback inject (is a no-op if already injected this frame, or no valid RT scene)
       injectRTX(cachedReflexFrameId, targetImage);
+    } else if (m_frameLastInjected != m_device->getCurrentFrameId()) {
+      // A frame of an API host that is not ray traced (a main menu, a loading screen): injectRTX does not run, so the
+      // option changes are applied here. Otherwise the Remix menu's own hotkey only took effect in the next world.
+      RtxOptionManager::applyPendingValues(m_device.ptr(), /* forceOnChange */ false);
     }
     armGpuStageTiming();
     m_common->metaRasterParticles().onFrameEnd();
