@@ -21,11 +21,14 @@
 */
 #pragma once
 #include <chrono>
+#include <memory>
 
 #include "../../util/rc/util_rc_ptr.h"
+#include "../../util/thread.h"
 #include "../dxvk_pipecache.h"
 #include "rtx_option.h"
 #include "rtx_common_object.h"
+#include "rtx_shader_status.h"
 
 namespace dxvk {
   class DxvkDevice;
@@ -59,7 +62,8 @@ namespace dxvk {
     // prewarmed pipeline compiled ends the startup prewarm and logs its duration and cache use.
     PrewarmProgress updateStartupPrewarm();
 
-    // Called on the render thread once per presented frame and before each frame decides whether to ray trace.
+    // Called on the presenting thread once per presented frame, and on the render thread before each frame decides whether
+    // to ray trace.
     // After an option change it registers the shaders the new settings can use, which compile in the background.
     // A frame that finds them compiling skips ray tracing instead of waiting for them.
     // Before the first ray traced frame, those compiles reopen the startup prewarm and its wait screen.
@@ -75,6 +79,8 @@ namespace dxvk {
     bool m_warmupComplete = false;
     bool m_assetsLoaded = false;
 
+    // Guards the prewarm state below, which the presenting thread and the render thread both use.
+    dxvk::mutex m_prewarmMutex;
     bool m_startupPrewarmRunning = false;
     bool m_startupPrewarmCompiling = false;
     const char* m_startupPrewarmName = "startup prewarm";
@@ -97,6 +103,9 @@ namespace dxvk {
     void registerPrewarmShaders();
 
     dxvk::thread m_asyncAssetLoadThread;
+
+    // rtx.automation.writeShaderStatus
+    std::unique_ptr<ShaderStatusFile> m_shaderStatusFile;
 
     RTX_OPTION_ENV("rtx.initializer", bool, asyncShaderPrewarming, true, "RTX_ASYNC_SHADER_PREWARMING",
                    "When set to true, shader prewarming will be enabled, allowing for Remix to start compiling shaders before their first use.\n"

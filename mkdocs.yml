@@ -151,6 +151,7 @@ nav:
       - Toolkits: modders/toolkits.md
       - Captures and replacements: modders/captures-and-replacements.md
       - Decals in mesh replacements: documentation/MeshReplacementDecals.md
+      - Tints of mesh replacements: documentation/MeshReplacementTints.md
       - Mod order: documentation/RemixModOrder.md
       - Packaging mods: documentation/RemixModPackaging.md
       - Materials:
@@ -175,6 +176,7 @@ nav:
           - D3D9 performance for content: docs/D3D9-Performance.md
       - Shader games (world-space capture):
           - Setting up a game: documentation/WorldSpaceShaderCaptureGuide.md
+          - Writing a capture proxy: documentation/WorldSpaceCaptureProxyGuide.md
           - Shader lighting tools: documentation/ShaderLightingTools.md
       - Post-processing:
           - modders/post-processing.md
@@ -200,6 +202,12 @@ nav:
       - Post-processing stack: docs/PostProcessingStack.md
       - NTSC/VHS effect: NTSC.md
       - World-space capture for shader games: documentation/WorldSpaceShaderCapture.md
+      - Surfaces mixed from several textures: documentation/ShaderLayers.md
+      - Texture cutouts: documentation/OpacityCutout.md
+      - Shader material probe: documentation/ShaderMaterialProbe.md
+      - Lamp lights: documentation/LampLights.md
+      - Depth self-check: documentation/DepthSelfCheck.md
+      - Colour textures read from the pixel shader: documentation/ShaderTextureRoles.md
       - Shader lighting capture: documentation/ShaderLightingCapture.md
   - Remix API:
       - api/index.md

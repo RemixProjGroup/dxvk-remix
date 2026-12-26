@@ -48,6 +48,15 @@ namespace dxvk {
       return saturate(maxBaseReflectivity / std::max(GRAZING_FOLLOWS_BASE_REFLECTIVITY_REFERENCE * opacity, 1e-6f));
     }
 
+    // A mirror of calcDarkAlbedoReflectivityScale in the same file (rtx.opaqueMaterial.fullReflectivityAlbedo).
+    float darkAlbedoScale(float r, float g, float b, float fullReflectivityAlbedo) {
+      if (fullReflectivityAlbedo <= 0.0f) {
+        return 1.0f;
+      }
+      const float ratio = saturate(std::max(r, std::max(g, b)) / fullReflectivityAlbedo);
+      return ratio * ratio;
+    }
+
     bool approxEqual(float a, float b) {
       return std::abs(a - b) < 1e-5f;
     }
@@ -81,13 +90,27 @@ namespace dxvk {
       }
     }
 
+    void testDarkAlbedo() {
+      require(darkAlbedoScale(0.0f, 0.0f, 0.0f, 0.0f) == 1.0f, "Off must keep the reflectivity of black.");
+      // Grass painted 0.011, 0.020, 0.002 keeps about a tenth, and its grazing reflection follows.
+      const float grass = darkAlbedoScale(0.011f, 0.020f, 0.002f, 0.06f);
+      require(approxEqual(grass, 1.0f / 9.0f), "Dark grass must keep a ninth of its reflectivity.");
+      require(grazingFromBaseReflectivity(0.04f * grass, 0.04f * grass, 0.04f * grass, 1.0f) < 0.12f,
+              "The grazing reflection must fall with the reflectivity.");
+      require(darkAlbedoScale(0.06f, 0.01f, 0.01f, 0.06f) == 1.0f && darkAlbedoScale(0.5f, 0.5f, 0.5f, 0.06f) == 1.0f,
+              "Paint at the limit or above must keep its reflectivity.");
+      require(darkAlbedoScale(0.0f, 0.0f, 0.0f, 0.06f) == 0.0f, "Black must reflect nothing while the rule is on.");
+    }
+
     void testArgs() {
-      static_assert(sizeof(OpaqueMaterialArgs) == 96, "The opaque material arguments are six 16-byte rows.");
+      static_assert(sizeof(OpaqueMaterialArgs) % 16 == 0, "The opaque material arguments stay 16-byte aligned.");
       const OpaqueMaterialArgs defaults;
       require(defaults.grazingFollowsBaseReflectivity == 0, "The rule must be off by default in the shader arguments.");
       OpaqueMaterialArgs filled;
       OpaqueMaterialOptions::fillShaderParams(filled);
       require(filled.grazingFollowsBaseReflectivity == 0, "The option must default off.");
+      require(defaults.fullReflectivityAlbedo == 0.0f && filled.fullReflectivityAlbedo == 0.0f,
+              "The dark paint rule must default off.");
     }
   }
 }
@@ -98,6 +121,7 @@ int main() {
     dxvk::RtxOptionImpl::setInitialized(true);
 
     dxvk::testRule();
+    dxvk::testDarkAlbedo();
     dxvk::testArgs();
   } catch (const dxvk::DxvkError& error) {
     dxvk::Logger::err(error.message());

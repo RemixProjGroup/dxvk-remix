@@ -67,12 +67,13 @@ surfaces do not stop it. The cost is bounded by the spawn budget, not by the num
 ## Lighting
 
 A particle's light is evaluated once per frame per particle in the simulate and spawn passes and stored as
-three halves. It is the froxel radiance cache (`evalVolumetricNEE`, faded at the grid's faces), which carries
+three halves. It is the froxel radiance cache (`loadVolumetricCache`), which carries
 every light with its shadows, so street lamps light the rain near them. It is read without
 `rtx.volumetrics.volumetricConsumerGain`: that gain (0.008 with the sky provider) keeps shadowed surfaces from
 glowing with the air's light, but a particle is a point in the air. The cache covers the
-view frustum up to `rtx.volumetrics.froxelMaxDistanceMeters`; the rain and snow volumes lie inside that
-range. A water drop refracts nearly the whole half space behind it, so for rain that light is added
+view frustum up to `rtx.volumetrics.froxelMaxDistanceMeters`. The rain and snow volumes lie inside that
+range, and a particle outside of it takes the nearest place the cache holds, so distant dust has the sun of the last
+air in front of it. A water drop refracts nearly the whole half space behind it, so for rain that light is added
 (`rtx.rasterParticles.backgroundLight`, the emitter's `backgroundLight`). It is the sky provider's sky and cloud
 radiance on the drop's far side, mixed with a dim ground by the view's elevation. It changes slowly across the
 image, with no edge at the horizon, and it follows day and night without settings. Lamps reach
@@ -286,7 +287,8 @@ Not built yet:
 
 - The volumetric (froxel) fog of `rtx.volumetrics` in front of a particle (see Media).
 - The tint of glass (see Glass, mirrors and portals).
-- Light beyond the froxel range (a sun and sky light volume). Emitters far from the camera are unlit.
+- Light of its own beyond the froxel range (a sun and sky light volume). Particles there take the last place in front
+  of them that the froxel cache holds, so they miss lamps and shadows farther away.
 - Motion vectors and depth for dense particles (frame generation, depth of field and motion blur see only the
   scene behind them).
 - The typed emitter API, per-particle palette rows and textured emitter particles.

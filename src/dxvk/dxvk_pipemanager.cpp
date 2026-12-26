@@ -19,6 +19,8 @@
 * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 * DEALINGS IN THE SOFTWARE.
 */
+#include <algorithm>
+
 #include "dxvk_device.h"
 #include "dxvk_objects.h"
 #include "dxvk_pipemanager.h"
@@ -174,6 +176,12 @@ namespace dxvk {
 
   uint32_t DxvkPipelineManager::backgroundShaderCompilationCount() const {
     return m_stateCache != nullptr ? m_stateCache->backgroundShaderCompilationCount() : 0;
+  }
+
+  uint32_t DxvkPipelineManager::pendingPipelineCount() const {
+    const uint32_t queued = remixShaderCompilationCount() + backgroundShaderCompilationCount();
+    const uint32_t creating = m_cache->creationsInProgress();
+    return std::max({ queued, creating, isCompilingShaders() ? 1u : 0u });
   }
 // NV-DXVK end
 

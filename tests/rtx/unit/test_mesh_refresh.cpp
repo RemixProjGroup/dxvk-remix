@@ -21,10 +21,12 @@
 */
 // The decisions behind cheap per-frame geometry refreshes (rtx_mesh_refresh.h): which path a refreshed surface takes
 // under rtx.hostImport.refreshGeometryInPlace, and when rtx.rebuildParticleBlas rebuilds into the spare BLAS.
+// Also which geometry counts as changing for rtx.opacityMicromap.changingGeometryFrames (rtx_blas_refit.h).
 
 #include <cstdint>
 #include <cstdio>
 
+#include "../../../src/dxvk/rtx_render/rtx_blas_refit.h"
 #include "../../../src/dxvk/rtx_render/rtx_mesh_refresh.h"
 
 namespace {
@@ -128,12 +130,51 @@ namespace {
     }
     expect(creations == 1, "after the first rebuild no BLAS is created again");
   }
+
+  void testChangeHistory() {
+    using dxvk::ChangeHistory;
+    ChangeHistory swaying;
+    uint32_t frame = 100;
+    for (uint32_t i = 0; i < 7; ++i) {
+      expect(!swaying.update(true, frame++, 8), "seven changes are not enough");
+    }
+    expect(swaying.update(true, frame++, 8), "the eighth change in a row counts as changing");
+    for (uint32_t i = 0; i < 7; ++i) {
+      expect(swaying.update(false, frame++, 8), "a short pause changes nothing");
+    }
+    expect(!swaying.update(false, frame++, 8), "after eight still frames the geometry is still");
+    expect(!swaying.update(true, frame++, 8), "a single change after that does not count");
+
+    ChangeHistory everyOther;
+    bool changing = false;
+    for (uint32_t i = 0; i < 16; ++i) {
+      changing = everyOther.update(i % 2 == 0, 100 + i, 8);
+    }
+    expect(changing, "a change in every other frame counts as changing");
+
+    ChangeHistory rare;
+    for (uint32_t i = 0; i < 200; ++i) {
+      expect(!rare.update(i % 10 == 0, 100 + i, 8), "a change every ten frames does not count");
+    }
+
+    ChangeHistory hidden;
+    for (uint32_t i = 0; i < 8; ++i) {
+      hidden.update(true, 100 + i, 8);
+    }
+    expect(!hidden.update(true, 500, 8), "geometry that was out of the scene starts again");
+
+    ChangeHistory off;
+    for (uint32_t i = 0; i < 20; ++i) {
+      expect(!off.update(true, 100 + i, 0), "a limit of zero turns the rule off");
+    }
+  }
 }
 
 int main() {
   testSurfacePath();
   testParticleRebuild();
   testSpare();
+  testChangeHistory();
   if (g_failures != 0) {
     std::printf("test_mesh_refresh: %d failures\n", g_failures);
     return 1;

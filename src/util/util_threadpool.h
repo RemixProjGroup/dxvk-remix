@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -319,8 +320,8 @@ namespace dxvk {
     *  NumThreads: How many threads to spawn (up to 255)
     *  NumTasksPerThread: Size of the task queue ring buffer
     *  WorkStealing: Enables the work stealing features of the scheduler
-    *  LowLatency: Enables the low-latency mode where workers will spin instead of
-    *              waiting for tasks on a conditional variable
+    *  LowLatency: Enables the low-latency mode where workers without a task spin for a short time before they sleep,
+    *              so tasks that follow each other closely start without a wake-up
     *  (ctor)workerName: Name given to threads with the pattern: workerName(N)
     *
     *  Example usage:
@@ -336,9 +337,19 @@ namespace dxvk {
     using Queue = AtomicQueue<TaskId, NumTasksPerThread>;
     using QueuePtr = std::unique_ptr<Queue>;
 
-    struct Nop { };
-    using OnAddCondition = std::conditional_t<LowLatency, Nop, dxvk::condition_variable>;
-    using TaskMutex = std::conditional_t<LowLatency, Nop, dxvk::mutex>;
+    // Longer than the gap between two draws of a busy frame, and short next to the frame.
+    static constexpr std::chrono::microseconds kIdleSpin { 100 };
+
+    // After this many spins in a row that found no task, a worker sleeps at once.
+    static constexpr uint32_t kVainSpins = 4;
+    // It then tries one spin after this many sleeps, in case the tasks follow each other more closely again.
+    static constexpr uint32_t kSleepsPerTrialSpin = 64;
+
+    // What a worker remembers of its spins.
+    struct SpinHistory {
+      uint32_t vainSpins = 0;
+      uint32_t sleeps = 0;
+    };
 
   public:
     WorkerThreadPool(uint8_t numThreads, const char* workerName = "Nameless Worker Thread")
@@ -370,8 +381,8 @@ namespace dxvk {
       // Stop all the worker threads
       m_stopWork = true;
 
-      if constexpr (!LowLatency) {
-        std::unique_lock<TaskMutex> lock(m_taskMutex);
+      {
+        std::unique_lock<dxvk::mutex> lock(m_taskMutex);
         m_condOnAdd.notify_all();
       }
 
@@ -464,11 +475,15 @@ namespace dxvk {
       // Capture task lambda
       task.capture<F, R>(std::forward<F>(f));
 
+      // Counted before the wake-up below. A worker woken first would find a count of 0 and sleep again, and the task
+      // would stay in the queue until another one is scheduled.
+      ++m_numTasks;
+
       // Place task into queue
       m_workerTasks[thread]->push(std::move(taskId));
 
-      if constexpr (!LowLatency) {
-        std::unique_lock<TaskMutex> lock(m_taskMutex);
+      if (needsWakeUp()) {
+        std::unique_lock<dxvk::mutex> lock(m_taskMutex);
         if constexpr (WorkStealing) {
           // Notify only one worker when workers can steal from the others
           m_condOnAdd.notify_one();
@@ -477,8 +492,6 @@ namespace dxvk {
           m_condOnAdd.notify_all();
         }
       }
-
-      ++m_numTasks;
 
       return Future<R>(task);
     }
@@ -492,15 +505,79 @@ namespace dxvk {
       return m_taskCount - 1;
     }
 
-    void processWork(const uint32_t workerId) {
-      while (true) {
-        // Using a conditional wait in high-latency mode
-        if constexpr (!LowLatency) {
-          std::unique_lock<TaskMutex> lock(m_taskMutex);
-          m_condOnAdd.wait(lock, [this] {
-            return m_numTasks > 0 || m_stopWork.load();
-          });
+    bool hasWork() const {
+      return m_numTasks.load() > 0 || m_stopWork.load();
+    }
+
+    // Whether a new task needs a sleeping worker. A worker that is awake finds the task by itself when it can steal,
+    // so another one is needed only when more tasks wait than workers are awake.
+    // A single task may therefore wait for the end of the one before it.
+    // The task is counted before this reads the workers' state, and a worker changes its state before it reads the
+    // count. All of these are sequentially consistent, so either this sees the worker leave or the worker sees the task.
+    bool needsWakeUp() const {
+      if constexpr (!LowLatency) {
+        return true;
+      } else {
+        const uint32_t sleeping = m_numSleeping.load();
+        return sleeping > 0 && (!WorkStealing || m_numTasks.load() + sleeping > m_numThread);
+      }
+    }
+
+    // Whether spinning is likely to save a wake-up. It never is while another worker spins that can take the task.
+    bool shouldSpin(SpinHistory& history) const {
+      if (WorkStealing && m_numSpinning.load() > 0) {
+        return false;
+      }
+      if (history.vainSpins < kVainSpins) {
+        return true;
+      }
+      if (++history.sleeps < kSleepsPerTrialSpin) {
+        return false;
+      }
+      history.sleeps = 0;
+      return true;
+    }
+
+    // Returns true when work arrives within kIdleSpin.
+    bool spinForWork() {
+      using Clock = std::chrono::steady_clock;
+      constexpr uint32_t kProbesPerClockRead = 32;
+      ++m_numSpinning;
+      const Clock::time_point end = Clock::now() + kIdleSpin;
+      bool found = hasWork();
+      while (!found && Clock::now() < end) {
+        for (uint32_t i = 0; i < kProbesPerClockRead && !found; i++) {
+          YieldProcessor();
+          found = hasWork();
         }
+      }
+      --m_numSpinning;
+      return found;
+    }
+
+    void waitForWork(SpinHistory& history) {
+      if constexpr (LowLatency) {
+        if (hasWork()) {
+          return;
+        }
+        if (shouldSpin(history)) {
+          if (spinForWork()) {
+            history.vainSpins = 0;
+            return;
+          }
+          ++history.vainSpins;
+        }
+      }
+      std::unique_lock<dxvk::mutex> lock(m_taskMutex);
+      ++m_numSleeping;
+      m_condOnAdd.wait(lock, [this] { return hasWork(); });
+      --m_numSleeping;
+    }
+
+    void processWork(const uint32_t workerId) {
+      SpinHistory spinHistory;
+      while (true) {
+        waitForWork(spinHistory);
 
         // Master halt
         if (m_stopWork) {
@@ -577,9 +654,11 @@ namespace dxvk {
 
     std::atomic<bool> m_stopWork = false;
 
-    // Used conditionally to wait for tasks in high-latency mode
-    TaskMutex m_taskMutex;
-    OnAddCondition m_condOnAdd;
+    // Workers without a task sleep on these.
+    dxvk::mutex m_taskMutex;
+    dxvk::condition_variable m_condOnAdd;
+    std::atomic<uint32_t> m_numSpinning = 0;
+    std::atomic<uint32_t> m_numSleeping = 0;
 
     // Used to synchronize intra-thread stealing
     alignas(CACHE_LINE_SIZE) sync::Spinlock m_threadMutex;
@@ -593,6 +672,6 @@ namespace dxvk {
     //  2. Use of mutex, and CVs, incur overhead thats unacceptable
     std::vector<QueuePtr> m_workerTasks;
     // Written for every task by the scheduling thread and the workers.
-    alignas(CACHE_LINE_SIZE) std::atomic_uint32_t m_numTasks;
+    alignas(CACHE_LINE_SIZE) std::atomic<uint32_t> m_numTasks = 0;
   };
 } //dxvk

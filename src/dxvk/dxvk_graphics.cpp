@@ -327,7 +327,7 @@ namespace dxvk {
     rsInfo.pNext                  = nullptr;
     rsInfo.flags                  = 0;
     rsInfo.depthClampEnable       = VK_TRUE;
-    rsInfo.rasterizerDiscardEnable = rasterizedStream < 0;
+    rsInfo.rasterizerDiscardEnable = rasterizedStream < 0 || state.rs.rasterizerDiscard();
     rsInfo.polygonMode            = state.rs.polygonMode();
     rsInfo.cullMode               = state.rs.cullMode();
     rsInfo.frontFace              = state.rs.frontFace();

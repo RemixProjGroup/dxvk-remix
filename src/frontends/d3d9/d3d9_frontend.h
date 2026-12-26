@@ -39,19 +39,26 @@
 
 #include "../translator/draw_key.h"
 #include "../translator/fog_order.h"
+#include "../translator/place_history.h"
 #include "../translator/camera_classifier.h"
 #include "../translator/change_test.h"
 
 struct _D3DLIGHT9;  // D3DLIGHT9 (d3d9types.h)
 
 namespace dxvk {
+  struct LayeredSurfaceDesc;
+
   namespace translator {
     // The commands and per-frame facts the app thread hands to the CS thread once per D3D9 frame, inside the inject or
     // end-frame command.
     struct FrameBatch;
+    struct CopyMesh;
+    struct CopyModel;
+    struct CopyLook;
   }
 
   class RtxContext;
+  struct AxisAlignedBoundingBox;
   struct DrawParameters;
   struct DrawCallState;
 
@@ -84,8 +91,11 @@ namespace dxvk {
         bool convertsToLight = false;      // rtx.lightConverter lists the legacy material
         bool raytracedRenderTarget = false;// draws to or samples a raytraced render target
         bool skyAutoDetected = false;      // the Sky category came from rtx.skyAutoDetect
+        // The draw's captured vertices are written only if the scene takes it, which it does even when nothing changed.
+        bool takeAgain = false;
         translator::FogRecord fog;         // The frame's fog order
         translator::MaterialIdentityParts materialParts;  // Filled while rtx.d3d9v2.log is on
+        std::shared_ptr<const LayeredSurfaceDesc> layers;  // the draw's own layered albedo, or null
       };
 
       // The sky auto-detection state at a draw (rtx.skyAutoDetect), so a skip can tell whether the heuristic would
@@ -113,6 +123,13 @@ namespace dxvk {
         bool hasSkinningView = false;
         bool skinningViewThisFrame = false;  // the camera was set this frame, not the last
         Matrix4 skinningWorldToView;
+        // A batch holds other objects at some index than in its last draw (translator::PlaceHistory), so its last
+        // vertices are no motion history for this draw's.
+        bool otherPlaces = false;
+        // Set when the draw or the scene's copy of its object has a layered albedo: the object's scene handle, for
+        // setLayers, and the layers the scene has once this draw is committed.
+        uint64_t layersHandle = 0;
+        std::shared_ptr<const LayeredSurfaceDesc> layers;
       };
 
       class D3D9FrontendApp;
@@ -134,10 +151,6 @@ namespace dxvk {
         // takes them.
         void lights(RtxContext* ctx, const _D3DLIGHT9* lights, uint32_t count);
 
-        // Draws whose skipped capture turned out not to match the scene's copy, which were dropped. Read from the D3D9
-        // thread, which then captures every draw again.
-        uint32_t skippedCaptureMismatches() const;
-
       private:
         friend class D3D9FrontendApp;
         struct Impl;
@@ -154,7 +167,15 @@ namespace dxvk {
 
         // One draw committed to ray tracing. camera: the draw's camera inputs, which the frontend classifies.
         // prepared: what the preparation derived, stored for later skips; null when not collected.
-        Decision decide(const translator::DrawInputs& inputs, const translator::CameraInputs& camera, const PreparedState* prepared = nullptr);
+        // places: the world places the draw reads from its constants, empty when it has none.
+        // pKeys: keysOf the same inputs and prepared state, for a draw that is handed over again as it was.
+        Decision decide(const translator::DrawInputs& inputs, const translator::CameraInputs& camera, const PreparedState* prepared = nullptr,
+                        const translator::PlaceList& places = translator::PlaceList(), const translator::DrawKeys* pKeys = nullptr);
+        static translator::DrawKeys keysOf(const translator::DrawInputs& inputs, const PreparedState* prepared);
+
+        // The layered albedo a scene-owned object (Decision::layersHandle) has at the end of the frame, or null. Returns
+        // true when it differs from the one the scene has, which the frame's batch then replaces. Before takeFrameBatch.
+        bool setLayers(uint64_t handle, const std::shared_ptr<const LayeredSurfaceDesc>& layers);
 
         // True while the [D3D9v2] counters are collected (the caller times the pre-key only then).
         bool statsActive() const;
@@ -180,6 +201,21 @@ namespace dxvk {
         // Counts a scene-owned object as drawn this frame although the game drew it in another pass only, such as its
         // sun shadow pass, so it does not age out. An unknown or released handle is ignored.
         void keepAlive(uint64_t handle);
+
+        // What the mods have for the mesh of a copy placed from a table or drawn as an instance. The CS thread sends it for
+        // all meshes at once, a frame or two after the mods are loaded, and until then no mesh has a replacement.
+        const translator::CopyModel& copyModel(const translator::CopyMesh& mesh);
+        // Changes when copyModel has other answers than before, in endFrame.
+        uint32_t copyModelsVersion() const;
+        // Whether copyModel has an answer for any mesh.
+        bool hasCopyModels() const;
+        // A copy the game draws in this frame, whose mesh has a model (CopyModel::Kind::Model). The scene keeps the model
+        // at its place until the game stops drawing it. rounding is how far two results of one place can lie apart, bounds
+        // the mesh's in its own space, and look what the draw gives to a model with CopyModel::drawMaterial.
+        void placeCopy(const translator::CopyMesh& mesh, uint64_t model, const Matrix4& objectToWorld, float rounding,
+                       const AxisAlignedBoundingBox& bounds, const translator::CopyLook& look);
+        // The models that stand at the places of copies, and how many were placed since the last call.
+        size_t placedCopies(uint32_t& placedSince);
 
         // The frame's commands for the CS thread: the first call in a D3D9 frame returns them, later calls null.
         std::shared_ptr<translator::FrameBatch> takeFrameBatch();

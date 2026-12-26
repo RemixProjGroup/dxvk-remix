@@ -77,6 +77,8 @@ struct SurfaceMaterialInputs {
   bool eye = false;                           // SceneDraw::isEye
   bool raytracedRenderTarget = false;
   bool hairCards = false;
+  // The draw's albedo mixed from several textures (SceneDraw::layers), or null.
+  const LayeredSurfaceDesc* layers = nullptr;
 
   static SurfaceMaterialInputs of(const SceneDraw& drawCall) {
     SurfaceMaterialInputs inputs;
@@ -86,6 +88,7 @@ struct SurfaceMaterialInputs {
     inputs.eye = drawCall.isEye();
     inputs.raytracedRenderTarget = drawCall.isUsingRaytracedRenderTarget;
     inputs.hairCards = drawCall.testCategoryFlags(InstanceCategories::HairCards);
+    inputs.layers = drawCall.layers.get();
     return inputs;
   }
 };
@@ -167,6 +170,12 @@ struct ExternalDrawState {
     std::shared_ptr<const MaterialData> material;
     CategoryFlags categories {};
     bool meshReplacement = true;
+    // The replacement prim brings a material, so the look of the game's draw is not part of it.
+    bool ownMaterial = false;
+    // The factor of vertex_color_tint::between for a prim with a material of its own.
+    std::array<float, 3> tint { 1.f, 1.f, 1.f };
+    // The submesh is in world space already, so the object's transform does not apply to it.
+    bool inWorld = false;
     // The replacement prim's own particle system, which the scene's particle service spawns from this submesh.
     std::optional<RtxParticleSystemDesc> particleSystem;
     // A USD point instancer prim's placements in object space (AssetReplacement::instancesToObject), or null.
@@ -178,6 +187,10 @@ struct ExternalDrawState {
   // RetainedScene keys it by the entry (never shared), rebuilds it in place when its topology changes,
   // and gives it its own BLAS at once.
   bool deforming = false;
+  // Meshes that never change and stand in many places (frontend::SceneInstanceDesc::sharedModel).
+  bool sharedModel = false;
+  // objectToWorld places only what a mesh replacement adds (frontend::SceneInstanceDesc::ownGeometryInWorld).
+  bool ownGeometryInWorld = false;
   // The decal draw order of this object's decal instances (8 bits on the GPU). Unset: the direct lane's
   // creation order. RetainedScene::setSortOrder changes it without a rebuild.
   std::optional<uint8_t> sortOrder;
@@ -346,6 +359,9 @@ public:
   // Sticky, set once any material with thin-opaque subsurface data (measurement distance > 0)
   // is created while rtx.subsurface.enableThinOpaque is on. Until then no surface can be thin-opaque.
   bool hasCreatedThinOpaqueMaterial() const { return m_thinOpaqueMaterialCreated.load(std::memory_order_relaxed); }
+  // Sticky, set once a thin-opaque material that may be too thick for thin-walled transmission is created. Shadow rays
+  // attenuate at such a surface instead of taking it as a cutout (documentation/FoliageSystem.md, "Thin-walled transmission").
+  bool hasCreatedThickThinOpaqueMaterial() const { return m_thickThinOpaqueMaterialCreated.load(std::memory_order_relaxed); }
   // Sticky, set once any opaque material with the thin-film layer enabled / any ray portal material
   // is created. Until then no surface can carry a material thin film / be a portal (the G-buffer slim levels read it).
   bool hasCreatedThinFilmMaterial() const { return m_thinFilmMaterialCreated.load(std::memory_order_relaxed); }
@@ -353,6 +369,9 @@ public:
   // Sticky, set once any material with BSDF layers (a clear coat, or OpenPBR inputs the energy-conserving BSDF shades) is
   // created. Until then no surface has them, so the kernels without the layer code serve (RtFrameFeatures::bsdfLayers).
   bool hasCreatedBsdfLayersMaterial() const { return m_bsdfLayersMaterialCreated.load(std::memory_order_relaxed); }
+  // Sticky, set once a material whose albedo is mixed from several textures is created (documentation/ShaderLayers.md).
+  // Until then the kernels without that code serve, unless rtx.worldSpaceCapture.shaderLayers is on (RtFrameFeatures::shaderLayers).
+  bool hasCreatedShaderLayersMaterial() const { return m_shaderLayersMaterialCreated.load(std::memory_order_relaxed); }
   // Sticky, set once a material whose coat weight varies per pixel (a coat-weight texture or a roughness ramp) or that
   // has an F82 metal tint is created (both only where the energy-conserving BSDF shades it). From then on the G-buffer
   // keeps the pixel's coat weight and metalness in the layer images (Resources::RaytracingOutput::m_primaryLayers),
@@ -514,7 +533,8 @@ public:
                                 const VkSamplerAddressMode addressModeU,
                                 const VkSamplerAddressMode addressModeV,
                                 const VkSamplerAddressMode addressModeW,
-                                const VkClearColorValue borderColor);
+                                const VkClearColorValue borderColor,
+                                const float lodMax = VK_LOD_CLAMP_NONE);
 
   void requestTextureVramFree();
   void requestVramCompaction();
@@ -572,7 +592,31 @@ private:
     bool raytracedRenderTarget = false;
     bool hairCards = false;
     uint64_t liveKey = 0;
+    // The layer entries of a layered albedo (trackShaderLayers), or null.
+    std::shared_ptr<const ShaderLayersRun> shaderLayers;
   };
+  // Tracks the textures and samplers of a layered albedo and packs its layer entries. Returns null when they do not fit.
+  std::shared_ptr<const ShaderLayersRun> trackShaderLayers(const LayeredSurfaceDesc& desc);
+  // Adds one group of a layered albedo, without the groups over it, to the run. False when the record cannot hold it.
+  bool appendShaderLayersGroup(const LayeredSurfaceDesc& desc, bool followed, ShaderLayersRun& run);
+  // Adds a mix by vertex weights to the run. False when the record cannot hold it.
+  bool appendWeightedPaints(const LayeredSurfaceDesc& desc, bool followed, ShaderLayersRun& run);
+  // The tracked maps of a paint's replacement material. A map it has none of is kSurfaceMaterialInvalidTextureIndex.
+  struct ReplacedPaint {
+    uint32_t albedo = kSurfaceMaterialInvalidTextureIndex;
+    uint32_t normal = kSurfaceMaterialInvalidTextureIndex;
+    uint32_t roughness = kSurfaceMaterialInvalidTextureIndex;
+    float roughnessConstant = -1.0f;
+    uint16_t feedbackStamp = SAMPLER_FEEDBACK_INVALID;
+    // The normal map holds tangent-space XY.
+    bool normalXY = false;
+    // The game's shader reads display values where the albedo gives linear ones.
+    bool encode = false;
+  };
+  // Tracks the maps of the material that replaces a game texture and adds them to the run.
+  // Returns nothing for a texture without a replacement that is loaded or loading.
+  std::optional<ReplacedPaint> trackReplacedPaint(const TextureRef& gamePaint, ShaderLayersRun& run);
+  uint32_t trackPaintSampler(const DxvkSampler& sampler);
   struct LiveMaterialSlot {
     uint32_t slot = 0;
     uint32_t extensionSlot = SURFACE_INDEX_INVALID;
@@ -661,6 +705,15 @@ private:
   void onInstanceUpdated(RtInstance& instance, const SceneDraw& drawCall, const MaterialData* material, const bool hasTransformChanged, const bool hasVerticesdChanged, const bool isFirstUpdateThisFrame);
   // Called whenever an instance has been removed from the database
   void onInstanceDestroyed(RtInstance& instance);
+  // Gives the instance a material of the cache and moves its use count there. Returns false when it already has it.
+  bool bindSurfaceMaterial(RtInstance& instance, const RtSurfaceMaterial& material, uint32_t matIdx);
+  // Gives the instance the draw's material after its first update of the frame. Later updates only merge into it.
+  void rebindSurfaceMaterial(RtInstance& instance, const SceneDraw& drawCall, const MaterialData& material);
+  // Sets the instance's cutout mask texture and sampler from the draw, and holds a reference to the mask.
+  void updateCutout(RtInstance& instance, const SceneDraw& drawCall);
+  // Opaque surface updates made alpha tested for a cutout, and those of them left without one (written opaque again).
+  std::atomic<uint64_t> m_cutoutOpaqueUpdates { 0 };
+  std::atomic<uint64_t> m_cutoutLostUpdates { 0 };
 
   void drawReplacements(Rc<DxvkContext> ctx, const SceneDraw* input, const std::shared_ptr<const ReplacementBucket>& pReplacements, MaterialData& renderMaterialData, ReplacementInstance* replacementInstance);
 
@@ -671,6 +724,12 @@ private:
   // Host (Remix API) GPU instancing on the input carries over to the replacement: every host
   // placement draws the replacement (see composeHostInstancesForReplacement). owner/index/frameId
   // key the cache of composed transform lists.
+  // Sets how a replacement mesh with a material of its own takes its vertex colors and the tint of its place
+  // (rtx.replacementMeshVertexColor, rtx.replacementFoliageColorVariation).
+  // tint is the factor of vertex_color_tint::between.
+  static void applyReplacementColor(LegacyMaterialData& legacy, const MaterialData& material, const Vector3& place,
+                                    const std::array<float, 3>& tint);
+
   static std::optional<SceneDraw> buildReplacementMeshDrawCallState(
       const SceneDraw& input,
       const AssetReplacement& replacement,
@@ -758,9 +817,11 @@ private:
   InstanceManager m_instanceManager;
   AccelManager m_accelManager;
   std::atomic<bool> m_thinOpaqueMaterialCreated { false }; // See hasCreatedThinOpaqueMaterial()
+  std::atomic<bool> m_thickThinOpaqueMaterialCreated { false }; // See hasCreatedThickThinOpaqueMaterial()
   std::atomic<bool> m_thinFilmMaterialCreated { false };   // See hasCreatedThinFilmMaterial()
   std::atomic<bool> m_rayPortalMaterialCreated { false };  // See hasCreatedRayPortalMaterial()
   std::atomic<bool> m_bsdfLayersMaterialCreated { false }; // See hasCreatedBsdfLayersMaterial()
+  std::atomic<bool> m_shaderLayersMaterialCreated { false }; // See hasCreatedShaderLayersMaterial()
   std::atomic<bool> m_layerImageMaterialCreated { false }; // See hasCreatedLayerImageMaterial()
   LightManager m_lightManager;
   GraphManager m_graphManager;
@@ -801,13 +862,10 @@ private:
 
   // TODO: Move the following resources and getters to RtResources class
   Rc<DxvkBuffer> m_surfaceMaterialBuffer;
-  // rtx.incrementalSurfaceMaterialUpload: the table being built, what the buffer holds (shadow), and
-  // per-record dirty / GPU-owned flags.
-  std::vector<unsigned char> m_surfaceMaterialsGPUData;
-  std::vector<unsigned char> m_uploadedSurfaceMaterialData;
-  std::vector<uint8_t> m_surfaceMaterialSlotFlags;
+  // The per-surface material table and the buffer its records were last uploaded to.
+  slot_ranges::SlotRecordTable m_surfaceMaterialRecords { kSurfaceMaterialGPUSize, slot_ranges::CopySlots::WrittenByGpu };
   Rc<DxvkBuffer> m_uploadedSurfaceMaterialBuffer;
-  void uploadSurfaceMaterialsIncremental(const Rc<RtxContext>& ctx, size_t surfaceMaterialsGPUSize);
+  void uploadSurfaceMaterials(const Rc<RtxContext>& ctx);
   Rc<DxvkBuffer> m_surfaceMaterialExtensionBuffer;
   Rc<DxvkBuffer> m_volumeMaterialBuffer;
 

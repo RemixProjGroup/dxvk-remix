@@ -22,6 +22,8 @@
 
 #pragma once
 
+#include <exception>
+#include <optional>
 #include <string>
 #include <vector>
 #include <sstream>
@@ -30,6 +32,16 @@
 #include "util_fast_cache.h"
 
 namespace dxvk {
+
+  // Reads a hash written as hexadecimal digits, with or without 0x.
+  // Returns nullopt when the text does not start with one.
+  inline std::optional<XXH64_hash_t> parseHash(const std::string& text) {
+    try {
+      return std::stoull(text, nullptr, 16);
+    } catch (const std::exception&) {
+      return std::nullopt;
+    }
+  }
 
   // A hash set that supports both positive entries (additions) and negative entries (removals).
   // Used for layer storage in the RtxOption system.
@@ -126,7 +138,9 @@ namespace dxvk {
 
     // Parse hash strings into this hash set.
     // Strings with '-' prefix are added as negative entries, others as positive.
-    void parseFromStrings(const std::vector<std::string>& rawInput) {
+    // Returns false if any string is not a hash. Those strings are skipped.
+    bool parseFromStrings(const std::vector<std::string>& rawInput) {
+      bool areAllValid = true;
       for (const auto& hashStr : rawInput) {
         if (hashStr.empty()) {
           continue;
@@ -141,15 +155,17 @@ namespace dxvk {
         std::string trimmed = hashStr.substr(start, end - start + 1);
         
         // Check if this is a negative entry (removal) with '-' prefix
-        if (trimmed[0] == '-') {
-          // Parse the hash value after the '-' prefix
-          const XXH64_hash_t h = std::stoull(trimmed.substr(1), nullptr, 16);
-          m_negatives.insert(h);
+        const bool isNegative = trimmed[0] == '-';
+        const std::optional<XXH64_hash_t> h = parseHash(isNegative ? trimmed.substr(1) : trimmed);
+        if (!h) {
+          areAllValid = false;
+        } else if (isNegative) {
+          m_negatives.insert(*h);
         } else {
-          const XXH64_hash_t h = std::stoull(trimmed, nullptr, 16);
-          m_positives.insert(h);
+          m_positives.insert(*h);
         }
       }
+      return areAllValid;
     }
 
     // Serialize this hash set to a string.

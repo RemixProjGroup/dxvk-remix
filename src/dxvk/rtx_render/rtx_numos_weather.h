@@ -66,12 +66,12 @@ namespace dxvk {
       "Show the preset bound to the weather the game reports (rtx.weather.gameWeather). Off: rtx.weather.preset only.");
     RTX_OPTION("rtx.weather", float, transitionSeconds, 10.0f,
       "Blend time into a new weather, for presets that set no weather.transitionSeconds of their own. 0 = instant.");
-    RTX_OPTION_FLAG("rtx.weather", std::string, gameWeather, std::string(""), RtxOptionFlags::NoSave,
+    RTX_OPTION_FLAG("rtx.weather", std::string, gameWeather, std::string(""), RtxOptionFlags::NoSave | RtxOptionFlags::SkyOnly,
       "Set by the game integration (remix API SetConfigVariable): the game's current weather, as one id or several "
       "separated by commas, most specific first. The first id a preset's weather.bindings lists picks that preset.");
-    RTX_OPTION_FLAG("rtx.weather", std::string, gameWeatherOutgoing, std::string(""), RtxOptionFlags::NoSave,
+    RTX_OPTION_FLAG("rtx.weather", std::string, gameWeatherOutgoing, std::string(""), RtxOptionFlags::NoSave | RtxOptionFlags::SkyOnly,
       "Set by the game integration: the weather the game is blending away from, with rtx.weather.gameWeatherBlend.");
-    RTX_OPTION_FLAG("rtx.weather", float, gameWeatherBlend, -1.0f, RtxOptionFlags::NoSave,
+    RTX_OPTION_FLAG("rtx.weather", float, gameWeatherBlend, -1.0f, RtxOptionFlags::NoSave | RtxOptionFlags::SkyOnly,
       "Set by the game integration: 0..1 = the game's own blend from rtx.weather.gameWeatherOutgoing to "
       "rtx.weather.gameWeather; negative = the runtime blends over the preset's transition time.");
     RTX_OPTION_FLAG("rtx.weather", std::string, legacyPresetFile, std::string(""), RtxOptionFlags::NoSave,

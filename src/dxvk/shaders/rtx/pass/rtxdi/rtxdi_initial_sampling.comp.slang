@@ -53,6 +53,7 @@
 #include "rtx/algorithm/resolve.slangh"
 #include "rtx/algorithm/rtxdi/rtxdi.slangh"
 #include "rtx/pass/rtxdi/rtxdi_best_light.slangh"
+#include "rtx/pass/rtxdi/rtxdi_distant_lights.slangh"
 #include "rtx/pass/sparse_rendering/compact_active_pixels.slangh"
 
 // The pass can be launched over the active-pixel list, which counts groups of the consumer group size.
@@ -93,20 +94,54 @@ void main(int2 threadIndex : SV_DispatchThreadID)
   RTXDI_Reservoir state = RTXDI_EmptyReservoir();
   if (cb.lightCount != 0)
   {
-    RTXDI_SampleRandomLights(state, rng, surface, previousBestLightIndex, previousBestLightPortalIdx,
-      cb.enableRtxdiInitialVisibility && !RTXDI_DEFER_INITIAL_VISIBILITY);
+    RTXDI_Reservoir distant;
+    float distantCombineRandom;
+    sampleRandomLights(state, distant, distantCombineRandom, rng, surface, previousBestLightIndex, previousBestLightPortalIdx);
 
-    RTXDI_Reservoir bestLightReservoir = RTXDI_SampleSingleLight(rng, surface, previousBestLightIndex, previousBestLightPortalIdx,
-      cb.enableRtxdiInitialVisibility && !RTXDI_DEFER_INITIAL_VISIBILITY);
-    float random = RAB_GetNextRandom(rng);
-    RTXDI_CombineReservoirs(state, bestLightReservoir, random, bestLightReservoir.targetPdf);
+    RTXDI_Reservoir bestLightReservoir = RTXDI_SampleSingleLight(rng, surface, previousBestLightIndex, previousBestLightPortalIdx, false);
+    const float bestLightCombineRandom = RAB_GetNextRandom(rng);
 
-#if RTXDI_DEFER_INITIAL_VISIBILITY
-    if (cb.enableRtxdiInitialVisibility)
+    // The shadow rays share one call site, which keeps the pipeline's compile time down.
+    // Pass 0 combines the distant candidate, pass 1 the best light, and pass 2 traces the final selection.
+    // With rtx.di.distantLightVisibility, a distant candidate or distant best light is traced before it can replace
+    // a local light, see rtxdi_distant_lights.slangh.
+    bool selectionTraced = false;
+    [loop]
+    for (uint pass = 0; pass < 3; ++pass)
     {
-      RTXDI_UpdateSelectedReservoirVisibility(state, surface);
+      RTXDI_Reservoir candidate = pass == 0 ? distant : (pass == 1 ? bestLightReservoir : state);
+      bool trace = false;
+      if (pass == 0)
+      {
+        trace = RTXDI_IsValidReservoir(distant) && RTXDI_IsValidReservoir(state);
+      }
+      else if (pass == 1)
+      {
+        trace = cb.enableRtxdiDistantLightVisibility && isDistantLight(previousBestLightIndex) &&
+          RTXDI_IsValidReservoir(bestLightReservoir) && RTXDI_IsValidReservoir(state);
+      }
+      else
+      {
+        trace = cb.enableRtxdiInitialVisibility && !selectionTraced;
+      }
+
+      if (trace)
+      {
+        RTXDI_UpdateSelectedReservoirVisibility(candidate, surface);
+      }
+
+      if (pass == 2)
+      {
+        state = candidate;
+        break;
+      }
+
+      const float random = pass == 0 ? distantCombineRandom : bestLightCombineRandom;
+      if (RTXDI_CombineReservoirs(state, candidate, random, candidate.targetPdf))
+      {
+        selectionTraced = trace;
+      }
     }
-#endif
 
     // Random light sampling and best light sampling are separate techniques, so the reservoir is not normalized over
     // their combination.

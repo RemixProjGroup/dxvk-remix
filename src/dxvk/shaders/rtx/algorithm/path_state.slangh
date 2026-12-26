@@ -564,11 +564,15 @@ struct PathState : IBasePayloadState
   // first bounce as past that all particles and similar things will be skipped anyways.
   bool getSeparateUnorderedApproximationsActive()
   {
+#if !INDIRECT_UNORDERED_RESOLVE
+    return false;
+#else
     RNG rng = createRNG(pixelCoordinate, cb.frameIdx, 101);
     return cb.enableSeparateUnorderedApproximations &&
            cb.enableUnorderedResolveInIndirectRays &&
            bounceIteration <= 1 && 
            (!cb.enableProbabilisticUnorderedResolveInIndirectRays || getNextSampleBlueNoise(rng) <= getUnorderedApproximationSelectionProbability());
+#endif
   }
 
   // Describe the rate at which we should perform unordered resolve for indirect rays.

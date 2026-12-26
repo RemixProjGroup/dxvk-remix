@@ -34,6 +34,7 @@
 #include "rtx_asset_replacer.h"
 #include "rtx_fork_material_derivation.h"
 #include "rtx_frontend_interface.h"
+#include "rtx_game_capturer.h"
 #include "rtx_game_lights.h"
 #include "rtx_options.h"
 #include "rtx_retained_scene.h"
@@ -104,6 +105,12 @@ namespace dxvk {
       drawCall.categories = CategoryFlags(desc.categories);
       drawCall.usesVertexShader = desc.vertexShader;
       drawCall.isUsingRaytracedRenderTarget = desc.raytracedRenderTarget;
+      drawCall.cutout = desc.cutout;
+      drawCall.layers = desc.layers;
+      drawCall.identityKey = desc.identityKey;
+      drawCall.vertexPlacement = desc.vertexPlacement;
+      drawCall.placedMeshes = desc.placedMeshes;
+      drawCall.otherVertices = desc.otherVertices;
       drawCall.secondaryRaysOnly = desc.secondaryRaysOnly;
 
       if (desc.objectPickingValue.has_value()) {
@@ -200,6 +207,8 @@ namespace dxvk {
       }
       state.assetKeys = desc.assetKeys;
       state.deforming = desc.deforming;
+      state.sharedModel = desc.sharedModel;
+      state.ownGeometryInWorld = desc.ownGeometryInWorld;
       state.sortOrder = desc.sortOrder;
       state.frontendResolved = desc.legacyMaterial != nullptr;
     }
@@ -263,6 +272,10 @@ namespace dxvk {
       return SceneManager::s_hashUsageTrackingWanted.load(std::memory_order_relaxed);
     }
 
+    bool placedMeshesWanted() {
+      return GameCapturer::meshesInOwnSpace();
+    }
+
     void SceneInterface::reportAssetUse(AssetUse kind, uint64_t key) {
       SceneManager& sceneManager = m_ctx.getSceneManager();
       if (kind == AssetUse::Mesh) {
@@ -317,12 +330,52 @@ namespace dxvk {
       }
       query.found = true;
       query.version = uint64_t(reinterpret_cast<uintptr_t>(bucket.get()));
+      bool hasOwnMaterial = false;
       for (const AssetReplacement& replacement : bucket->replacements) {
         if (replacement.type != AssetReplacement::eGraph && replacement.includeOriginal) {
           query.keepsOriginal = true;
+        } else if (replacement.type == AssetReplacement::eMesh) {
+          // A mesh without a material takes that of the mesh before it.
+          query.showsOriginalMaterial = query.showsOriginalMaterial || (replacement.materialData == nullptr && !hasOwnMaterial);
+          hasOwnMaterial = hasOwnMaterial || replacement.materialData != nullptr;
+          query.hasMesh = true;
         }
+        query.hasLight = query.hasLight || replacement.type == AssetReplacement::eLight;
       }
       return query;
+    }
+
+    uint64_t SceneInterface::replacementContent(const AssetKeys& keys) const {
+      uint32_t matchedKey = 0;
+      const std::shared_ptr<const ReplacementBucket> bucket = m_ctx.getSceneManager().findMeshReplacements(keys, &matchedKey);
+      if (bucket == nullptr) {
+        return 0;
+      }
+      XXH64_hash_t content = XXH3_64bits(nullptr, 0);
+      const auto mix = [&content](const void* pData, size_t size) {
+        content = XXH3_64bits_withSeed(pData, size, content);
+      };
+      for (const AssetReplacement& replacement : bucket->replacements) {
+        // The resolver keeps one geometry and one material per authored prim, whoever references it.
+        const uint64_t parts[] = {
+          uint64_t(replacement.type), uint64_t(replacement.includeOriginal),
+          uint64_t(reinterpret_cast<uintptr_t>(replacement.geometry.get())), uint64_t(reinterpret_cast<uintptr_t>(replacement.materialData.get())),
+          uint64_t(reinterpret_cast<uintptr_t>(replacement.graphState.get())),
+          uint64_t(replacement.categories.categoryFlags.raw()) << 32 | uint64_t(replacement.categories.categoryExists.raw()),
+          replacement.particleSystem.has_value() ? replacement.particleSystem->calcHash() : 0,
+          replacement.lightData.has_value() ? replacement.lightData->toRtLight().getTransformedHash() : 0
+        };
+        mix(parts, sizeof(parts));
+        mix(&replacement.replacementToObject, sizeof(replacement.replacementToObject));
+        if (replacement.instancesToObject != nullptr) {
+          mix(replacement.instancesToObject->data(), replacement.instancesToObject->size() * sizeof(Matrix4));
+        }
+      }
+      return content != 0 ? content : 1;
+    }
+
+    void SceneInterface::collectReplacedMeshes(std::vector<uint64_t>& out) const {
+      m_ctx.getSceneManager().getAssetReplacer()->collectMeshHashes(out);
     }
 
     void SceneInterface::markDrawn(InstanceHandle handle) {
@@ -411,6 +464,7 @@ namespace dxvk {
       stats.jumps = taken.jumps;
       stats.maxMotion = taken.maxMotion;
       stats.topologyRebuilds = taken.topologyRebuilds;
+      stats.otherVertices = taken.otherVertices;
       return stats;
     }
 
@@ -444,6 +498,13 @@ namespace dxvk {
         return;
       }
       m_ctx.getSceneManager().retainedScene().setResolvedMaterial(handle, std::make_shared<const MaterialData>(material));
+    }
+
+    void SceneInterface::setLayers(InstanceHandle handle, const std::shared_ptr<const LayeredSurfaceDesc>& layers) {
+      if (!live(m_ctx.getSceneManager(), handle)) {
+        return;
+      }
+      m_ctx.getSceneManager().retainedScene().setLayers(handle, layers);
     }
 
     void SceneInterface::destroyInstance(InstanceHandle handle) {
@@ -557,7 +618,7 @@ namespace dxvk {
       return m_ctx.getSceneManager().resolveDrawMaterial(material);
     }
 
-    bool SceneInterface::createMesh(RasterGeometry& geometry, const DxvkBuffer* adopt) {
+    bool SceneInterface::createMesh(RasterGeometry& geometry, const DxvkBuffer* adopt, const RasterGeometry* previous) {
       if (geometry.vertexCount == 0 || (geometry.indexBuffer.defined() && geometry.indexCount == 0)) {
         m_ctx.getSceneManager().sceneInput().add(SceneInput::Empty);
         return false;
@@ -625,10 +686,22 @@ namespace dxvk {
       vertex(geometry.normalBuffer);
       vertex(geometry.texcoordBuffer);
       vertex(geometry.texcoord1Buffer);
+      vertex(geometry.cutoutTermsBuffer);
       vertex(geometry.color0Buffer);
-      vertex(geometry.blendWeightBuffer);
-      vertex(geometry.blendIndicesBuffer);
-      if (geometry.indexBuffer.defined()) {
+      if (geometry.numBonesPerVertex > 0) {
+        vertex(geometry.blendWeightBuffer);
+        vertex(geometry.blendIndicesBuffer);
+      } else {
+        geometry.blendWeightBuffer = RasterBuffer();
+        geometry.blendIndicesBuffer = RasterBuffer();
+      }
+      // checkMesh does not touch the indices of a mesh with adopted positions, so the previous copy is still the source's
+      // data. Without an index hash nothing tells whether the data changed.
+      const bool adoptedPositions = adopt != nullptr && geometry.positionBuffer.buffer().ptr() == adopt;
+      if (previous != nullptr && adoptedPositions && geometry.indexBuffer.defined() &&
+          geometry.hashes[HashComponents::Indices] != kEmptyHash && geometry.sameTopology(*previous)) {
+        geometry.indexBuffer = previous->indexBuffer;
+      } else if (geometry.indexBuffer.defined()) {
         geometry.indexBuffer = RasterBuffer(copyRange(geometry.indexBuffer), geometry.indexBuffer.offsetFromSlice(),
                                             geometry.indexBuffer.stride(), geometry.indexBuffer.indexType());
       }
@@ -716,6 +789,9 @@ namespace dxvk {
         break;
       case RasterTarget::TerrainCascades:
         m_ctx.bakeTerrain(info, counted, result);
+        break;
+      case RasterTarget::MaterialProbe:
+        m_ctx.probeMaterial(info, counted);
         break;
       }
       return result;

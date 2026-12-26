@@ -235,6 +235,13 @@ public:
   void trackGoboTextures();
 
   void addGameLight(frontend::FixedFunctionLight::Type type, const RtLight& light);
+  // Removes the kept game point lights at the given positions, whose light the game ended rather than stopped sending.
+  // Lights of a replacement are not changed.
+  void releaseGamePointLights(const std::vector<Vector3>& positions);
+  // How many of the positions hold a point light in the lights of the last prepareSceneData. Valid until a light is added.
+  uint32_t countTracedPointLights(const std::vector<Vector3>& positions) const;
+  // Counts the calls of prepareSceneData.
+  uint32_t getLightPrepSerial() const { return m_lightPrepSerial; }
   RtLight* addLight(const RtLight& light, const RtLightAntiCullingType antiCullingType);
   RtLight* addLight(const RtLight& light, const SceneDraw& drawCallState, const RtLightAntiCullingType antiCullingType);
 
@@ -282,8 +289,7 @@ private:
   DomeLightArgs m_gpuDomeLightArgs;
 
   // Pending external light mutations to be applied at the start of the frame
-  std::vector<remixapi_LightHandle> m_pendingExternalLightErases{};
-  std::vector<std::pair<remixapi_LightHandle, RtLight>> m_pendingExternalLightUpdates{};
+  std::unordered_set<remixapi_LightHandle> m_pendingExternalLightErases{};
   std::unordered_set<remixapi_LightHandle> m_pendingExternalActiveLights{};
   std::unordered_set<remixapi_LightHandle> m_persistentExternalLights{};
 

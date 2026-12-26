@@ -63,13 +63,19 @@ tests/rtx/*
 tests/rtx/unit/*
 !tests/rtx/unit/test_external_effect_manifest.cpp
 !tests/rtx/unit/test_dxso_ctab.cpp
+!tests/rtx/unit/test_cutout.cpp
+!tests/rtx/unit/test_water_normals.cpp
+!tests/rtx/unit/test_surface_cutout.cpp
 !tests/rtx/unit/test_shader_light.cpp
+!tests/rtx/unit/test_perf_scheduling.cpp
 !tests/rtx/unit/test_shader_math.cpp
 !tests/rtx/unit/test_shader_matrix.cpp
 !tests/rtx/unit/test_shader_modulation.cpp
 !tests/rtx/unit/test_shader_material.cpp
 !tests/rtx/unit/test_auto_camera.cpp
 !tests/rtx/unit/test_output_constants.cpp
+!tests/rtx/unit/test_capture_reuse.cpp
+!tests/rtx/unit/test_place_history.cpp
 
 # Per-contributor auto-deploy targets, dot-sourced by scripts/build.ps1
 /scripts/auto-deploy.local.ps1

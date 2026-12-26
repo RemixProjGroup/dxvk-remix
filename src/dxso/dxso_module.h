@@ -7,6 +7,8 @@
 
 #include "dxso_isgn.h"
 #include "dxso_analysis.h"
+#include "dxso_colour_form.h"
+#include "dxso_cutout.h"
 
 #include "../d3d9/d3d9_constant_layout.h"
 #include "../d3d9/d3d9_shader_permutations.h"
@@ -56,6 +58,18 @@ namespace dxvk {
      */
     DxsoCaptureAnalysis analyzeCapture() const;
 
+    // Reads the pixel shader's texkill by a fade without a texture (dxso_cutout.h).
+    DxsoCutout analyzeFadeCut() const;
+    DxsoColourForm analyzeColourForm() const;
+
+    // Reads the pixel shader's texkill cut test on the sampler (dxso_cutout.h).
+    DxsoCutout analyzeCutout(uint32_t sampler, const float* pConstants = nullptr, uint32_t constantCount = 0) const;
+    DxsoAlphaOutput analyzeAlphaOutput(const float* pConstants = nullptr, uint32_t constantCount = 0) const;
+    // The vertex shader's code for running it on the CPU (dxso_output_constants.h).
+    DxsoVertexProgram extractVertexProgram() const;
+    // The shader as formulas for evaluating it, with texture coordinates followed (analyzeShaderMath with `full`).
+    DxsoShaderMath analyzeFullMath() const;
+
     const DxsoIsgn& isgn() {
       return m_isgn;
     }
@@ -99,9 +113,10 @@ namespace dxvk {
     /**
      * \brief Finds the output that holds the vertex normal
      *
-     * Follows the normal input forward and returns the first non-color output whose x, y and z all come from it.
+     * meshNormals: rtx.worldSpaceCapture.meshNormals, whose rule takes only a plain copy of the normal (dxsoNormalOutput).
+     * placedCopies: rtx.worldSpaceCapture.meshNormalsOfPlacedCopies, without which that rule leaves such shaders out.
      */
-    bool traceNormalOutput(DxsoUsage& usage, uint32_t& usageIndex) const;
+    bool traceNormalOutput(bool meshNormals, bool placedCopies, DxsoUsage& usage, uint32_t& usageIndex) const;
 
     /// The output the vertex capture takes the normal from, after \ref compile. Returns false for none.
     bool capturedNormalOutput(DxsoUsage& usage, uint32_t& usageIndex) const {

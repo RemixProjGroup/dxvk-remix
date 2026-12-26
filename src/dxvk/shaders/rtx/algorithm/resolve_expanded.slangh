@@ -156,6 +156,13 @@ uint resolveIterationRayFlags(uint flags, uint8_t interactionIteration, bool las
   return flags;
 }
 
+// A pass can replace the hit that a ray query segment found before the hit function gets it, for example with one behind
+// surfaces that need no full resolve. currentRay and the hit distance are measured from the origin of the whole ray, and
+// segmentStartDistance is where the segment starts on it. Other passes leave it empty.
+#ifndef RESOLVE_REPLACE_HIT
+#define RESOLVE_REPLACE_HIT(traceFlags, currentRay, segmentStartDistance, payload, rayHitInfo)
+#endif
+
 #define RESOLVE_RAY_QUERY(                                                                \
   extraArgs, ray, flags, hitFunction, maxInteractions, payload, segmentHitDistanceArg,    \
   interactionsDebugView1, interactionsDebugView2, allowWriteToInteractionsDebugViews)     \
@@ -285,6 +292,7 @@ uint resolveIterationRayFlags(uint flags, uint8_t interactionIteration, bool las
                                                                                           \
       /* Construct hit info from the hit */                                               \
       RAY_HIT_INFO_CREATE_RAY_QUERY_COMMITTED(rayHitInfo, rayQuery)                       \
+      RESOLVE_REPLACE_HIT(softOmmRequestedFlags, currentRay, resolveSegmentStartDistance, payload, rayHitInfo)\
       resolveHitDistance = rayHitInfo.hitDistance;                                        \
       rayHitInfo.hitDistance -= resolveSegmentStartDistance;                              \
                                                                                           \
@@ -474,6 +482,7 @@ uint resolveIterationRayFlags(uint flags, uint8_t interactionIteration, bool las
       rayHitInfo.customIndex = rayQuery.CommittedInstanceID();                            \
       rayHitInfo.geometryIndex = rayQuery.CommittedGeometryIndex();                       \
       rayHitInfo.frontHit = rayQuery.CommittedTriangleFrontFace();                        \
+      RESOLVE_REPLACE_HIT(softOmmRequestedFlags, currentRay, resolveSegmentStartDistance, payload, rayHitInfo)\
       }                                                                                   \
       resolveHitDistance = rayHitInfo.hitDistance;                                        \
       rayHitInfo.hitDistance -= resolveSegmentStartDistance;                              \

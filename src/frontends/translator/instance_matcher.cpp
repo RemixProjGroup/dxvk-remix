@@ -25,14 +25,11 @@
 #include <iterator>
 #include <limits>
 
-#include "../../dxvk/rtx_render/rtx_options.h"
-
 namespace dxvk {
   namespace translator {
 
     XXH64_hash_t InstanceMatcher::match(XXH64_hash_t groupKey, const Vector3& position, XXH64_hash_t signature,
                                         Query& query, uint32_t frame) {
-      constexpr uint32_t kWindow = 32;
       const uint32_t index = m_occurrence[groupKey]++;
       std::vector<PositionSlot>& known = m_slots[groupKey];
       const uint32_t count = uint32_t(known.size());
@@ -43,24 +40,28 @@ namespace dxvk {
 
       uint32_t chosen = ~0u;
       query.tier = Query::Tier::Occurrence;
-      XXH64_hash_t contentGroup = 0;
+      const uint64_t group[3] = { groupKey, query.content, signature };
+      const XXH64_hash_t shapeGroup = XXH3_64bits(group, sizeof(group)) | 1;
+      const XXH64_hash_t contentGroup = query.content != 0 ? shapeGroup : 0;
       XXH64_hash_t exactKey = 0;
-      if (query.content != 0) {
-        const uint64_t group[3] = { groupKey, query.content, signature };
-        contentGroup = XXH3_64bits(group, sizeof(group)) | 1;
+      if (!query.positionUnknown) {
         const float place[3] = { position.x, position.y, position.z };
-        exactKey = XXH3_64bits_withSeed(place, sizeof(place), contentGroup) | 1;
+        exactKey = XXH3_64bits_withSeed(place, sizeof(place), shapeGroup) | 1;
+        // A predicted slot in motion has left its last position, so another draw there does not continue it.
+        const auto atPosition = [&](uint32_t slot) {
+          return claimable(slot) && sameMaterialAs(slot) && !(query.predict && lengthSqr(known[slot].velocity) > 0.f);
+        };
 
-        // The same bytes at the same position. Coincident copies keep their order among themselves.
+        // The same shape at the same position. Coincident copies keep their order among themselves.
         const uint32_t occurrence = m_exactOccurrence[exactKey]++;
         const auto exact = m_exactSlots.find(exactKey);
         if (exact != m_exactSlots.end()) {
           const std::vector<uint32_t>& slots = exact->second;
-          if (occurrence < slots.size() && claimable(slots[occurrence]) && sameMaterialAs(slots[occurrence])) {
+          if (occurrence < slots.size() && atPosition(slots[occurrence])) {
             chosen = slots[occurrence];
           } else {
             for (const uint32_t slot : slots) {
-              if (claimable(slot) && sameMaterialAs(slot)) {
+              if (atPosition(slot)) {
                 chosen = slot;
                 break;
               }
@@ -68,14 +69,14 @@ namespace dxvk {
           }
         }
         if (chosen != ~0u) {
-          query.tier = Query::Tier::ContentExact;
-        } else {
+          query.tier = query.content != 0 ? Query::Tier::ContentExact : Query::Tier::Place;
+        } else if (query.content != 0) {
           // The same bytes elsewhere: the nearest slot within the limits of the search below, lowest slot on a tie. A slot
           // drawn in the previous frame ranks above a stale one, which a look-alike can have left in the draw's path.
           bool bestRecent = false;
           const auto sameContent = m_contentSlots.find(contentGroup);
           if (sameContent != m_contentSlots.end() && sameContent->second.size() <= kContentNearLimit) {
-            const float maxDistanceSqr = std::min(RtxOptions::getUniqueObjectDistanceSqr(), query.maxDistanceSqr);
+            const float maxDistanceSqr = std::min(query.uniqueDistanceSqr, query.maxDistanceSqr);
             float best = std::numeric_limits<float>::infinity();
             for (const uint32_t slot : sameContent->second) {
               if (!claimable(slot) || !sameMaterialAs(slot)) {
@@ -100,7 +101,7 @@ namespace dxvk {
       }
 
       if (chosen != ~0u) {
-        // Found by content.
+        // Found by position or content.
       } else if (query.positionUnknown) {
         uint32_t bestOffset = ~0u;
         const uint32_t first = index > kWindow ? index - kWindow : 0u;
@@ -112,55 +113,75 @@ namespace dxvk {
             chosen = slot;
           }
         }
-      } else if (index < count && claimable(index) && known[index].position == position && known[index].signature == signature &&
-          sameMaterialAs(index)) {
-        chosen = index;
       } else if (count != 0) {
-        const float maxDistanceSqr = std::min(RtxOptions::getUniqueObjectDistanceSqr(), query.maxDistanceSqr);
+        const float maxDistanceSqr = std::min(query.uniqueDistanceSqr, query.maxDistanceSqr);
         float best = std::numeric_limits<float>::infinity();
         bool bestSameMaterial = false;
         bool bestSameSignature = false;
         uint32_t bestOffset = ~0u;
+        const auto search = [&](uint32_t first, uint32_t last) {
+          for (uint32_t slot = first; slot < last; ++slot) {
+            if (!claimable(slot)) {
+              continue;
+            }
+            const bool recent = known[slot].lastFrame + 1 == frame;
+            const Vector3 expected = query.predict && recent ? known[slot].position + known[slot].velocity : known[slot].position;
+            const float distance = lengthSqr(expected - position);
+            // A non-finite position has a NaN distance, which never matches.
+            if (!(distance <= maxDistanceSqr) || (!recent && distance > query.staleDistanceSqr)) {
+              continue;
+            }
+            const bool sameMaterial = sameMaterialAs(slot);
+            if (!sameMaterial && (!recent || distance > query.otherMaterialDistanceSqr)) {
+              query.materialRejects++;
+              continue;
+            }
+            const bool sameSignature = known[slot].signature == signature;
+            if (query.shapeFirst && !sameSignature && !recent) {
+              query.shapeRejects++;
+              continue;
+            }
+            if (known[slot].still && distance > query.reach * query.reach) {
+              continue;
+            }
+            const uint32_t offset = slot > index ? slot - index : index - slot;
+            const bool better = chosen == ~0u ||
+              (sameMaterial != bestSameMaterial ? sameMaterial
+               : query.shapeFirst && sameSignature != bestSameSignature ? sameSignature
+               : distance != best ? distance < best
+               : sameSignature != bestSameSignature ? sameSignature : offset < bestOffset);
+            if (better) {
+              best = distance;
+              bestSameMaterial = sameMaterial;
+              bestSameSignature = sameSignature;
+              bestOffset = offset;
+              chosen = slot;
+            }
+          }
+        };
         const uint32_t first = index > kWindow ? index - kWindow : 0u;
         const uint32_t last = std::min(count, index + kWindow + 1);
-        for (uint32_t slot = first; slot < last; ++slot) {
-          if (!claimable(slot)) {
-            continue;
-          }
-          const bool recent = known[slot].lastFrame + 1 == frame;
-          const Vector3 expected = query.predict && recent ? known[slot].position + known[slot].velocity : known[slot].position;
-          const float distance = lengthSqr(expected - position);
-          // A non-finite position has a NaN distance, which never matches.
-          if (!(distance <= maxDistanceSqr) || (!recent && distance > query.staleDistanceSqr)) {
-            continue;
-          }
-          const bool sameMaterial = sameMaterialAs(slot);
-          if (!sameMaterial && (!recent || distance > query.otherMaterialDistanceSqr)) {
-            query.materialRejects++;
-            continue;
-          }
-          const bool sameSignature = known[slot].signature == signature;
-          if (query.shapeFirst && !sameSignature && !recent) {
-            query.shapeRejects++;
-            continue;
-          }
-          const uint32_t offset = slot > index ? slot - index : index - slot;
-          const bool better = chosen == ~0u ||
-            (sameMaterial != bestSameMaterial ? sameMaterial
-             : query.shapeFirst && sameSignature != bestSameSignature ? sameSignature
-             : distance != best ? distance < best
-             : sameSignature != bestSameSignature ? sameSignature : offset < bestOffset);
-          if (better) {
-            best = distance;
-            bestSameMaterial = sameMaterial;
-            bestSameSignature = sameSignature;
-            bestOffset = offset;
-            chosen = slot;
-          }
+        search(first, last);
+        // Copies out of view keep their slots, so the slots of the draws in view can lie far from their occurrence index.
+        if (chosen == ~0u && count <= kSearchLimit) {
+          search(0, first);
+          search(last, count);
         }
       }
       query.reused = false;
       if (chosen == ~0u) {
+        for (uint32_t slot = 0; query.explain && slot < count; ++slot) {
+          if (!known[slot].valid) {
+            continue;
+          }
+          ++query.knownSlots;
+          const float distance = length(known[slot].position - position);
+          if (distance < query.nearestDistance) {
+            query.nearestDistance = distance;
+            query.nearestAge = frame - known[slot].lastFrame;
+            query.nearestStill = known[slot].still;
+          }
+        }
         uint32_t& cursor = m_slotCursors[groupKey];
         while (cursor < count && known[cursor].valid) {
           ++cursor;
@@ -176,7 +197,13 @@ namespace dxvk {
       }
       PositionSlot& taken = known[chosen];
       if (!query.positionUnknown || !query.reused) {
-        taken.velocity = query.reused && taken.lastFrame + 1 == frame ? position - taken.position : Vector3(0.f);
+        if (query.reused && taken.lastFrame + 1 == frame) {
+          taken.velocity = position - taken.position;
+          taken.still = lengthSqr(taken.velocity) == 0.f;
+        } else {
+          taken.velocity = Vector3(0.f);
+          taken.still = taken.still && query.reused;
+        }
         taken.position = position;
       }
       taken.signature = signature;
@@ -202,7 +229,7 @@ namespace dxvk {
       return slotKey(groupKey, chosen);
     }
 
-    void InstanceMatcher::unlist(std::unordered_map<XXH64_hash_t, std::vector<uint32_t>>& lists, XXH64_hash_t key,
+    void InstanceMatcher::unlist(fast_unordered_map<std::vector<uint32_t>>& lists, XXH64_hash_t key,
                                  uint32_t slot) {
       if (key == 0) {
         return;

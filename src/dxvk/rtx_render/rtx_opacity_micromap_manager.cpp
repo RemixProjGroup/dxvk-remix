@@ -357,7 +357,8 @@ namespace dxvk {
       hashSourceData.numTriangles = instance.getBlas()->modifiedGeometryData.calculatePrimitiveCount();
       hashSourceData.texCoordHash = instance.getTexcoordHash();
       hashSourceData.indexHash = instance.getIndexHash();
-      // ToDo add vertexOpacityHash
+      // The micromap of a blended surface holds for every vertex opacity (bake_opacity_micromap.comp.slang).
+      // ToDo add vertexOpacityHash for alpha tested surfaces
     }
 
     // Select OmmFormat for the OMM request
@@ -656,6 +657,7 @@ namespace dxvk {
 
     RemixGui::Checkbox("Show Advanced Settings", &OpacityMicromapOptions::showAdvancedOptionsObject());
     RemixGui::Checkbox("Enable Binding", &OpacityMicromapOptions::enableBindingObject());
+    RemixGui::DragInt("Leave Out Changing Geometry [frames]", &OpacityMicromapOptions::changingGeometryFramesObject(), 0.1f, 0, 120, "%d", sliderFlags);
     ADVANCED(RemixGui::Checkbox("Enable Baking Arrays", &OpacityMicromapOptions::enableBakingArraysObject()));
     ADVANCED(RemixGui::Checkbox("Enable Building", &OpacityMicromapOptions::enableBuildingObject()));
 
@@ -1233,6 +1235,17 @@ namespace dxvk {
     if (instance.testCategoryFlags(InstanceCategories::IgnoreOpacityMicromap) ||
         instance.testCategoryFlags(InstanceCategories::Terrain) ||
         instance.testCategoryFlags(InstanceCategories::IgnoreAlphaChannel)) {
+      return false;
+    }
+
+    // The opacity of a decal with a layered albedo is its mix's coverage, not the albedo texture's alpha
+    // (documentation/ShaderLayers.md).
+    if (instance.surface.hasShaderLayers && instance.surface.alphaState.isDecal) {
+      return false;
+    }
+
+    // A micromap bakes the albedo's opacity alone, so it would ignore a texture cutout (documentation/OpacityCutout.md).
+    if (instance.getBlas() != nullptr && instance.getBlas()->input.cutout != nullptr) {
       return false;
     }
 
@@ -2556,6 +2569,11 @@ namespace dxvk {
         m_numTexelsPerMicroTriangle.erase(getOpacityMicromapHash(instance));
       }
       getOmmInstanceData(instance).needsToCalculateNumTexelsPerMicroTriangle = true;
+      return OmmResult::DependenciesUnavailable;
+    }
+
+    // The bake reads the instance's surface record, which an instance outside this frame's surface table does not have.
+    if (instance.getSurfaceIndex() == SURFACE_INDEX_INVALID) {
       return OmmResult::DependenciesUnavailable;
     }
 
@@ -3912,7 +3930,7 @@ namespace dxvk {
       scene.m_bufferCache.release(m_softTableBindlessIndex);
       m_softTableBindlessIndex = UINT32_MAX;
     }
-    m_softUploadedTable.clear();
+    m_softTable.forget();
     m_softTableUsable = false;
   }
 
@@ -3941,23 +3959,27 @@ namespace dxvk {
     m_softTableFrame = frame;
     m_softFrame = SoftFrameCounts {};
 
-    const std::vector<RtInstance*>& surfaces = scene.getAccelManager().getOrderedInstances();
-    const std::vector<uint32_t>& firstIndexOffsets = scene.getAccelManager().getOrderedInstanceFirstIndexOffsets();
-    m_softTable.assign(surfaces.size() * 2, 0u);
+    const SurfaceTable& surfaceTable = scene.getAccelManager().getSurfaceTable();
+    m_softTable.begin(surfaceTable.runs());
+    const auto writeEntry = [&](size_t run, uint32_t x, uint32_t y) {
+      const uint32_t entry[2] = { x, y };
+      std::memcpy(m_softTable.record(run), entry, sizeof(entry));
+    };
 
-    // Consecutive slots of one instance (point instancers) repeat its entry.
+    // The runs of one instance (split geometry) follow each other and repeat its entry.
     const RtInstance* repeatInstance = nullptr;
     uint32_t repeatX = 0, repeatY = 0;
 
-    for (uint32_t i = 0; i < surfaces.size(); ++i) {
-      const RtInstance* instance = surfaces[i];
+    for (size_t r = 0; r < surfaceTable.runCount(); ++r) {
+      const RtInstance* instance = surfaceTable.instances[r];
       if (instance == nullptr) {
+        writeEntry(r, 0, 0);
         continue;
       }
+      const uint32_t slotCount = surfaceTable.runs()[r].count;
       if (instance == repeatInstance) {
-        m_softTable[2 * i + 0] = repeatX;
-        m_softTable[2 * i + 1] = repeatY;
-        m_softFrame.withData += (repeatX & 0xFFFFu) != 0 ? 1u : 0u;
+        writeEntry(r, repeatX, repeatY);
+        m_softFrame.withData += (repeatX & 0xFFFFu) != 0 ? slotCount : 0u;
         continue;
       }
       repeatInstance = instance;
@@ -3969,13 +3991,13 @@ namespace dxvk {
       const bool nonOpaque = forceNoOpaque || (instance->getGeometryFlags() & VK_GEOMETRY_OPAQUE_BIT_KHR) == 0;
       const uint32_t opacityBits = (nonOpaque ? SOFT_OMM_ENTRY_NON_OPAQUE : 0u) | (forceNoOpaque ? SOFT_OMM_ENTRY_FORCE_NO_OPAQUE : 0u);
       repeatX = opacityBits;
-      m_softTable[2 * i + 0] = opacityBits;
+      writeEntry(r, repeatX, repeatY);
 
       if (!usesOpacityMicromap(*instance) || instance->getBlas() == nullptr) {
         continue;
       }
       ++m_softFrame.ommSurfaces;
-      if (i < firstIndexOffsets.size() && firstIndexOffsets[i] != 0) {
+      if (surfaceTable.firstIndexOffsets[r] != 0) {
         ++m_softFrame.indexOffset;
         continue;
       }
@@ -4030,13 +4052,12 @@ namespace dxvk {
       repeatX = ((ommCacheItem.softBindlessIndex + 1u) & 0xFFFFu) | ((uint32_t(ommCacheItem.subdivisionLevel) & 0xFu) << 16u) | (twoState << 20u) |
                 opacityBits;
       repeatY = ommCacheItem.numTriangles; // the data words follow the index words
-      m_softTable[2 * i + 0] = repeatX;
-      m_softTable[2 * i + 1] = repeatY;
-      ++m_softFrame.withData;
+      writeEntry(r, repeatX, repeatY);
+      m_softFrame.withData += slotCount;
     }
 
-    // Upload the table (only when it changed).
-    const size_t count = m_softTable.size();
+    // Upload what changed.
+    const size_t count = size_t(surfaceTable.slotCount()) * 2;
     if (count != 0) {
       const VkDeviceSize requiredSize = VkDeviceSize(count) * sizeof(uint32_t);
       if (m_softTableBuffer == nullptr || m_softTableBuffer->info().size < requiredSize) {
@@ -4051,16 +4072,17 @@ namespace dxvk {
         info.size = align(VkDeviceSize(std::max<size_t>(2 * kSoftOmmMinTableEntries, count + count / 2)) * sizeof(uint32_t), 256);
         m_softTableBuffer = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXBuffer,
                                                    "Software OMM surface table");
-        m_softUploadedTable.clear();
+        m_softTable.forget();
       }
       if (m_softTableBuffer != nullptr && m_softTableBindlessIndex == UINT32_MAX &&
           scene.m_bufferCache.getActiveCount() + 1 < kBufferCacheLimit) {
         m_softTableBindlessIndex = scene.m_bufferCache.acquire(RaytraceBuffer(DxvkBufferSlice(m_softTableBuffer), 0, sizeof(uint32_t), VK_FORMAT_R32_UINT));
         m_softTableAcquireFrame = frame;
       }
-      if (m_softTableBuffer != nullptr && m_softTable != m_softUploadedTable) {
-        ctx->writeToBuffer(m_softTableBuffer, 0, requiredSize, m_softTable.data());
-        m_softUploadedTable = m_softTable;
+      const size_t written = m_softTableBuffer == nullptr ? 0 : m_softTable.upload([&](size_t offset, size_t size, const void* data) {
+        ctx->writeToBuffer(m_softTableBuffer, offset, size, data);
+      });
+      if (written != 0) {
         // Read through a bindless descriptor, which the context's barrier tracking does not see.
         ctx->emitMemoryBarrier(0,
           VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,

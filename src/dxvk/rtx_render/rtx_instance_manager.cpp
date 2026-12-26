@@ -22,12 +22,14 @@
 #include <algorithm>
 #include <assert.h>
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <ppl.h>
 #include <vector>
 
 #include "rtx_context.h"
+#include "rtx_debug_view.h"
 #include "rtx_scene_manager.h"
 #include "rtx_instance_manager.h"
 #include "rtx_fork_material_derivation.h"
@@ -126,8 +128,10 @@ namespace dxvk {
     }
 
     // This check can be overridden by replacement assets.
-    if (drawCall.getMaterialData().blendMode.enableBlending && !surface.alphaState.isDecal && !drawCall.getGeometryData().forceCullBit)
+    if (drawCall.getMaterialData().blendMode.enableBlending && !surface.alphaState.isDecal &&
+        !drawCall.getGeometryData().forceCullBit && !RtxOptions::enableCullingOfBlendedObjects()) {
       flags |= VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
+    }
 
     // Disable culling for baked terrain instances when the option is enabled
     // Terrain with back face culling enabled may flicker in some circumstances.  
@@ -194,7 +198,7 @@ namespace dxvk {
   namespace {
     template<int RtInstanceSize> struct CheckRtInstanceSize {
       // The second line of the build error should contain the new size of RtInstance in the template argument, i.e. `dxvk::CheckRtInstanceSize<newSize>`
-      static_assert(RtInstanceSize == 872,"RtInstance size has changed.  Fix the copy constructor above this message, then update the expected size.");
+      static_assert(RtInstanceSize == 936,"RtInstance size has changed.  Fix the copy constructor above this message, then update the expected size.");
     };
     CheckRtInstanceSize<sizeof(RtInstance)> _rtInstanceSizeTest;
   }
@@ -224,6 +228,16 @@ namespace dxvk {
     surface.texcoordOffset      = geo.texcoordBuffer.offsetFromSlice();
     surface.texcoordStride      = geo.texcoordBuffer.stride();
     surface.texcoord1DwordOffset = 0;
+    surface.cutoutTermsDefined = false;
+    surface.cutoutTermsDwordOffset = 0;
+    if (geo.cutoutTermsBuffer.defined() && geo.texcoordBuffer.defined() && geo.cutoutTermsBuffer.matches(geo.texcoordBuffer) &&
+        geo.cutoutTermsBuffer.stride() == geo.texcoordBuffer.stride()) {
+      const int64_t byteOffset = int64_t(geo.cutoutTermsBuffer.offsetFromSlice()) - int64_t(geo.texcoordBuffer.offsetFromSlice());
+      if (byteOffset % 4 == 0 && byteOffset / 4 >= SURFACE_CUTOUT_TERMS_OFFSET_MIN && byteOffset / 4 <= SURFACE_CUTOUT_TERMS_OFFSET_MAX) {
+        surface.cutoutTermsDwordOffset = int8_t(byteOffset / 4);
+        surface.cutoutTermsDefined = true;
+      }
+    }
     if (geo.texcoord1Buffer.defined() && geo.texcoordBuffer.defined() && geo.texcoord1Buffer.matches(geo.texcoordBuffer) &&
         geo.texcoord1Buffer.stride() == geo.texcoordBuffer.stride() &&
         geo.texcoord1Buffer.offsetFromSlice() > geo.texcoordBuffer.offsetFromSlice()) {
@@ -247,6 +261,9 @@ namespace dxvk {
     m_secondaryOpacityTextureIndex = src.m_secondaryOpacityTextureIndex;
     m_secondarySamplerIndex = src.m_secondarySamplerIndex;
     m_isAnimated = src.m_isAnimated;
+    m_identityKey = src.m_identityKey;
+    m_legacyMaterialHash = src.m_legacyMaterialHash;
+    m_placedMeshes = src.m_placedMeshes;
     m_opacityMicromapInstanceData = src.m_opacityMicromapInstanceData;
     m_opacityMicromapInstanceData.resetCopiedRequestState();
     m_surfaceIndex = src.m_surfaceIndex;
@@ -813,6 +830,7 @@ namespace dxvk {
   }
 
   void InstanceManager::onFrameEnd() {
+    updatePicks();
     m_viewModelCandidates.clear();
     m_playerModelInstances.clear();
     resetSurfaceIndices();
@@ -942,6 +960,94 @@ namespace dxvk {
     return false;
   }
 
+  void InstanceManager::logIdentity(uint64_t identityKey, XXH64_hash_t geometryHash, XXH64_hash_t materialHash) {
+    constexpr size_t kMaxLogged = 1 << 16;
+    // A mesh that moves has a new key in every frame, and particles also have new vertices.
+    // Their shares keep them from using up the log for all others.
+    constexpr uint32_t kMaxLoggedPerMesh = 512;
+    constexpr uint32_t kMaxLoggedPerMaterial = 4096;
+    uint32_t& loggedForMaterial = m_loggedPerMaterial[materialHash];
+    if (loggedForMaterial >= kMaxLoggedPerMaterial) {
+      return;
+    }
+    uint32_t& loggedForMesh = m_loggedPerMesh[geometryHash];
+    if (loggedForMesh >= kMaxLoggedPerMesh || m_loggedIdentities.size() >= kMaxLogged ||
+        !m_loggedIdentities.insert(identityKey ^ (geometryHash * 0x9E3779B97F4A7C15ull)).second) {
+      return;
+    }
+    ++loggedForMesh;
+    ++loggedForMaterial;
+    // The packed hash and its colour as the Geometry Hash debug view shows them (RtSurface::writeGPUData, r5g6b5ToColor).
+    const uint16_t packed = uint16_t(geometryHash >> 48) ^ uint16_t(geometryHash >> 32) ^ uint16_t(geometryHash >> 16) ^ uint16_t(geometryHash);
+    const uint32_t red = (packed & 0x1F) * 255 / 31;
+    const uint32_t green = ((packed >> 5) & 0x3F) * 255 / 63;
+    const uint32_t blue = ((packed >> 11) & 0x1F) * 255 / 31;
+    Logger::kept(str::format("[MeshIdentity] surface 0x", std::hex, identityKey, " geometry hash 0x", geometryHash, " packed 0x", packed,
+                             std::dec, " | Geometry Hash view colour (", red, ", ", green, ", ", blue, ") of 255 | without the colour texture 0x",
+                             std::hex, geometryHash ^ materialHash));
+  }
+
+  void InstanceManager::updatePicks() {
+    std::vector<PickResult> results;
+    {
+      std::lock_guard lock(m_pickMutex);
+      results.swap(m_pickResults);
+    }
+    for (const PickResult& result : results) {
+      m_picksPending -= m_picksPending != 0 ? 1 : 0;
+      // An instance keeps the picking value of the draw that last updated it, so the value is looked up in the instances
+      // themselves, not in this frame's draws.
+      const RtInstance* pTarget = nullptr;
+      uint32_t sharing = 0;
+      for (const RtInstance* pInstance : m_instances) {
+        if (pInstance->surface.objectPickingValue == result.value) {
+          pTarget = pTarget != nullptr ? pTarget : pInstance;
+          ++sharing;
+        }
+      }
+      std::string text;
+      // The picking image holds the clear value where no surface was hit.
+      if (!result.hit || result.value == UINT32_MAX) {
+        text = "no surface";
+      } else if (pTarget == nullptr) {
+        text = str::format("object picking value ", result.value, " matches no instance");
+      } else {
+        text = str::format("geometry hash 0x", std::hex, pTarget->surface.associatedGeometryHash, " material 0x", pTarget->m_legacyMaterialHash,
+                           std::dec, pTarget->m_identityKey != 0
+                             ? str::format(" | surface 0x", std::hex, pTarget->m_identityKey, std::dec, ": its [MeshIdentity] surface line gives the shaders and bounds")
+                             : std::string(" | not in the mesh identity log: not a world-space captured mesh, or logMeshIdentity is off"),
+                           sharing > 1 ? str::format(" (", sharing, " instances share the picking value, the first is named)") : std::string());
+      }
+      Logger::kept(str::format("[MeshIdentity] pick (", result.pixel.x, ", ", result.pixel.y, ") asked at render frame ", result.frame, ": ", text));
+    }
+    const std::string& list = pickPixels();
+    if (list.empty()) {
+      return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    const std::chrono::duration<float> interval(pickIntervalSeconds());
+    // Picks that never come back, as when nothing is ray traced, do not hold up later rounds for long.
+    if (now - m_lastPick < interval || (m_picksPending != 0 && now - m_lastPick < 10 * interval)) {
+      return;
+    }
+    m_picksPending = 0;
+    m_lastPick = now;
+    for (const std::string& pair : str::split(list, ';')) {
+      int x = 0;
+      int y = 0;
+      if (std::sscanf(pair.c_str(), " %d , %d", &x, &y) != 2) {
+        continue;
+      }
+      const Vector2i pixel { x, y };
+      ++m_picksPending;
+      m_device->getCommon()->metaDebugView().ObjectPicking.request(pixel, Vector2i { x + 1, y + 1 },
+        [this, pixel, frame = m_device->getCurrentFrameId()](std::vector<ObjectPickingValue>&& values, std::optional<XXH64_hash_t>) {
+          std::lock_guard lock(m_pickMutex);
+          m_pickResults.push_back({ pixel, values.empty() ? 0u : values[0], !values.empty(), frame });
+        });
+    }
+  }
+
   void InstanceManager::bindMaterial(RtInstance& instance, const RtSurfaceMaterial& material) {
     if (material.getType() == RtSurfaceMaterialType::Opaque) {
       instance.m_albedoOpacityTextureIndex = material.getOpaqueSurfaceMaterial().getAlbedoOpacityTextureIndex();
@@ -988,6 +1094,7 @@ namespace dxvk {
     currentInstance.surface.instanceWind = drawCall.getTransformData().instancesFromHost && instanceWind.has_value()
       ? std::make_shared<const PointInstancerWind>(*instanceWind)
       : nullptr;
+    currentInstance.m_placedMeshes = drawCall.placedMeshes;
 
     // setFrameLastUpdated() must be called first as it resets instance's state on a first call in a frame
     const bool isFirstUpdateThisFrame = currentInstance.setFrameLastUpdated(m_device->getCurrentFrameId());
@@ -1019,7 +1126,16 @@ namespace dxvk {
 
     // A frontend's translated alpha / legacy state when it handed one over, else derived from the draw with the
     // same functions the translator calls (rtx_fork_material_derivation.h).
-    const RtSurface::AlphaState alphaState = alphaOverride != nullptr ? *alphaOverride : calculateAlphaState(drawCall, *materialData);
+    RtSurface::AlphaState alphaState = alphaOverride != nullptr ? *alphaOverride : calculateAlphaState(drawCall, *materialData);
+    // A cutout of an opaque draw makes it alpha tested, with the cutout as its only opacity.
+    // RtSurface::gpuAlphaState keeps the surface opaque if the cutout is lost later.
+    const bool cutoutOpaque = alphaState.isFullyOpaque && drawCall.cutout != nullptr && drawCall.cutout->appliesTo(alphaState) &&
+      currentInstance.surface.texcoord1DwordOffset != 0 && currentInstance.surface.cutoutTermsDefined;
+    if (cutoutOpaque) {
+      alphaState.isFullyOpaque = false;
+      alphaState.isBlendingDisabled = true;
+      alphaState.alphaTestType = AlphaTestType::kAlways;
+    }
     const LegacySurfaceDesc legacySurface = legacyOverride != nullptr ? *legacyOverride
       : deriveLegacySurface(drawCall.getMaterialData(), drawCall.getTransformData());
     bool hasTransformChanged = false;
@@ -1056,7 +1172,9 @@ namespace dxvk {
 
         const XXH64_hash_t materialInstanceHash = materialData->getHash();
         currentInstance.m_materialDataHash = drawCall.getMaterialData().getHash();
-        currentInstance.surface.hasMaterialChanged = currentInstance.m_materialHash != kEmptyHash && currentInstance.m_materialHash != materialInstanceHash;
+        // A new picture the game renders changes what the surface shows, not the surface, so it keeps its history.
+        currentInstance.surface.hasMaterialChanged = currentInstance.m_materialHash != kEmptyHash &&
+          currentInstance.m_materialHash != materialInstanceHash && !drawCall.getMaterialData().showsRenderedPicture();
         currentInstance.m_materialHash = materialInstanceHash;
 
         if (currentInstance.surface.hasMaterialChanged) {
@@ -1078,8 +1196,20 @@ namespace dxvk {
         currentInstance.surface.texgenMode = legacySurface.texgenMode; // NOTE: Make it material data...
         currentInstance.surface.tFactor = legacySurface.tFactor;
         currentInstance.surface.alphaState = alphaState;
+        // SceneManager::onInstanceUpdated sets the mask's texture and sampler.
+        currentInstance.surface.cutoutOpaque = cutoutOpaque;
+        if (drawCall.cutout != nullptr) {
+          currentInstance.surface.cutoutChannel = drawCall.cutout->channel;
+          currentInstance.surface.cutoutNegate = drawCall.cutout->negate;
+        }
         currentInstance.surface.isAnimatedWater = currentInstance.testCategoryFlags(InstanceCategories::AnimatedWater);
+        currentInstance.surface.hasShaderLayers = drawCall.layers != nullptr;
         currentInstance.surface.associatedGeometryHash = drawCall.getHash(RtxOptions::geometryAssetHashRule());
+        if (drawCall.identityKey != 0) {
+          logIdentity(drawCall.identityKey, currentInstance.surface.associatedGeometryHash, drawCall.getMaterialData().getHash());
+        }
+        currentInstance.m_identityKey = drawCall.identityKey;
+        currentInstance.m_legacyMaterialHash = drawCall.getMaterialData().getHash();
         currentInstance.surface.isTextureFactorBlend = legacySurface.isTextureFactorBlend;
         currentInstance.surface.isVertexColorBakedLighting = legacySurface.isVertexColorBakedLighting;
         currentInstance.surface.isMotionBlurMaskOut = currentInstance.testCategoryFlags(InstanceCategories::IgnoreMotionBlur);
@@ -1092,6 +1222,7 @@ namespace dxvk {
           currentInstance.m_materialType == MaterialDataType::RayPortal || currentInstance.surface.spriteSheetEmissiveOnly;
 
         currentInstance.surface.blendModeState = drawCall.getMaterialData().blendMode;
+        currentInstance.surface.isAdditiveBlend = deriveAdditiveBlend(alphaState, currentInstance.surface.blendModeState, *materialData);
 
         materialData->getSpriteSheetData(currentInstance.surface.spriteSheetRows, currentInstance.surface.spriteSheetCols, currentInstance.surface.spriteSheetFPS);
         currentInstance.m_isAnimated = currentInstance.surface.spriteSheetFPS != 0 || currentInstance.surface.isTextureScrolling();
@@ -1126,7 +1257,14 @@ namespace dxvk {
             }
             tmpMaterialData.getOpaqueMaterialData().setEnableEmission(true);
             tmpMaterialData.getOpaqueMaterialData().setEmissiveIntensity(overrideIntensity);
-            tmpMaterialData.getOpaqueMaterialData().setEmissiveColorTexture(tmpMaterialData.getOpaqueMaterialData().getAlbedoOpacityTexture());
+            // A draw whose shader tints its texture brings the tinted one (D3D9Rtx::applyAddedColour).
+            // A replacement of its material does not hold that one.
+            const LegacyMaterialData& legacyMaterial = drawCall.getMaterialData();
+            const bool tinted = legacyMaterial.hasShaderEmission && legacyMaterial.emissiveTexture.isValid() &&
+              tmpMaterialData.getOpaqueMaterialData().getEmissiveColorTexture().getUniqueKey() == legacyMaterial.emissiveTexture.getUniqueKey();
+            if (!tinted) {
+              tmpMaterialData.getOpaqueMaterialData().setEmissiveColorTexture(tmpMaterialData.getOpaqueMaterialData().getAlbedoOpacityTexture());
+            }
           }
 
           currentInstance.m_isSubsurface = materialData->getOpaqueMaterialData().getSubsurfaceDiffusionProfile();
@@ -1260,22 +1398,18 @@ namespace dxvk {
 #endif
     }
 
+    // Every draw sorts the surface anew, since a game can draw the same geometry layered in one frame and solid in the next.
+    const bool usesRaytracedRenderTarget = currentInstance.isOpaque() && drawCall.isUsingRaytracedRenderTarget;
+    const bool wasUnorderedThisFrame = !isFirstUpdateThisFrame && currentInstance.m_isUnordered;
+    currentInstance.m_isUnordered = !usesRaytracedRenderTarget && currentInstance.surface.isUnordered(currentInstance.m_isPlayerModel);
+
     // Update the geometry and instance flags
-    if (currentInstance.isOpaque() && drawCall.isUsingRaytracedRenderTarget) {
+    if (usesRaytracedRenderTarget) {
       // render target texture - need this to be in the opaque pass, even if alphaState.isFullyOpaque is false.
       currentInstance.m_geometryFlags = VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR;
-    } else if (
-      (!currentInstance.surface.alphaState.isFullyOpaque && currentInstance.surface.alphaState.isParticle) ||
-      (currentInstance.surface.alphaState.isDecal) ||
-      // Note: include alpha blended geometry on the player model into the unordered TLAS. This is hacky as there might be
-      // suitable geometry outside of the player model, but we don't have a way to distinguish it from alpha blended geometry
-      // that should be alpha tested instead, like some metallic stairs in Portal -- those should be resolved normally.
-      (!currentInstance.surface.alphaState.isFullyOpaque && !currentInstance.surface.alphaState.isBlendingDisabled && currentInstance.m_isPlayerModel) ||
-      currentInstance.surface.alphaState.emissiveBlend
-    ) {
+    } else if (currentInstance.m_isUnordered) {
       // Alpha-blended and emissive particles go to the separate "unordered" TLAS as non-opaque geometry
       currentInstance.m_geometryFlags = VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR;
-      currentInstance.m_isUnordered = true;
       // Unordered resolve only accumulates via any-hits and ignores opaque hits, therefore force 
       // the opaque hits resolve via OMMs to be turned into any-hits.
       // Note: this has unexpected effect even with OMM off and results in minor visual changes in Portal MF A DLSS test
@@ -1312,7 +1446,9 @@ namespace dxvk {
 
     // Update mask
     {
-      uint mask = isFirstUpdateThisFrame ? 0 : currentInstance.m_vkInstance.mask;
+      // The ordered and the unordered TLAS give the same mask bits different meanings, so bits of the other one are dropped.
+      const bool keepsMask = !isFirstUpdateThisFrame && wasUnorderedThisFrame == currentInstance.m_isUnordered;
+      uint mask = keepsMask ? currentInstance.m_vkInstance.mask : 0;
 
       if (currentInstance.m_isPlayerModel && drawCall.cameraType != CameraType::ViewModel) {
         mask |= OBJECT_MASK_PLAYER_MODEL;
@@ -1592,6 +1728,7 @@ namespace dxvk {
                                                  const RayPortalManager& rayPortalManager) {
     ScopedGpuProfileZone(ctx, "ViewModel");
     m_viewModelDistanceScale = 1.0f;
+    m_hasSeeThroughViewModelLayers = false;
 
     auto cleanupAllPersistentViewModelInstances = [this]() {
       for (auto& [ref, inst] : m_persistentViewModelInstances) {
@@ -1675,7 +1812,10 @@ namespace dxvk {
       candidateInstance->setCustomIndexBit(CUSTOM_INDEX_IS_VIEW_MODEL, true);
 
       activeViewModelReferences.insert(candidateInstance);
-      viewModelInstances.push_back(createViewModelInstance(ctx, *candidateInstance, perspectiveCorrection, prevPerspectiveCorrection));
+      const RtInstance* viewModelInstance = viewModelInstances.emplace_back(
+        createViewModelInstance(ctx, *candidateInstance, perspectiveCorrection, prevPerspectiveCorrection));
+      m_hasSeeThroughViewModelLayers |=
+        !viewModelInstance->usesUnorderedApproximations() && !viewModelInstance->surface.alphaState.isFullyOpaque;
     }
 
     // Mark persistent view model instances whose references have disappeared for GC.

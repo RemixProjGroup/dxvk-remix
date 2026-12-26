@@ -32,21 +32,27 @@ namespace dxvk {
 
   // NV-DXVK start: vertex shader data capture implementation
   // NOTE: Padding exists to ensure we get vectorized loads for these attributes
+  // cutoutTerms and cutoutCoordinates are written only by a device with rtx.worldSpaceCapture.opacitySamplers or shaderLayers
+  // set, and are padding otherwise. cutoutTerms holds the cutout's bias and gate as two half floats, see
+  // documentation/WorldSpaceShaderCapture.md, "Texture cutouts". cutoutCoordinates holds eight weights instead when the
+  // draw selects them (D3D9RtxVertexCaptureData::weightSelector).
   struct CapturedVertex {
     Vector3 position;
-    uint32_t pad0;
+    uint32_t cutoutTerms;
     Vector2 texcoord0;
-    uint32_t pad1;
-    uint32_t pad2;
+    Vector2 cutoutCoordinates;
     Vector3 normal0;
     uint32_t color0;
   };
+  static_assert(sizeof(CapturedVertex) == 48, "The captured vertex keeps its size with the cutout fields.");
 
   enum class CapturedVertexMembers {
     Position = 0,
     Texcoord0,
     Normal0,
     Color0,
+    CutoutTerms,
+    CutoutCoordinates,
 
     MemberCount
   };
@@ -65,7 +71,51 @@ namespace dxvk {
     uint32_t worldSpace = 0;
     uint32_t texcoordSelector = 0;
     uint32_t unlitVertexColor = 0;
+    // Read only by a device with rtx.worldSpaceCapture.opacitySamplers or shaderLayers set. The selector picks the texcoord
+    // outputs (D3D9Rtx::cutoutSelector), and the terms are bias = (biasScale * value + biasConstant) / fade, and gate
+    // without the fade. A layered draw without a cutout selects only coordinates (D3D9Rtx::captureSecondSelector).
+    uint32_t cutoutSelector = 0;
+    float cutoutBiasScale = 0.f;
+    float cutoutBiasConstant = 0.f;
+    float cutoutGateScale = 0.f;
+    float cutoutGateConstant = -1.f;
+    // The two vertex shader outputs whose four components each are written into cutoutCoordinates as 8-bit numbers, as a
+    // VertexColorSource in bits 0 to 7 and one in bits 8 to 15, or 0. See documentation/ShaderLayers.md, "Paints mixed by
+    // vertex weights".
+    uint32_t weightSelector = 0;
+    // Read only by a device with rtx.worldSpaceCapture.enable. The vertex count of one instance of an instanced draw,
+    // so each instance writes its own captured vertices. Zero when the draw is not captured per instance.
+    uint32_t instanceStride = 0;
+    // Read only by a device with rtx.worldSpaceCapture.enable, and only in the world-space replay (worldSpace set).
+    // The clip w the replay's scaled transform gives every vertex it places, or 0 when the draw is not tagged. A vertex
+    // whose w differs came from a value the shader did not compute with the transform, such as a fixed clip position
+    // that hides it, and its captured position is written as kHiddenVertexMarker. See
+    // documentation/WorldSpaceShaderCapture.md, "Vertices a shader hides".
+    float hiddenTagW = 0.f;
+    // Read only by a device with rtx.worldSpaceCapture.enable. Which vertex shader outputs the captured vertex color
+    // takes its color (bits 0 to 7) and its alpha (bits 8 to 15) from, as a VertexColorSource, and what its alpha is
+    // multiplied by. Bits 16 to 23 name an output whose component in bits 24 and 25 multiplies the alpha too, or are 0.
+    uint32_t colorSelector = 0;
+    float colorAlphaScale = 1.f;
+    // Read only by a device with rtx.worldSpaceCapture.enable. A replayed vertex below this height is hidden. The axis is
+    // 2 for y, 3 for z and 0 for no limit (d3d9_water_walls.h).
+    uint32_t floorAxis = 0;
+    float floorHeight = 0.f;
+    // Read only by a device with rtx.worldSpaceCapture.enable. A colour the captured vertex colour is mixed toward: half
+    // of its red, green and blue in bits 0 to 23. Bit 26 turns it on, and bits 24 and 25 name the component of the vertex
+    // colour that weighs it. The captured colour is then mix(0.5, half the tint, weight). See
+    // documentation/WorldSpaceShaderCapture.md, "Colours the vertices mix in".
+    uint32_t colorTint = 0;
   };
+
+  // The values of the outputs in D3D9RtxVertexCaptureData::colorSelector. FirstTexcoord + n is the output TEXCOORDn and
+  // FirstColor + n is COLORn.
+  namespace VertexColorSource {
+    constexpr uint32_t Color0 = 0;
+    constexpr uint32_t FirstTexcoord = 1;
+    constexpr uint32_t FirstColor = 17;
+    constexpr uint32_t One = 255;
+  }
 
   enum class D3D9RtxVertexCaptureMembers {
     NormalTransform = 0,
@@ -79,6 +129,19 @@ namespace dxvk {
     WorldSpace,
     TexcoordSelector,
     UnlitVertexColor,
+    CutoutSelector,
+    CutoutBiasScale,
+    CutoutBiasConstant,
+    CutoutGateScale,
+    CutoutGateConstant,
+    WeightSelector,
+    InstanceStride,
+    HiddenTagW,
+    ColorSelector,
+    ColorAlphaScale,
+    FloorAxis,
+    FloorHeight,
+    ColorTint,
 
     MemberCount
   };

@@ -222,7 +222,8 @@ jobs:
       # +20 % or +2 s per pipeline and +10 % or +2 s in total, whichever is larger (see the shader-compile-time skill).
       # A change to a constant buffer that every shader includes changes over 600 .spv files, about a day of lavapipe
       # compiles, so only new code is measured, the most grown shader of each family first, until the time limit.
-      MEASURE_ARGS: --budget-seconds 0 --time-limit-minutes 45 --jobs 2
+      # One pair at a time: a single lavapipe compile can take 7 GB, and the runner has 16 GB.
+      MEASURE_ARGS: --budget-seconds 0 --time-limit-minutes 45 --jobs 1
     steps:
     - uses: actions/checkout@v7
       with:

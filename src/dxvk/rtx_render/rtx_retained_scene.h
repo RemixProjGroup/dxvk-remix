@@ -83,6 +83,8 @@ namespace dxvk {
     // entry's resolved material, replaced with a rebuild of the entry. Both are kept in the description.
     void setTextureTransform(uint64_t handle, const Matrix4& textureTransform, TexGenMode texgenMode);
     void setResolvedMaterial(uint64_t handle, std::shared_ptr<const MaterialData> material);
+    // The entry's layered albedo, replaced with a rebuild of the entry. Null takes it away.
+    void setLayers(uint64_t handle, std::shared_ptr<const LayeredSurfaceDesc> layers);
     // A second draw of the entry's object in one frame, which the per-draw D3D9 path merges into the first draw's instance
     // (InstanceManager::mergeInstanceHeuristics). Each build updates the entry's instances with it after the entry's own
     // draw, as the per-draw path's second update in the frame does. It is kept through re-descriptions until cleared.
@@ -130,6 +132,8 @@ namespace dxvk {
       // Rebuilds from a new topology of geometry whose draw did not jump, which keep their history
       // (SceneManager::inheritPreviousPositions from the new positions).
       uint32_t topologyRebuilds = 0;
+      // Updates whose vertices belong to other objects than the last ones (DrawCallState::otherVertices).
+      uint32_t otherVertices = 0;
     };
     HistoryStats takeHistoryStats() {
       const HistoryStats stats = m_history;
@@ -180,8 +184,8 @@ namespace dxvk {
     struct GeomKey {
       uintptr_t mesh = 0;
       uint32_t submesh = 0;
-      XXH64_hash_t material = 0;  // share key for material-override instances, else the material hash
-      uint64_t owner = 0;         // skinned: the entry's handle (its pose is its own geometry), else 0
+      XXH64_hash_t material = 0;  // share key for material-override instances, else the material hash. 0 with an owner.
+      uint64_t owner = 0;         // skinned or deforming: the entry's handle (its pose is its own geometry), else 0
       bool operator==(const GeomKey& o) const {
         return mesh == o.mesh && submesh == o.submesh && material == o.material && owner == o.owner;
       }
@@ -222,6 +226,7 @@ namespace dxvk {
       bool built = false;          // direct: instances exist
       bool hiddenApplied = false;  // direct: instances hidden from the TLAS (rtx.retainedHiddenPolicy 2)
       bool queued = false;         // in m_pending
+      bool layersChanged = false;  // setLayers since the last build
       bool frontend = false;       // described with ExternalDrawState::frontendResolved (frontendEntryCount)
       ExternalDrawState desc;      // host description; desc.drawCall's objectToWorld is the absolute transform
       std::vector<Submesh> subs;
@@ -306,7 +311,7 @@ namespace dxvk {
     Vector3 m_origin { 0.f, 0.f, 0.f };
     uint32_t m_hiddenPolicy = ~0u;
     uint64_t m_assetGlobalEpoch = ~0ull;
-    uint64_t m_optionGeneration = 0;      // g_rtxOptionResolveGeneration last seen
+    uint64_t m_optionGeneration = 0;      // g_rtxSceneOptionResolveGeneration last seen
     bool m_categoryRecheckDue = false;    // an option changed, so API entries re-resolve their categories
     uint32_t m_lastCategoryRecheck = 0;
     uint32_t m_moved = 0;
@@ -322,6 +327,8 @@ namespace dxvk {
     std::unordered_multimap<uint64_t, uint64_t> m_assetUsers;   // API mesh / material handle -> direct entry handle
 
     Matrix4 rebase(const Matrix4& absolute) const;
+    // Where submesh i of a description goes. objectToWorld is the description's transform, rebased.
+    Matrix4 submeshTransform(const ExternalDrawState& desc, size_t i, const Matrix4& objectToWorld) const;
     Entry& entryFor(uint64_t handle);
     void queueBuild(Entry& entry);
     void build(const Rc<DxvkContext>& ctx, Entry& entry, FrameStats& stats);
@@ -351,6 +358,9 @@ namespace dxvk {
     // continue its last draw (the jump test) is rebuilt without previous positions, and jumped is set, so the caller
     // drops the instance's previous transform as well.
     Geometry* acquireGeometry(const Rc<DxvkContext>& ctx, const GeomKey& key, const SceneDraw& drawCall, bool* jumped = nullptr);
+    // A BLAS holds whether its triangles are opaque, so geometry that outlives a change of its material is built again
+    // when the instance's new material differs in that.
+    void rebuildForOpacity(BlasEntry& blas, const RtInstance& instance);
     void releaseGeometry(Geometry* geometry);
     // Smooth normals and skinning after the geometry was built or its vertices / pose updated (result: build/update).
     void finishGeometry(const Rc<DxvkContext>& ctx, const SceneDraw& drawCall, BlasEntry& blas, bool rebuilt);

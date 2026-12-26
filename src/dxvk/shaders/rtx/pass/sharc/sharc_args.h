@@ -77,10 +77,9 @@ struct SharcArgs {
   // The update schedule of performance mode (sharc_update_tile.slangh): one of this many blocks of update tiles
   // updates per frame. It is 1 while the mode is off, which updates every tile every frame.
   uint updateInterval;
-  // Nonzero when an update tile takes its source pixel among the pixels sparse rendering shaded this frame.
-  uint updatePicksActivePixel;
   uint pad0;
   uint pad1;
+  uint pad2;
 };
 
 #ifdef __cplusplus

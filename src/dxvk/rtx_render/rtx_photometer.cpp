@@ -164,11 +164,21 @@ namespace dxvk {
     RemixGui::DragFloat("Effect glow display level", &HostCalibration::emissiveBlendDisplayLevelObject(), 0.01f, 0.0f, 16.0f, "%.2f");
     RemixGui::SetTooltipToLastRow("rtx.hostCalibration.emissiveBlendDisplayLevel: the exposed level of such an effect "
                                   "at emissive intensity 1.");
+    RemixGui::Checkbox("Effects keep their shading", &HostCalibration::emissiveBlendsKeepShadingObject());
+    RemixGui::SetTooltipToLastRow("rtx.hostCalibration.emissiveBlendsKeepShading: the level above is that of a white, opaque "
+                                  "part of an effect, and fainter parts stay below it, instead of all being cut off at it.");
+    RemixGui::Checkbox("Effects are as bright by day", &HostCalibration::emissiveBlendsFollowExposureObject());
+    RemixGui::SetTooltipToLastRow("rtx.hostCalibration.emissiveBlendsFollowExposure: in daylight such effects are brightened "
+                                  "to the level above, so a fire looks the same by day as at night. Needs the option above.");
+    RemixGui::DragFloat("Seen glow display level", &HostCalibration::seenEmissiveDisplayLevelObject(), 0.001f, 0.0f, 16.0f, "%.4f");
+    RemixGui::SetTooltipToLastRow("rtx.hostCalibration.seenEmissiveDisplayLevel: how bright solid glowing surfaces (lit "
+                                  "signs, lamps, screens) look to the camera at most, at emissive intensity 1. The light "
+                                  "they cast stays the same. 0 = off.");
     RemixGui::Checkbox("First-person glow relative to exposure", &HostCalibration::exposureRelativeViewModelEmissiveObject());
     RemixGui::SetTooltipToLastRow("rtx.hostCalibration.exposureRelativeViewModelEmissive: glowing parts of the view model "
                                   "(weapon lights, a wrist screen) look the same on screen at any exposure, so auto "
                                   "exposure in a dark place does not wash them out.");
-    RemixGui::DragFloat("First-person glow reference exposure", &HostCalibration::viewModelEmissiveReferenceExposureObject(), 0.01f, 0.01f, 64.0f, "%.2f");
+    RemixGui::DragFloat("First-person glow reference exposure", &HostCalibration::viewModelEmissiveReferenceExposureObject(), 0.01f, 0.01f, 1024.0f, "%.2f");
     RemixGui::SetTooltipToLastRow("rtx.hostCalibration.viewModelEmissiveReferenceExposure: the exposure at which they "
                                   "glow at their authored level. Higher = brighter.");
   }

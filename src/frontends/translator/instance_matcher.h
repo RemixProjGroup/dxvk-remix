@@ -30,6 +30,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "../../util/util_fast_cache.h"
 #include "../../util/util_vector.h"
 #include "../../util/xxHash/xxhash.h"
 
@@ -48,6 +49,11 @@ namespace dxvk {
         // A slot whose last material differs is taken only when it was drawn in the previous frame and is this close:
         // the same object, whose material the game changed.
         float otherMaterialDistanceSqr = 0.f;
+        // rtx.uniqueObjectDistance, squared: no slot farther than this is taken.
+        float uniqueDistanceSqr = std::numeric_limits<float>::infinity();
+        // A slot whose object stood still between its last two draws is not taken farther than this from its place, so
+        // another copy of the object that comes into view does not take it before the object is drawn.
+        float reach = std::numeric_limits<float>::infinity();
         // A slot farther than this is another object that left its place, and is not taken.
         float maxDistanceSqr = std::numeric_limits<float>::infinity();
         // The draw is identified by what it draws (DrawInputs::coarseKey), so look-alike objects share its key. A slot
@@ -67,7 +73,8 @@ namespace dxvk {
         bool predict = false;
         // Out: how the slot was found.
         enum class Tier : uint8_t {
-          Occurrence,    // near the occurrence index, or a new slot
+          Occurrence,    // the nearest position, or a new slot
+          Place,         // the same position, for a draw without a content
           ContentExact,  // the same content at the same position
           ContentNear,   // the same content, the nearest position
         } tier = Tier::Occurrence;
@@ -79,12 +86,21 @@ namespace dxvk {
         uint32_t materialRejects = 0;
         // Out: the stale candidates skipped for another content signature (shapeFirst).
         uint32_t shapeRejects = 0;
+        // For a log: a draw that takes no known slot reports the slot of its key nearest to it.
+        bool explain = false;
+        // Out, with explain: the known slots of the key, and of the nearest one its distance, the frames since its last
+        // draw (0 = another draw of this frame took it) and whether its object stood still.
+        uint32_t knownSlots = 0;
+        float nearestDistance = std::numeric_limits<float>::infinity();
+        uint32_t nearestAge = 0;
+        bool nearestStill = false;
       };
 
       // The object of this draw: a slot of its key, told apart from the other draws of the key by position. Draws of one
       // key can change order between frames, so each takes the free slot whose last position is nearest to its own and
-      // within rtx.uniqueObjectDistance, searched near its occurrence index. A slot of the draw's material ranks above
-      // every slot of another material, and the query limits stale slots and slots of another material. Equal
+      // within rtx.uniqueObjectDistance, searched near its occurrence index first. A draw exactly where a slot of its
+      // signature and material was last drawn takes that slot, wherever its occurrence index is. A slot of the draw's
+      // material ranks above every slot of another material, and the query limits stale slots and slots of another material. Equal
       // distances prefer the slot with the same content signature, then the occurrence order. With Query::shapeFirst,
       // the content signature ranks above the distance. A draw without a candidate takes a slot no known object holds, so it never inherits the history of another object.
       // A draw with Query::content takes a slot of the same content first. Of several slots with the same content at the
@@ -108,8 +124,10 @@ namespace dxvk {
         Vector3 velocity;           // the move between its last two draws in consecutive frames (zero otherwise)
         XXH64_hash_t signature = 0;
         XXH64_hash_t material = 0;  // the material identity of its last prepared draw (0 = not known)
+        bool still = false;         // its object did not move between its last two draws in consecutive frames
         uint32_t lastFrame = 0;     // the slot is taken in this frame when lastFrame equals it
-        // The content lists the slot is in (0 = none): by key, content and signature, and by those and the position.
+        // The lists the slot is in (0 = none): by key, content and signature when it has a content, and by those and the
+        // position.
         XXH64_hash_t contentGroup = 0;
         XXH64_hash_t exactKey = 0;
         bool valid = false;
@@ -118,23 +136,27 @@ namespace dxvk {
       // Searching the slots of one content for the nearest costs one step per slot, so a content with more slots than
       // this is matched by occurrence instead.
       static constexpr size_t kContentNearLimit = 256;
+      // A draw is compared with the slots this near to its occurrence index first. Without a match there, it is compared with
+      // every slot of its key, unless the key has more than kSearchLimit.
+      static constexpr uint32_t kWindow = 32;
+      static constexpr uint32_t kSearchLimit = 256;
 
       // Takes slot out of list key of lists.
-      static void unlist(std::unordered_map<XXH64_hash_t, std::vector<uint32_t>>& lists, XXH64_hash_t key, uint32_t slot);
+      static void unlist(fast_unordered_map<std::vector<uint32_t>>& lists, XXH64_hash_t key, uint32_t slot);
 
       // Per key, the last draw of each slot. Slots outlive frames without a draw, so an object that was culled for a
       // while finds its own slot again.
-      std::unordered_map<XXH64_hash_t, std::vector<PositionSlot>> m_slots;
+      fast_unordered_map<std::vector<PositionSlot>> m_slots;
       // This frame, per key: no free slot is below the cursor.
-      std::unordered_map<XXH64_hash_t, uint32_t> m_slotCursors;
+      fast_frame_table<uint32_t> m_slotCursors;
       // This frame, per key: the draws so far.
-      std::unordered_map<XXH64_hash_t, uint32_t> m_occurrence;
-      // The valid slots whose last draw had a content (Query::content), by key, content and signature, and by those and
-      // the exact position, each in the order the slots joined it.
-      std::unordered_map<XXH64_hash_t, std::vector<uint32_t>> m_contentSlots;
-      std::unordered_map<XXH64_hash_t, std::vector<uint32_t>> m_exactSlots;
-      // This frame, per content and exact position: the draws so far.
-      std::unordered_map<XXH64_hash_t, uint32_t> m_exactOccurrence;
+      fast_frame_table<uint32_t> m_occurrence;
+      // The valid slots, each list in the order the slots joined it: those whose last draw had a content (Query::content) by
+      // key, content and signature, and all of them by those and the exact position.
+      fast_unordered_map<std::vector<uint32_t>> m_contentSlots;
+      fast_unordered_map<std::vector<uint32_t>> m_exactSlots;
+      // This frame, per exact position list: the draws so far.
+      fast_frame_table<uint32_t> m_exactOccurrence;
     };
 
   } // namespace translator

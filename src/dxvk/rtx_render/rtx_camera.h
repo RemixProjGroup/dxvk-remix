@@ -31,6 +31,8 @@
 #include "../util/util_matrix.h"
 
 #include <atomic>
+#include <chrono>
+#include <cstring>
 
 namespace dxvk
 {
@@ -71,6 +73,23 @@ namespace dxvk
 
   // Returns a 2D <-0.5, 0.5> Halton jitter sample 
   Vector2 calculateHaltonJitter(uint32_t currentFrame, uint32_t jitterSequenceLength);
+
+  // MathLib's float4x4 is 16-byte aligned and its code uses aligned SSE loads and stores, while a
+  // Matrix4 is only 4-byte aligned. Reinterpreting a Matrix4 as a float4x4 faults whenever the
+  // compiler places the Matrix4 at an address that is not a multiple of 16. Copy into a real float4x4
+  // instead.
+  inline float4x4 toFloat4x4(const Matrix4& m) {
+    static_assert(sizeof(float4x4) == sizeof(Matrix4));
+    float4x4 out;
+    std::memcpy(&out, &m, sizeof(out));
+    return out;
+  }
+
+  inline Matrix4 fromFloat4x4(const float4x4& m) {
+    Matrix4 out;
+    std::memcpy(&out, &m, sizeof(out));
+    return out;
+  }
 
   class RtFrustum final : public cFrustum
   {

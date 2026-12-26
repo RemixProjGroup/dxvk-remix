@@ -1,4 +1,9 @@
+#pragma once
+
+#include <cstddef>
+#include <functional>
 #include <map>
+#include <utility>
 
 namespace dxvk {
   template<typename T>
@@ -43,7 +48,7 @@ namespace dxvk {
       }
 
       // No exact match, invalidate all overlapping ranges
-      invalidate(currentRange.start, currentRange.end);
+      invalidate(start, size);
 
       // If we didn't find a usable cached result, compute and store the result
       T result = std::invoke(func, start, size);

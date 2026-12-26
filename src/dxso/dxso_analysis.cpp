@@ -1,8 +1,11 @@
 #include "dxso_analysis.h"
 
+#include <cmath>
+
 namespace dxvk {
 
-  DxsoBaseColor analyzeBaseColor(const DxsoProgramInfo& info, DxsoCodeIter iter, bool separateLighting) {
+  DxsoBaseColor analyzeBaseColor(const DxsoProgramInfo& info, DxsoCodeIter iter, bool separateLighting,
+                                 DxsoSamplerTexcoords* pSamplerTexcoords) {
     if (info.type() != DxsoProgramType::PixelShader || info.majorVersion() < 2 || info.majorVersion() > 3) {
       return {};
     }
@@ -35,10 +38,25 @@ namespace dxvk {
     std::array<std::array<Coord, 4>, DxsoMaxTempRegs> coordinates = {};
     std::array<std::array<Coord, 2>, 16> samplerCoords = {};
     std::array<bool, 16> sampled = {};
+    // For a sampler read at a second coordinate: that coordinate, and the one a lrp of the two reads takes first.
+    std::array<std::array<Coord, 2>, 16> secondCoords = {};
+    std::array<std::array<Coord, 2>, 16> blendedCoords = {};
+    std::array<bool, 16> blended = {};
+    std::array<bool, 16> ambiguous = {};
+    // The sampler and coordinate a temporary register's value was read with, -1 for any other value.
+    struct Read { int sampler = -1; std::array<Coord, 2> uv; };
+    std::array<Read, DxsoMaxTempRegs> reads = {};
+    const auto sameCoords = [](const std::array<Coord, 2>& a, const std::array<Coord, 2>& b) {
+      return a[0].index == b[0].index && a[1].index == b[1].index && a[0].component == b[0].component && a[1].component == b[1].component;
+    };
     const auto readCoord = [&](const DxsoRegister& reg, uint32_t lane) {
       if (reg.hasRelative || reg.modifier != DxsoRegModifier::None) { return Coord {}; }
       if (reg.id.type == DxsoRegisterType::Input && reg.id.num < texcoords.size()) {
         return Coord { texcoords[reg.id.num], reg.swizzle[lane] };
+      }
+      // Pixel shader 2.x reads texture coordinate n from register tn.
+      if (info.majorVersion() < 3 && reg.id.type == DxsoRegisterType::Texture && reg.id.num < 8) {
+        return Coord { int(reg.id.num), reg.swizzle[lane] };
       }
       if (reg.id.type == DxsoRegisterType::Temp && reg.id.num < coordinates.size()) {
         return coordinates[reg.id.num][reg.swizzle[lane]];
@@ -150,10 +168,28 @@ namespace dxvk {
         sample = int(ctx.src[1].id.num);
         const std::array<Coord, 2> uv = { readCoord(ctx.src[0], 0), readCoord(ctx.src[0], 1) };
         if (!sampled[sample]) { samplerCoords[sample] = uv; sampled[sample] = true; }
-        else if (samplerCoords[sample][0].index != uv[0].index || samplerCoords[sample][1].index != uv[1].index ||
-                 samplerCoords[sample][0].component != uv[0].component || samplerCoords[sample][1].component != uv[1].component) {
-          samplerCoords[sample] = {};
+        else if (!sameCoords(samplerCoords[sample], uv)) {
+          ambiguous[sample] = ambiguous[sample] || (secondCoords[sample][0].index >= 0 && !sameCoords(secondCoords[sample], uv)) ||
+                              uv[0].index < 0;
+          secondCoords[sample] = uv;
         }
+        if (ctx.dst.id.type == DxsoRegisterType::Temp) { reads[ctx.dst.id.num] = { sample, uv }; }
+      } else {
+        const DxsoRegisterType weight = ctx.src[0].id.type;
+        const bool interpolated = weight == DxsoRegisterType::Input || (info.majorVersion() < 3 && weight == DxsoRegisterType::Texture);
+        if (op == DxsoOpcode::Lrp && interpolated && !ctx.src[1].hasRelative && !ctx.src[2].hasRelative &&
+            ctx.src[1].id.type == DxsoRegisterType::Temp && ctx.src[1].id.num < reads.size() &&
+            ctx.src[2].id.type == DxsoRegisterType::Temp && ctx.src[2].id.num < reads.size()) {
+          const Read& first = reads[ctx.src[1].id.num];
+          const Read& second = reads[ctx.src[2].id.num];
+          if (first.sampler >= 0 && first.sampler == second.sampler && !sameCoords(first.uv, second.uv)) {
+            auto& taken = blendedCoords[first.sampler];
+            ambiguous[first.sampler] = ambiguous[first.sampler] || (blended[first.sampler] && !sameCoords(taken, first.uv));
+            taken = first.uv;
+            blended[first.sampler] = true;
+          }
+        }
+        if (ctx.dst.id.type == DxsoRegisterType::Temp) { reads[ctx.dst.id.num] = {}; }
       }
       for (uint32_t lane = 0; lane < 4; ++lane) {
         if (!ctx.dst.mask[lane]) {
@@ -218,6 +254,21 @@ namespace dxvk {
       *pDestination = next;
       if (ctx.dst.id.type == DxsoRegisterType::Temp) { coordinates[ctx.dst.id.num] = nextCoord; }
     }
+    for (uint32_t sampler = 0; sampler < samplerCoords.size(); ++sampler) {
+      if (ambiguous[sampler] || (secondCoords[sampler][0].index >= 0 && !blended[sampler])) {
+        samplerCoords[sampler] = {};
+      } else if (blended[sampler]) {
+        samplerCoords[sampler] = blendedCoords[sampler];
+      }
+    }
+    if (pSamplerTexcoords != nullptr) {
+      for (uint32_t sampler = 0; sampler < samplerCoords.size(); ++sampler) {
+        const auto& uv = samplerCoords[sampler];
+        if (sampled[sampler] && uv[0].index >= 0 && uv[0].index == uv[1].index && uv[0].component < 4 && uv[1].component < 4) {
+          (*pSamplerTexcoords)[sampler] = { uv[0].index, uv[0].component | (uv[1].component << 2) };
+        }
+      }
+    }
     // A clean textured primary output is the material.
     // Secondary targets only supply an unlit material when the primary output contains lighting, because G-buffer
     // passes also write uniform data such as light directions to them.
@@ -250,17 +301,184 @@ namespace dxvk {
     return {};
   }
 
+  namespace {
+    // A value known as scale times one channel of one texel plus bias. A literal has the scale 0 and no texel.
+    struct Affine {
+      bool known = false;
+      uint32_t texel = 0;
+      float scale = 0.f;
+      float bias = 0.f;
+
+      // Whether the texel's range of 0 to 1 is centred on 0, as a normal map is unpacked. Shaders write this in many ways,
+      // such as 2x - 1, or x - 0.5 and then a sum with itself. Some move the centre by half a step of 8 bits.
+      bool centred() const {
+        constexpr float kStep = 1.f / 255.f;
+        return known && scale != 0.f && std::abs(bias + 0.5f * scale) <= kStep * std::abs(scale);
+      }
+    };
+
+    Affine affineSum(const Affine& a, const Affine& b) {
+      const bool oneTexel = a.texel == b.texel || a.texel == 0 || b.texel == 0;
+      return a.known && b.known && oneTexel ? Affine { true, a.texel != 0 ? a.texel : b.texel, a.scale + b.scale, a.bias + b.bias } : Affine {};
+    }
+
+    Affine affineProduct(const Affine& a, const Affine& b) {
+      const Affine& factor = a.texel == 0 ? a : b;
+      const Affine& other = a.texel == 0 ? b : a;
+      return a.known && b.known && factor.texel == 0 ? Affine { true, other.texel, other.scale * factor.bias, other.bias * factor.bias } : Affine {};
+    }
+
+    // A mix of two texels with the same scale and bias, such as two levels of detail of one map, is a texel too.
+    Affine affineMix(const Affine& a, const Affine& b, uint32_t& lastTexel) {
+      if (!a.known || !b.known || a.scale == 0.f || a.scale != b.scale || a.bias != b.bias) { return Affine {}; }
+      return Affine { true, a.texel == b.texel ? a.texel : ++lastTexel, a.scale, a.bias };
+    }
+
+    // The channels of the 16 samplers' texels are 1 to 64, and mixes of texels count on from there.
+    constexpr uint32_t kTexels = 64;
+
+    // The roles from the shader's evaluated values, which also cover branches, short loops and every kind of texture
+    // read. A texture is a normal map when its values, centred on zero, go into a dot product and none of its channels
+    // reaches the colour otherwise.
+    DxsoSamplerRoles rolesFromMath(const DxsoShaderMath& math) {
+      if (!math.supported) { return {}; }
+      struct Value {
+        uint32_t sampled = 0;
+        uint32_t signedSample = 0;
+        uint32_t normal = 0;
+        // The channels that reach the value as colour, four bits per sampler.
+        uint64_t color = 0;
+        Affine affine;
+      };
+      std::vector<Value> values(math.nodes.size());
+      std::vector<const DxsoMathDot*> dots(math.nodes.size(), nullptr);
+      for (const DxsoMathDot& dot : math.dots) {
+        if (dot.result != 0) { dots[dot.result] = &dot; }
+      }
+      const auto merge = [&](Value& to, uint32_t from) {
+        to.sampled |= values[from].sampled;
+        to.signedSample |= values[from].signedSample;
+        to.normal |= values[from].normal;
+        to.color |= values[from].color;
+      };
+      uint32_t lastTexel = kTexels;
+      for (uint32_t id = 1; id < math.nodes.size(); ++id) {
+        const DxsoMathNode& node = math.nodes[id];
+        Value value;
+        if (const DxsoMathDot* pDot = dots[id]) {
+          for (uint32_t axis = 0; axis < 3; ++axis) {
+            merge(value, pDot->a[axis]);
+            merge(value, pDot->b[axis]);
+          }
+          value.normal |= value.signedSample;
+          value.color = 0;
+          values[id] = value;
+          continue;
+        }
+        const Affine negative { true, 0, 0.f, -1.f };
+        const auto affine = [&](uint32_t arg) { return values[node.args[arg]].affine; };
+        switch (node.op) {
+        case DxsoMathOp::Literal:
+          value.affine = Affine { true, 0, 0.f, node.value };
+          break;
+        case DxsoMathOp::Texture:
+          if (node.reg < 16 && node.component < 4) {
+            value.sampled = 1u << node.reg;
+            value.color = 1ull << (node.reg * 4 + node.component);
+            value.affine = Affine { true, node.reg * 4 + node.component + 1, 1.f, 0.f };
+          }
+          break;
+        case DxsoMathOp::Add:
+          merge(value, node.args[0]); merge(value, node.args[1]);
+          value.affine = affineSum(affine(0), affine(1));
+          break;
+        case DxsoMathOp::Mul: {
+          merge(value, node.args[0]); merge(value, node.args[1]);
+          value.affine = affineProduct(affine(0), affine(1));
+          // A vector times one over its own length is a direction.
+          for (uint32_t arg = 0; arg < 2; ++arg) {
+            const DxsoMathNode& length = math.nodes[node.args[arg]];
+            const DxsoMathDot* pLength = length.op == DxsoMathOp::Rsq ? dots[length.args[0]] : nullptr;
+            const uint32_t other = node.args[1 - arg];
+            if (pLength != nullptr && pLength->a == pLength->b && (pLength->a[0] == other || pLength->a[1] == other || pLength->a[2] == other)) {
+              value.normal |= value.signedSample;
+              value.color = 0;
+            }
+          }
+          break;
+        }
+        case DxsoMathOp::Neg:
+          merge(value, node.args[0]);
+          value.affine = affineProduct(affine(0), negative);
+          break;
+        case DxsoMathOp::Select:
+          merge(value, node.args[0]); merge(value, node.args[1]); merge(value, node.args[2]);
+          value.affine = affineMix(affine(1), affine(2), lastTexel);
+          break;
+        case DxsoMathOp::Switch:
+          merge(value, node.args[0]); merge(value, node.args[1]);
+          value.affine = affineMix(affine(0), affine(1), lastTexel);
+          break;
+        case DxsoMathOp::Min: case DxsoMathOp::Max:
+          merge(value, node.args[0]); merge(value, node.args[1]);
+          break;
+        case DxsoMathOp::Abs: case DxsoMathOp::Frc:
+          merge(value, node.args[0]);
+          break;
+        case DxsoMathOp::Pow:
+          merge(value, node.args[0]); merge(value, node.args[1]);
+          value.color = 0;
+          break;
+        case DxsoMathOp::Rcp: case DxsoMathOp::Rsq: case DxsoMathOp::Exp: case DxsoMathOp::Log: case DxsoMathOp::Sin: case DxsoMathOp::Cos:
+          merge(value, node.args[0]);
+          value.color = 0;
+          break;
+        default:
+          break;
+        }
+        if (value.affine.centred()) { value.signedSample |= value.sampled; }
+        values[id] = value;
+      }
+      DxsoSamplerRoles roles;
+      for (uint32_t target = 0; target < 4; ++target) {
+        const std::array<uint32_t, 4>& output = math.outputs[target];
+        for (uint32_t sampler = 0; sampler < 16; ++sampler) {
+          uint32_t channels[3];
+          for (uint32_t lane = 0; lane < 3; ++lane) {
+            channels[lane] = uint32_t(values[output[lane]].color >> (sampler * 4)) & 0xfu;
+          }
+          // One channel that reaches red, green and blue alike is a mask or a strength.
+          const bool one = channels[0] == channels[1] && channels[1] == channels[2] && (channels[0] & (channels[0] - 1)) == 0;
+          roles.colorMask |= (channels[0] | channels[1] | channels[2]) != 0 && !one ? 1u << sampler : 0u;
+        }
+        for (uint32_t lane = 0; lane < 3; ++lane) { roles.normalMask |= values[output[lane]].normal; }
+      }
+      roles.normalMask &= ~roles.colorMask;
+      roles.analyzed = true;
+      return roles;
+    }
+
+    DxsoSamplerRoles rolesFromInstructions(const DxsoProgramInfo& info, DxsoCodeIter iter);
+  }
 
   DxsoSamplerRoles analyzeSamplerRoles(const DxsoProgramInfo& info, DxsoCodeIter iter) {
     if (info.type() != DxsoProgramType::PixelShader || info.majorVersion() > 3 ||
         (info.majorVersion() == 1 && info.minorVersion() > 3)) {
       return {};
     }
+    const DxsoSamplerRoles roles = rolesFromInstructions(info, iter);
+    return roles.analyzed || info.majorVersion() < 2 ? roles : rolesFromMath(analyzeShaderMath(info, iter, true));
+  }
+
+  namespace {
+  // Follows the instructions one by one. No answer for a shader with one it does not know.
+  DxsoSamplerRoles rolesFromInstructions(const DxsoProgramInfo& info, DxsoCodeIter iter) {
     struct Lane {
       uint32_t sampled = 0;
       uint32_t signedSample = 0;
       uint32_t normal = 0;
       uint32_t color = 0;
+      Affine affine;
     };
     using Value = std::array<Lane, 4>;
     std::array<Value, DxsoMaxTempRegs> temps = {};
@@ -268,6 +486,7 @@ namespace dxvk {
     std::array<std::array<float, 4>, 256> constants = {};
     std::array<bool, 256> defined = {};
     std::array<Value, 4> outputs = {};
+    uint32_t lastTexel = kTexels;
     const auto merge = [](Lane& dst, const Lane& src) {
       dst.sampled |= src.sampled;
       dst.signedSample |= src.signedSample;
@@ -281,18 +500,31 @@ namespace dxvk {
         value = temps[reg.id.num][component];
       } else if (reg.id.type == DxsoRegisterType::Texture && reg.id.num < textures.size()) {
         value = textures[reg.id.num][component];
+      } else if (reg.id.type == DxsoRegisterType::Const && reg.id.num < defined.size() && defined[reg.id.num]) {
+        value.affine = Affine { true, 0, 0.f, constants[reg.id.num][component] };
       }
-      if (reg.modifier == DxsoRegModifier::Sign || reg.modifier == DxsoRegModifier::SignNeg) {
+      const auto scaled = [&](float scale, float bias) {
+        value.affine = affineSum(affineProduct(value.affine, Affine { true, 0, 0.f, scale }), Affine { true, 0, 0.f, bias });
+      };
+      switch (reg.modifier) {
+      case DxsoRegModifier::None: break;
+      case DxsoRegModifier::Neg: scaled(-1.f, 0.f); break;
+      case DxsoRegModifier::Bias: scaled(1.f, -0.5f); break;
+      case DxsoRegModifier::BiasNeg: scaled(-1.f, 0.5f); break;
+      case DxsoRegModifier::Sign: scaled(2.f, -1.f); break;
+      case DxsoRegModifier::SignNeg: scaled(-2.f, 1.f); break;
+      case DxsoRegModifier::Comp: scaled(-1.f, 1.f); break;
+      case DxsoRegModifier::X2: scaled(2.f, 0.f); break;
+      case DxsoRegModifier::X2Neg: scaled(-2.f, 0.f); break;
+      default: value.affine = Affine {}; break;
+      }
+      if (reg.modifier == DxsoRegModifier::Sign || reg.modifier == DxsoRegModifier::SignNeg || value.affine.centred()) {
         value.signedSample |= value.sampled;
       }
       if (reg.swizzle[0] == reg.swizzle[1] && reg.swizzle[1] == reg.swizzle[2]) {
         value.color = 0;
       }
       return value;
-    };
-    const auto literal = [&](const DxsoRegister& reg, uint32_t lane, float expected) {
-      return reg.id.type == DxsoRegisterType::Const && reg.id.num < defined.size() && defined[reg.id.num] &&
-        reg.modifier == DxsoRegModifier::None && constants[reg.id.num][reg.swizzle[lane]] == expected;
     };
     DxsoDecodeContext decoder(info);
     while (decoder.decodeInstruction(iter)) {
@@ -330,8 +562,8 @@ namespace dxvk {
         if (stage >= 16 || (info.majorVersion() > 1 && ctx.src[1].id.type != DxsoRegisterType::Sampler)) {
           return {};
         }
-        for (auto& lane : value) {
-          lane = Lane { 1u << stage, 0, 0, 1u << stage };
+        for (uint32_t lane = 0; lane < 4; ++lane) {
+          value[lane] = Lane { 1u << stage, 0, 0, 1u << stage, Affine { true, stage * 4 + lane + 1, 1.f, 0.f } };
         }
       } else {
         uint32_t sourceCount = 0;
@@ -371,8 +603,22 @@ namespace dxvk {
               merge(result, read(ctx.src[source], lane));
             }
           }
-          if (op == DxsoOpcode::Mad && literal(ctx.src[1], lane, 2.f) && literal(ctx.src[2], lane, -1.f)) {
-            result.signedSample |= read(ctx.src[0], lane).sampled;
+          const auto affine = [&](uint32_t source) { return read(ctx.src[source], lane).affine; };
+          switch (op) {
+          case DxsoOpcode::Mov: result.affine = affine(0); break;
+          case DxsoOpcode::Add: result.affine = affineSum(affine(0), affine(1)); break;
+          case DxsoOpcode::Sub: result.affine = affineSum(affine(0), affineProduct(affine(1), Affine { true, 0, 0.f, -1.f })); break;
+          case DxsoOpcode::Mul: result.affine = affineProduct(affine(0), affine(1)); break;
+          case DxsoOpcode::Mad: result.affine = affineSum(affineProduct(affine(0), affine(1)), affine(2)); break;
+          case DxsoOpcode::Lrp: case DxsoOpcode::Cmp: result.affine = affineMix(affine(1), affine(2), lastTexel); break;
+          default: break;
+          }
+          // A clamped or shifted result is no longer the value worked out here.
+          if (ctx.dst.saturate || ctx.dst.shift != 0) {
+            result.affine = Affine {};
+          }
+          if (result.affine.centred()) {
+            result.signedSample |= result.sampled;
           }
           if (vectorOp) {
             result.normal |= result.signedSample;
@@ -400,6 +646,7 @@ namespace dxvk {
     roles.normalMask = rgb.normal & ~rgb.color;
     roles.analyzed = true;
     return roles;
+  }
   }
 
   uint32_t analyzeTextureModulation(const DxsoProgramInfo& info, DxsoCodeIter iter) {

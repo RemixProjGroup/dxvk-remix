@@ -28,6 +28,7 @@
 #endif
 
 #include "rtx/pass/integrate/integrate_indirect_binding_indices.h"
+#include "rtx/pass/integrate/integrate_indirect_split.h"
 
 #include "rtx/algorithm/rtxdi/rtxdi.slangh"
 #include "rtx/utility/shader_types.slangh"
@@ -176,6 +177,19 @@ REORDER_COHERENT RWStructuredBuffer<NrcRadianceParams> QueryRadianceParams;
 
 layout(binding = INTEGRATE_INDIRECT_BINDING_NRC_COUNTERS_INPUT_OUTPUT)
 REORDER_COHERENT RWStructuredBuffer<uint> CountersData;
+
+#if SHARC_QUERY && !defined(RAY_PIPELINE)
+// The cache pass of the split query fills the list, and the query kernel reads it when it is launched over it.
+layout(binding = INTEGRATE_INDIRECT_BINDING_SPLIT_LIST)
+#if INDIRECT_SHARC_CACHE_PASS
+RWStructuredBuffer<uint> IndirectSplitList;
+#else
+StructuredBuffer<uint> IndirectSplitList;
+
+layout(push_constant)
+ConstantBuffer<IndirectSplitArgs> indirectSplitArgs;
+#endif
+#endif
 
 // Outputs
 

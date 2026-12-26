@@ -138,7 +138,8 @@
 
 // Engine-wide index limits.
 // SurfaceIndex: 21 bits (fits in the 24-bit instanceCustomIndex alongside 2-bit material type + 1-bit view-model flag).
-// PrimitiveIndex: 27 bits (max 134M triangles per scene). Other packing constants are derived from this value.
+// PrimitiveIndex: 27 bits (max 134M triangles of surfaces that can emit light per scene). Other packing constants are
+// derived from this value.
 #define SURFACE_INDEX_BIT_COUNT       21
 #define SURFACE_INDEX_MAX_VALUE       ((1 << SURFACE_INDEX_BIT_COUNT) - 1)
 #define PRIMITIVE_INDEX_BIT_COUNT     27

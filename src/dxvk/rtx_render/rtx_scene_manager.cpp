@@ -32,6 +32,7 @@
 #include "rtx_asset_replacer.h"
 #include "rtx_fork_hooks.h"
 #include "rtx_fork_material_census.h"
+#include "rtx_foliage_tint.h"
 #include "rtx_fork_core_material.h"
 #include "rtx_scene_manager.h"
 #include "rtx_fork_camera_origin.h"
@@ -694,8 +695,10 @@ namespace dxvk {
         // Create a index buffer and vertex buffer we can use for raytracing.
         DxvkBufferCreateInfo info;
         info.usage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
-        info.stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR;
-        info.access = VK_ACCESS_TRANSFER_WRITE_BIT;
+        // Compute passes write these buffers too (interleaving, triangle lists, smooth normals, skinning, wind),
+        // and the barrier before the BLAS builds takes its source from here.
+        info.stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR;
+        info.access = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
 
         info.size = align(output.indexCount * indexStride, CACHE_LINE_SIZE);
         output.indexCacheBuffer = m_device->createBuffer(info, memoryProperty, DxvkMemoryStats::Category::RTXSceneGeometry, "Index Cache Buffer");
@@ -710,7 +713,12 @@ namespace dxvk {
         info.size = align(vertexBufferSize, CACHE_LINE_SIZE);
         output.historyBuffer[0] = m_device->createBuffer(info, memoryProperty, DxvkMemoryStats::Category::RTXSceneGeometry, "Geometry Buffer");
 
-        RtxGeometryUtils::cacheVertexDataOnGPU(ctx, input, output, forceNormals);
+        // The vertices of a capture wait for flushVertexDataUploads too, as in kUpdateBVH below.
+        if (RtxGeometryUtils::deferVertexUploads() && input.shaderWrittenVertices && drawCallState.getSkinningState().numBones == 0) {
+          m_device->getCommon()->metaGeometryUtils().queueVertexDataUpload(input, output, forceNormals);
+        } else {
+          RtxGeometryUtils::cacheVertexDataOnGPU(ctx, input, output, forceNormals);
+        }
 
         break;
       }
@@ -752,19 +760,22 @@ namespace dxvk {
         }
 
         // rtx.deferVertexUploads: the write waits for flushVertexDataUploads (prepareSceneData).
-        // Smooth normals, skinning and the wind (rtx.windDeform) read or write the buffer right after this, and
-        // invalidateHistory copies it.
-        const bool deferUpload = RtxGeometryUtils::deferVertexUploads() && !invalidateHistory && !needsSmoothNormals &&
-          drawCallState.getSkinningState().numBones == 0 && !drawCallState.getSkinningState().wind.has_value();
-        if (deferUpload) {
-          m_device->getCommon()->metaGeometryUtils().queueVertexDataUpload(input, output, forceNormals);
+        // Skinning and the wind (rtx.windDeform) write the buffer right after this, in contexts of their own.
+        RtxGeometryUtils& geometryUtils = m_device->getCommon()->metaGeometryUtils();
+        if (RtxGeometryUtils::deferVertexUploads() && drawCallState.getSkinningState().numBones == 0 &&
+            !drawCallState.getSkinningState().wind.has_value()) {
+          geometryUtils.queueVertexDataUpload(input, output, forceNormals);
         } else {
+          // An earlier draw of the frame may still wait to write this buffer.
+          if (geometryUtils.isVertexWritePending(output.historyBuffer[0])) {
+            geometryUtils.flushVertexDataUploads(ctx);
+          }
           RtxGeometryUtils::cacheVertexDataOnGPU(ctx, input, output, forceNormals);
         }
 
         // Sometimes, we need to invalidate history, do that here by copying the current buffer to the previous..
         if (invalidateHistory) {
-          ctx->copyBuffer(output.historyBuffer[1], 0, output.historyBuffer[0], 0, output.historyBuffer[1]->info().size);
+          geometryUtils.copyVertexHistory(ctx, output.historyBuffer[0], output.historyBuffer[1]);
         }
 
         // Assign the previous buffer using the last slice (copy most params from the position, just change buffer).
@@ -1030,6 +1041,12 @@ namespace dxvk {
     if (auto bucket = m_pReplacer->getReplacementsForMesh(keys.mesh)) {
       *matchedKey = 0;
       return bucket;
+    }
+    if (keys.meshAlone.has_value()) {
+      if (auto bucket = m_pReplacer->getReplacementsForMesh(*keys.meshAlone)) {
+        *matchedKey = 3;
+        return bucket;
+      }
     }
     for (uint32_t i = 0; i < 2; ++i) {
       if (!keys.legacyMesh[i].has_value()) {
@@ -1417,6 +1434,36 @@ namespace dxvk {
     return entry.composed;
   }
 
+  void SceneManager::applyReplacementColor(LegacyMaterialData& legacy, const MaterialData& material, const Vector3& place,
+                                           const std::array<float, 3>& tint) {
+    const auto multiplyFactor = [&legacy](const std::array<float, 3>& color) {
+      uint32_t factor = legacy.isTextureFactorBlend ? legacy.tFactor : 0xffffffffu;
+      for (uint32_t i = 0; i < 3; ++i) {
+        const uint32_t shift = 16 - 8 * i;
+        const uint32_t channel = uint32_t(float((factor >> shift) & 0xffu) * color[i] + 0.5f);
+        factor = (factor & ~(0xffu << shift)) | (channel << shift);
+      }
+      legacy.tFactor = factor;
+      legacy.isTextureFactorBlend = true;
+    };
+    if (tint != std::array<float, 3> { 1.f, 1.f, 1.f }) {
+      multiplyFactor(tint);
+    }
+    if (RtxOptions::replacementMeshVertexColor()) {
+      legacy.textureColorArg1Source = RtTextureArgSource::Texture;
+      legacy.textureColorArg2Source = RtTextureArgSource::VertexColor0;
+      legacy.textureColorOperation = DxvkRtTextureOperation::Modulate;
+      legacy.isVertexColorBakedLighting = false;
+    }
+    const float variation = RtxOptions::replacementFoliageColorVariation();
+    if (variation > 0.f && material.getType() == MaterialDataType::Opaque) {
+      const OpaqueMaterialData& opaque = material.getOpaqueMaterialData();
+      if (opaque.getSubsurfaceMeasurementDistance() > 0.f && !opaque.getSubsurfaceDiffusionProfile()) {
+        multiplyFactor(foliage_tint::at({ place.x, place.y, place.z }, RtxOptions::getMeterToWorldUnitScale(), variation));
+      }
+    }
+  }
+
   std::optional<SceneDraw> SceneManager::buildReplacementMeshDrawCallState(
       const SceneDraw& input,
       const AssetReplacement& replacement,
@@ -1474,6 +1521,10 @@ namespace dxvk {
       // of the MeshReplacement, keeping it alive for the BlasEntry's lifetime.
       newDrawCallState->overrideGeometryData(
         std::shared_ptr<const RasterGeometry>(replacement.geometry, &replacement.geometry->data));
+      if (replacement.materialData != nullptr) {
+        applyReplacementColor(newDrawCallState->modifyMaterialData(), *replacement.materialData, input.getTransformData().objectToWorld[3].xyz(),
+                              vertex_color_tint::between(replacement.madeForVertexColor, input.getGeometryData().hashes.meanVertexColor));
+      }
       newDrawCallState->modifyCategoryFlags() = replacement.categories.applyCategoryFlags(newDrawCallState->getCategoryFlags());
       return newDrawCallState;
     }
@@ -1934,8 +1985,6 @@ namespace dxvk {
         geo.positionBuffer.vertexFormat() != old.positionBuffer.vertexFormat()) {
       return false;
     }
-    // The copy below reads the other geometry's current buffer, which may still wait for its upload.
-    m_device->getCommon()->metaGeometryUtils().flushVertexDataUploads(ctx);
     if (geo.historyBuffer[1] == nullptr || geo.historyBuffer[1]->info().size != geo.historyBuffer[0]->info().size ||
         isAliasableGeometryBuffer(*geo.historyBuffer[1])) {
       DxvkBufferCreateInfo desc = geo.historyBuffer[0]->info();
@@ -1943,7 +1992,8 @@ namespace dxvk {
       geo.historyBuffer[1] = m_device->createBuffer(desc, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXSceneGeometry,
                                                     "Geometry Buffer");
     }
-    ctx->copyBuffer(geo.historyBuffer[1], 0, old.historyBuffer[0], 0, geo.historyBuffer[1]->info().size);
+    // The other geometry's current buffer may still wait for its upload.
+    m_device->getCommon()->metaGeometryUtils().copyVertexHistory(ctx, old.historyBuffer[0], geo.historyBuffer[1]);
     geo.previousPositionBuffer = RaytraceBuffer(DxvkBufferSlice(geo.historyBuffer[1], 0, geo.positionBuffer.length()),
                                                 geo.positionBuffer.offsetFromSlice(), geo.positionBuffer.stride(),
                                                 geo.positionBuffer.vertexFormat());
@@ -2252,17 +2302,41 @@ namespace dxvk {
     const RtSurfaceMaterial& surfaceMaterial = createSurfaceMaterial(*material, drawCall, &newMatIdx);
 
     if(isFirstUpdateThisFrame) {
-      const uint32_t oldMatIdx = instance.surface.surfaceMaterialIndex;
-      m_instanceManager.bindMaterial(instance, surfaceMaterial);
-      if (newMatIdx != oldMatIdx) {
-        retainSurfaceMaterial(newMatIdx);
-        releaseSurfaceMaterial(oldMatIdx);
-      }
+      bindSurfaceMaterial(instance, surfaceMaterial, newMatIdx);
+      updateCutout(instance, drawCall);
     }
 
     // Update portal
     if (surfaceMaterial.getType() == RtSurfaceMaterialType::RayPortal) {
       m_rayPortalManager.processRayPortalData(instance, surfaceMaterial);
+    }
+  }
+
+  bool SceneManager::bindSurfaceMaterial(RtInstance& instance, const RtSurfaceMaterial& material, uint32_t matIdx) {
+    const uint32_t oldMatIdx = instance.surface.surfaceMaterialIndex;
+    m_instanceManager.bindMaterial(instance, material);
+    if (matIdx == oldMatIdx) {
+      return false;
+    }
+    retainSurfaceMaterial(matIdx);
+    releaseSurfaceMaterial(oldMatIdx);
+    return true;
+  }
+
+  void SceneManager::rebindSurfaceMaterial(RtInstance& instance, const SceneDraw& drawCall, const MaterialData& material) {
+    uint32_t matIdx = kInvalidMaterialCacheIndex;
+    const RtSurfaceMaterial& surfaceMaterial = createSurfaceMaterial(material, drawCall, &matIdx);
+    bool changed = bindSurfaceMaterial(instance, surfaceMaterial, matIdx);
+
+    // The first update of the frame may have seen the object without its layers.
+    const bool hasLayers = drawCall.layers != nullptr;
+    if (instance.surface.hasShaderLayers != hasLayers) {
+      instance.surface.hasShaderLayers = hasLayers;
+      changed = true;
+    }
+
+    if (changed) {
+      m_instanceManager.notifySceneChanged();
     }
   }
 
@@ -2389,8 +2463,60 @@ namespace dxvk {
     }
   }
 
+  void SceneManager::updateCutout(RtInstance& instance, const SceneDraw& drawCall) {
+    uint32_t mask = kSurfaceMaterialInvalidTextureIndex;
+    uint32_t sampler = 0;
+    const OpacityCutoutDesc* cutout = drawCall.cutout.get();
+    if (cutout != nullptr && cutout->appliesTo(instance.surface.alphaState)) {
+      trackTexture(cutout->mask, mask, drawCall.hasTextureCoordinates(), true);
+      Rc<DxvkSampler> patched;
+      if (cutout->sampler != nullptr) {
+        const DxvkSamplerCreateInfo& info = cutout->sampler->info();
+        // A producer that reads only the mask's first level can leave the smaller ones without the holes.
+        const float lodMax = info.mipmapLodMax > 0.f ? VK_LOD_CLAMP_NONE : 0.f;
+        patched = patchSampler(info.magFilter, info.addressModeU, info.addressModeV, info.addressModeW, info.borderColor, lodMax);
+      }
+      sampler = trackSampler(patched);
+      // The surface record holds 16 bits of the mask's texture index and 11 bits of its sampler index.
+      if (mask >= RtSurface::kNoCutoutMask || sampler > SURFACE_CUTOUT_SAMPLER_MAX) {
+        ONCE(Logger::warn("[OpacityCutout] A cutout's mask or sampler index does not fit the surface record. The surface is not cut."));
+        mask = kSurfaceMaterialInvalidTextureIndex;
+      }
+    }
+
+    auto& textureManager = m_device->getCommon()->getTextureManager();
+    const uint32_t retained = instance.getRetainedCutoutMask();
+    if (mask != retained) {
+      if (mask != kSurfaceMaterialInvalidTextureIndex) {
+        textureManager.retainTexture(mask);
+      }
+      if (retained != kSurfaceMaterialInvalidTextureIndex) {
+        textureManager.releaseTexture(retained);
+      }
+      instance.setRetainedCutoutMask(mask);
+    }
+    instance.surface.cutoutMaskTextureIndex = uint16_t(mask != kSurfaceMaterialInvalidTextureIndex ? mask : RtSurface::kNoCutoutMask);
+    instance.surface.cutoutSamplerIndex = uint16_t(sampler);
+
+    // A lost cutout still draws right, as an opaque surface, but costs the alpha-tested path. The log shows how often.
+    if (instance.surface.cutoutOpaque) {
+      const uint64_t updates = ++m_cutoutOpaqueUpdates;
+      if (!instance.surface.hasCutout()) {
+        const uint64_t lost = ++m_cutoutLostUpdates;
+        if (lost == 1 || lost == 10 || lost == 100 || lost == 1000 || lost % 10000 == 0) {
+          Logger::warn(str::format("[OpacityCutout] ", lost, " of ", updates,
+                                   " opaque surface updates with a cutout had none in the end. They are drawn opaque."));
+        }
+      }
+    }
+  }
+
   void SceneManager::onInstanceDestroyed(RtInstance& instance) {
     releaseSurfaceMaterial(instance.surface.surfaceMaterialIndex);
+    if (instance.getRetainedCutoutMask() != kSurfaceMaterialInvalidTextureIndex) {
+      m_device->getCommon()->getTextureManager().releaseTexture(instance.getRetainedCutoutMask());
+      instance.setRetainedCutoutMask(kSurfaceMaterialInvalidTextureIndex);
+    }
 
     // Evict from the AccelManager bucket cache to prevent stale pointer ABA issues.
     m_accelManager.removeInstanceFromBucketCache(&instance);
@@ -2729,6 +2855,13 @@ namespace dxvk {
       build.liveKey = inputs | 1ull;
       preCreationHash = XXH64(&build.liveKey, sizeof(build.liveKey), preCreationHash);
     }
+    // A frontend's layered albedo (documentation/ShaderLayers.md). API materials, whose slots are written in place, have none.
+    if (draw.layers != nullptr && !isLive && renderMaterialDataType == MaterialDataType::Opaque && !RtxOptions::useWhiteMaterialMode()) {
+      build.shaderLayers = trackShaderLayers(*draw.layers);
+      if (build.shaderLayers != nullptr) {
+        preCreationHash = XXH64(&build.shaderLayers->hash, sizeof(build.shaderLayers->hash), preCreationHash);
+      }
+    }
 
     // For Opaque materials, fold in a bitmask of which texture slots are populated. MaterialData::getHash()
     // sums TextureRef::getImageHash() across slots, but render-target-backed TextureRefs (notably
@@ -2807,22 +2940,220 @@ namespace dxvk {
     return m_surfaceMaterialCache.at(index);
   }
 
+  std::shared_ptr<const ShaderLayersRun> SceneManager::trackShaderLayers(const LayeredSurfaceDesc& desc) {
+    auto run = std::make_shared<ShaderLayersRun>();
+    if (!appendShaderLayersGroup(desc, !desc.groups.empty(), *run)) {
+      return nullptr;
+    }
+    for (size_t i = 0; i < desc.groups.size(); ++i) {
+      if (!appendShaderLayersGroup(*desc.groups[i], i + 1 < desc.groups.size(), *run)) {
+        return nullptr;
+      }
+    }
+    run->hash = XXH3_64bits(run->entries.data(), run->entries.size() * sizeof(ShaderLayersEntry));
+    m_shaderLayersMaterialCreated.store(true, std::memory_order_relaxed); // See hasCreatedShaderLayersMaterial().
+    return run;
+  }
+
+  std::optional<SceneManager::ReplacedPaint> SceneManager::trackReplacedPaint(const TextureRef& gamePaint, ShaderLayersRun& run) {
+    const std::shared_ptr<MaterialData> replacement = m_pReplacer->getReplacementMaterial(gamePaint.getImageHash());
+    if (replacement == nullptr || replacement->getType() != MaterialDataType::Opaque) {
+      return std::nullopt;
+    }
+    const OpaqueMaterialData& material = replacement->getOpaqueMaterialData();
+    const TextureRef& albedo = material.getAlbedoOpacityTexture();
+    // A texture that is still loading counts: a retained surface is not built again when it arrives, so it would keep the
+    // game's paint. One that failed to load does not.
+    const auto usable = [](const TextureRef& texture) {
+      return texture.isValid() && (!texture.isImageEmpty() || (texture.getManagedTexture() != nullptr &&
+                                                               texture.getManagedTexture()->m_state != ManagedTexture::State::kFailed));
+    };
+    if (!usable(albedo) || !TextureUtils::isSRGB(albedo.getFormat())) {
+      return std::nullopt;
+    }
+    auto& textureManager = m_device->getCommon()->getTextureManager();
+    ReplacedPaint paint;
+    // The primary hits report the mips they read of the albedo, with the paint's own coordinates. The other maps follow it.
+    paint.feedbackStamp = albedo.getManagedTexture() != nullptr ? albedo.getManagedTexture()->m_samplerFeedbackStamp : SAMPLER_FEEDBACK_INVALID;
+    const auto track = [&](const TextureRef& texture) -> uint32_t {
+      uint32_t index = kSurfaceMaterialInvalidTextureIndex;
+      if (usable(texture)) {
+        textureManager.addTexture(texture, paint.feedbackStamp, true, index);
+      }
+      if (index > 0xFFFEu) {
+        return kSurfaceMaterialInvalidTextureIndex;
+      }
+      run.textures.push_back(index);
+      return index;
+    };
+    paint.albedo = track(albedo);
+    if (paint.albedo == kSurfaceMaterialInvalidTextureIndex) {
+      return std::nullopt;
+    }
+    paint.normal = track(material.getNormalTexture());
+    paint.normalXY = material.getNormalTexture().getHostEncoding() == HostTextureEncoding::NormalTangentXY;
+    paint.roughness = track(material.getRoughnessTexture());
+    paint.roughnessConstant = material.getRoughnessConstant();
+    paint.encode = !TextureUtils::isSRGB(gamePaint.getImageView()->info().format);
+    return paint;
+  }
+
+  // The game's sampler state through Remix's filtering: anisotropic, with the global mip bias.
+  uint32_t SceneManager::trackPaintSampler(const DxvkSampler& sampler) {
+    const DxvkSamplerCreateInfo info = sampler.info();
+    return trackSampler(patchSampler(info.magFilter, info.addressModeU, info.addressModeV, info.addressModeW, info.borderColor));
+  }
+
+  bool SceneManager::appendWeightedPaints(const LayeredSurfaceDesc& desc, bool followed, ShaderLayersRun& run) {
+    ShaderLayersWeightedRecord record;
+    if (desc.weighted.size() > record.paints.size()) {
+      return false;
+    }
+    auto& textureManager = m_device->getCommon()->getTextureManager();
+    record.paintCount = uint32_t(desc.weighted.size());
+    record.tint = desc.vertexTint;
+    record.endToLinear = desc.endToLinear;
+    record.followed = followed;
+    record.mapBasis = desc.maps[0].basis == LayeredSurfaceDesc::Basis::Texcoord ? SHADER_LAYERS_BASIS_TEXCOORD : SHADER_LAYERS_BASIS_POSITION;
+    for (uint32_t row = 0; row < 2; ++row) {
+      const Vector4& r = desc.maps[0].rows[row];
+      record.map[row] = { r.x, r.y, r.z, r.w };
+    }
+    // The layer coordinates do not need the mesh's own texture coordinates, so the textures are tracked without that check.
+    const auto track = [&](const TextureRef& texture) -> uint32_t {
+      uint32_t index = kSurfaceMaterialInvalidTextureIndex;
+      if (texture.isValid() && !texture.isImageEmpty()) {
+        textureManager.addTexture(texture, SAMPLER_FEEDBACK_INVALID, true, index);
+      }
+      if (index > 0xFFFEu) {
+        return kSurfaceMaterialInvalidTextureIndex;
+      }
+      run.textures.push_back(index);
+      return index;
+    };
+    for (uint32_t i = 0; i < record.paintCount; ++i) {
+      const LayeredSurfaceDesc::WeightedPaint& from = desc.weighted[i];
+      ShaderLayersWeightedRecord::Paint& paint = record.paints[i];
+      paint.weight = from.weight;
+      paint.sampler = trackPaintSampler(*from.sampler);
+      if (const std::optional<ReplacedPaint> replaced = trackReplacedPaint(from.colour, run)) {
+        paint.colour = replaced->albedo;
+        paint.normal = replaced->normal;
+        paint.normalXY = replaced->normalXY;
+        paint.roughness = replaced->roughness;
+        paint.roughnessConstant = replaced->roughnessConstant;
+        paint.feedbackStamp = replaced->feedbackStamp;
+        paint.encode = replaced->encode;
+        continue;
+      }
+      paint.colour = track(from.colour);
+      paint.normal = track(from.normal);
+      paint.normalXY = from.normal.getHostEncoding() == HostTextureEncoding::NormalTangentXY;
+      if (paint.colour == kSurfaceMaterialInvalidTextureIndex) {
+        return false;
+      }
+    }
+    const std::vector<ShaderLayersEntry> entries = packShaderLayers(record);
+    run.entries.insert(run.entries.end(), entries.begin(), entries.end());
+    run.hasWeightedPaints = true;
+    return !entries.empty();
+  }
+
+  bool SceneManager::appendShaderLayersGroup(const LayeredSurfaceDesc& desc, bool followed, ShaderLayersRun& run) {
+    if (!desc.weighted.empty()) {
+      return appendWeightedPaints(desc, followed, run);
+    }
+    ShaderLayersRecord record;
+    record.layerCount = desc.layerCount;
+    record.sum = desc.sum;
+    record.hasMask = desc.mask != LayeredSurfaceDesc::kNone;
+    record.hasDetail = desc.detail != LayeredSurfaceDesc::kNone;
+    record.endToLinear = desc.endToLinear;
+    record.mode = desc.mode;
+    record.followed = followed;
+    record.gainMap = desc.gainMap != LayeredSurfaceDesc::kNone ? int(desc.gainMap) : -1;
+    record.mapCount = desc.mapCount;
+    for (uint32_t i = 0; i < desc.mapCount; ++i) {
+      record.mapBasis[i] = desc.maps[i].basis == LayeredSurfaceDesc::Basis::Texcoord ? SHADER_LAYERS_BASIS_TEXCOORD
+        : desc.maps[i].basis == LayeredSurfaceDesc::Basis::SecondTexcoord ? SHADER_LAYERS_BASIS_TEXCOORD1
+        : desc.maps[i].basis == LayeredSurfaceDesc::Basis::Position ? SHADER_LAYERS_BASIS_POSITION : SHADER_LAYERS_BASIS_NORMAL;
+      for (uint32_t row = 0; row < 2; ++row) {
+        const Vector4& r = desc.maps[i].rows[row];
+        record.maps[i][row] = { r.x, r.y, r.z, r.w };
+      }
+    }
+    record.textures.fill(BINDING_INDEX_INVALID);
+    record.samplers.fill(BINDING_INDEX_INVALID);
+    auto& textureManager = m_device->getCommon()->getTextureManager();
+    // Desc order is the paints, then the mask and the detail when present. The record has fixed slots for those two.
+    for (uint32_t i = 0; i < desc.textureCount(); ++i) {
+      const LayeredSurfaceDesc::Texture& texture = desc.textures[i];
+      const uint32_t slot = i == desc.mask ? SHADER_LAYERS_SLOT_MASK : i == desc.detail ? SHADER_LAYERS_SLOT_DETAIL : i;
+      if (texture.unbound) {
+        continue;
+      }
+      uint32_t textureIndex = kSurfaceMaterialInvalidTextureIndex;
+      if (i < desc.layerCount) {
+        if (const std::optional<ReplacedPaint> paint = trackReplacedPaint(texture.texture, run)) {
+          textureIndex = paint->albedo;
+          ShaderLayersRecord::Replaced& replaced = record.replaced;
+          replaced.any = true;
+          replaced.normals[i] = paint->normal;
+          replaced.normalXY[i] = paint->normalXY;
+          replaced.roughness[i] = paint->roughness;
+          replaced.roughnessConstants[i] = paint->roughnessConstant;
+          replaced.feedbackStamps[i] = paint->feedbackStamp;
+          replaced.encode[i] = paint->encode;
+        }
+      }
+      // The layer coordinates do not need the mesh's own texture coordinates, so the texture is tracked without that check.
+      if (textureIndex == kSurfaceMaterialInvalidTextureIndex) {
+        textureManager.addTexture(texture.texture, SAMPLER_FEEDBACK_INVALID, true, textureIndex);
+        run.textures.push_back(textureIndex);
+      }
+      if (textureIndex == kSurfaceMaterialInvalidTextureIndex || texture.sampler == nullptr || textureIndex > 0xFFFEu) {
+        return false;
+      }
+      record.textures[slot] = textureIndex;
+      record.samplers[slot] = trackPaintSampler(*texture.sampler);
+      record.textureMap[slot] = texture.map;
+    }
+    for (uint32_t layer = 0; layer < desc.layerCount; ++layer) {
+      const LayeredSurfaceDesc::Share& share = desc.shares[layer];
+      record.shares[layer] = { share.mask.x, share.mask.y, share.mask.z, share.mask.w, share.alpha, share.bias };
+    }
+    for (uint32_t lane = 0; lane < 3; ++lane) {
+      record.detailChannels[lane] = desc.detailChannels[lane];
+    }
+    record.detail = { desc.detailScale, desc.detailOffset, desc.detailScaleByGain, desc.detailOffsetByGain };
+    const std::vector<ShaderLayersEntry> entries = packShaderLayers(record);
+    run.entries.insert(run.entries.end(), entries.begin(), entries.end());
+    return !entries.empty();
+  }
+
   uint32_t SceneManager::trackSurfaceExtension(RtSurfaceMaterial extension, uint64_t liveKey, SurfaceExtensionPatch* patch) {
     extension.setLiveKey(liveKey);
     if (patch != nullptr && patch->slot != SURFACE_INDEX_INVALID) {
       patch->pending.emplace(extension);
       return patch->slot;
     }
-    // An entry with a BSDF entry keeps it at its index + 1.
+    // An entry with a BSDF entry keeps it at its index + 1, and its layer entries after that (shader_layers_record.h).
     const RtSubsurfaceMaterial& entry = extension.getSubsurfaceMaterial();
-    uint32_t slot;
+    std::vector<RtSurfaceMaterial> successors;
     if (entry.hasBsdfEntry()) {
-      RtSurfaceMaterial successor { entry.bsdfEntry() };
-      successor.setLiveKey(liveKey);
-      slot = m_surfaceMaterialExtensionCache.trackWithSuccessor(extension, successor);
-    } else {
-      slot = m_surfaceMaterialExtensionCache.track(extension);
+      successors.emplace_back(entry.bsdfEntry());
     }
+    if (entry.getShaderLayers() != nullptr) {
+      for (const ShaderLayersEntry& words : entry.getShaderLayers()->entries) {
+        successors.emplace_back(RtSubsurfaceMaterial::rawEntry(words));
+      }
+    }
+    for (RtSurfaceMaterial& successor : successors) {
+      successor.setLiveKey(liveKey);
+    }
+    const uint32_t slot = successors.empty()
+      ? m_surfaceMaterialExtensionCache.track(extension)
+      : m_surfaceMaterialExtensionCache.trackWithSuccessors(extension, successors);
     if (patch != nullptr) {
       patch->slot = slot;
     }
@@ -2882,14 +3213,22 @@ namespace dxvk {
 
       const auto& opaqueMaterialData = renderMaterialData.getOpaqueMaterialData();
 
+      // A layered surface reads the relief of its paints' replacement materials with the paints' own coordinates
+      // (trackReplacedPaint). Those of its own replacement would come with the mesh's coordinates. A mix by vertex weights
+      // also holds the game's normal maps of its paints, and the draw's own is the first paint's alone.
+      const auto ownRelief = [&](const TextureRef& texture) -> const TextureRef& {
+        static const TextureRef none;
+        return build.shaderLayers != nullptr && (build.shaderLayers->hasWeightedPaints || texture.getManagedTexture() != nullptr) ? none : texture;
+      };
+
       if (RtxOptions::useWhiteMaterialMode()) {
         albedoOpacityConstant = kWhiteModeAlbedo;
         metallicConstant = 0.f;
         roughnessConstant = 1.f;
       } else {
         trackTexture(opaqueMaterialData.getAlbedoOpacityTexture(), albedoOpacityTextureIndex, hasTexcoords, true, &samplerFeedbackStamp);
-        trackTexture(opaqueMaterialData.getRoughnessTexture(), roughnessTextureIndex, hasTexcoords, true, &samplerFeedbackStamp);
-        trackTexture(opaqueMaterialData.getMetallicTexture(), metallicTextureIndex, hasTexcoords, true, &samplerFeedbackStamp);
+        trackTexture(ownRelief(opaqueMaterialData.getRoughnessTexture()), roughnessTextureIndex, hasTexcoords, true, &samplerFeedbackStamp);
+        trackTexture(ownRelief(opaqueMaterialData.getMetallicTexture()), metallicTextureIndex, hasTexcoords, true, &samplerFeedbackStamp);
         trackTexture(opaqueMaterialData.getSecondaryTexture(), secondaryTextureIndex, hasTexcoords, true, &samplerFeedbackStamp);
 
         albedoOpacityConstant.xyz() = opaqueMaterialData.getAlbedoConstant();
@@ -2898,14 +3237,14 @@ namespace dxvk {
         roughnessConstant = opaqueMaterialData.getRoughnessConstant();
       }
 
-      trackTexture(opaqueMaterialData.getNormalTexture(), normalTextureIndex, hasTexcoords, true, &samplerFeedbackStamp);
-      trackTexture(opaqueMaterialData.getTangentTexture(), tangentTextureIndex, hasTexcoords, true, &samplerFeedbackStamp);
+      trackTexture(ownRelief(opaqueMaterialData.getNormalTexture()), normalTextureIndex, hasTexcoords, true, &samplerFeedbackStamp);
+      trackTexture(ownRelief(opaqueMaterialData.getTangentTexture()), tangentTextureIndex, hasTexcoords, true, &samplerFeedbackStamp);
       // In SCCR mode the height map is replaced by its derived height+cone texture, where it has one.
       bool pomConeAvailable = false;
       const bool displaced = opaqueMaterialData.getDisplaceIn() > 0.0f || opaqueMaterialData.getDisplaceOut() > 0.0f;
       // The relief depth in UV sets the slope of softened edges (rtx.displacement.coneMap.softenSteepEdges).
       const float reliefDepth = std::abs(opaqueMaterialData.getDisplaceIn()) + opaqueMaterialData.getDisplaceOut();
-      trackTexture(m_device->getCommon()->metaPomConeMaps().resolveHeight(opaqueMaterialData.getHeightTexture(), displaced, pomConeAvailable, reliefDepth),
+      trackTexture(m_device->getCommon()->metaPomConeMaps().resolveHeight(ownRelief(opaqueMaterialData.getHeightTexture()), displaced, pomConeAvailable, reliefDepth),
                    heightTextureIndex, hasTexcoords, true, &samplerFeedbackStamp);
       trackTexture(opaqueMaterialData.getEmissiveColorTexture(), emissiveColorTextureIndex, hasTexcoords, true, &samplerFeedbackStamp);
 
@@ -3126,6 +3465,11 @@ namespace dxvk {
       // Conservative (also set for diffusion-profile materials that carry a distance).
       if (RtxOptions::SubsurfaceScattering::enableThinOpaque() && subsurfaceMeasurementDistance > 0.0f) {
         m_thinOpaqueMaterialCreated.store(true, std::memory_order_relaxed);
+        // A thickness texture replaces the distance per texel.
+        if (subsurfaceMeasurementDistance > THIN_WALLED_MAX_MEASUREMENT_DISTANCE ||
+            !opaqueMaterialData.getSubsurfaceThicknessTexture().isImageEmpty()) {
+          m_thickThinOpaqueMaterialCreated.store(true, std::memory_order_relaxed);
+        }
       }
 
       if ((RtxOptions::SubsurfaceScattering::enableThinOpaque()       && subsurfaceMeasurementDistance > 0.0f) ||
@@ -3176,11 +3520,10 @@ namespace dxvk {
             followTextureIndex != kSurfaceMaterialInvalidTextureIndex &&
             followTextureIndex == albedoOpacityTextureIndex) {
           transmittanceFlags |= SURFACE_MATERIAL_EXTENSION_FLAG_TRANSMITTANCE_TINT;
-          const DxvkImageView* followView = isSubsurfaceScatteringDiffusionProfile ?
-            opaqueMaterialData.getSubsurfaceTransmittanceTexture().getImageView() :
-            opaqueMaterialData.getSubsurfaceSingleScatteringAlbedoTexture().getImageView();
-          if (RtxOptions::linearizeSrgbTextures() && followView != nullptr &&
-              TextureUtils::isSRGB(followView->info().format)) {
+          const TextureRef& followTexture = isSubsurfaceScatteringDiffusionProfile ?
+            opaqueMaterialData.getSubsurfaceTransmittanceTexture() :
+            opaqueMaterialData.getSubsurfaceSingleScatteringAlbedoTexture();
+          if (RtxOptions::linearizeSrgbTextures() && TextureUtils::isSRGB(followTexture.getFormat())) {
             transmittanceFlags |= SURFACE_MATERIAL_EXTENSION_FLAG_TRANSMITTANCE_SRGB;
           }
         }
@@ -3218,8 +3561,12 @@ namespace dxvk {
         }
         setCoatWeightSources(subsurfaceMaterial);
         setMetalTintAndThinFilmIor(subsurfaceMaterial);
+        if (build.shaderLayers != nullptr) {
+          subsurfaceMaterial.setShaderLayers(build.shaderLayers);
+        }
         subsurfaceMaterialIndex = trackSurfaceExtension(subsurfaceMaterial, build.liveKey, extensionPatch);
-      } else if (hasAlbedoTint || materialLayers.isSet() || hasDielectricSpecular || hasSpecularOcclusion || hasOpenPbr) {
+      } else if (hasAlbedoTint || materialLayers.isSet() || hasDielectricSpecular || hasSpecularOcclusion || hasOpenPbr ||
+                 build.shaderLayers != nullptr) {
         // An extension entry that carries only the albedo tint, the layers or the BSDF entry's inputs.
         auto tintOnlyMaterial = RtSubsurfaceMaterial{
           kSurfaceMaterialInvalidTextureIndex,
@@ -3251,22 +3598,21 @@ namespace dxvk {
         }
         setCoatWeightSources(tintOnlyMaterial);
         setMetalTintAndThinFilmIor(tintOnlyMaterial);
+        if (build.shaderLayers != nullptr) {
+          tintOnlyMaterial.setShaderLayers(build.shaderLayers);
+        }
         subsurfaceMaterialIndex = trackSurfaceExtension(tintOnlyMaterial, build.liveKey, extensionPatch);
       }
 
       // Detect whether the albedo/emissive source textures use an sRGB VkFormat. If so, the sampler hardware
       // linearizes them on read, so the shader must skip its own gammaToLinear() to avoid double linearization.
       // With linearizeSrgbTextures() off the flags stay clear and the shader always applies the software
-      // conversion. The resolved image-view format is available whenever the texture is loaded. An unloaded
-      // texture reports isImageEmpty(), which feeds the material cache key, so the material is rebuilt with
-      // the right flag once the texture resolves.
+      // conversion. A replacement texture that is not loaded yet answers with the format its image will have
+      // (TextureRef::getFormat). A retained object is not built again when the image arrives, so it would keep
+      // a flag that depended on the image.
       const bool srgbLinearizeEnabled = RtxOptions::linearizeSrgbTextures();
       auto textureUsesSrgbFormat = [srgbLinearizeEnabled](const TextureRef& tex) -> bool {
-        if (!srgbLinearizeEnabled) {
-          return false;
-        }
-        const DxvkImageView* view = tex.getImageView();
-        return view != nullptr && TextureUtils::isSRGB(view->info().format);
+        return srgbLinearizeEnabled && TextureUtils::isSRGB(tex.getFormat());
       };
       const bool albedoTextureIsSrgb = textureUsesSrgbFormat(opaqueMaterialData.getAlbedoOpacityTexture());
       const bool emissiveTextureIsSrgb = textureUsesSrgbFormat(opaqueMaterialData.getEmissiveColorTexture());
@@ -3721,7 +4067,8 @@ namespace dxvk {
                                               const VkSamplerAddressMode addressModeU,
                                               const VkSamplerAddressMode addressModeV,
                                               const VkSamplerAddressMode addressModeW,
-                                              const VkClearColorValue borderColor) {
+                                              const VkClearColorValue borderColor,
+                                              const float lodMax/* = VK_LOD_CLAMP_NONE*/) {
     auto& resourceManager = m_device->getCommon()->getResources();
     // Create a sampler to account for DLSS lod bias and any custom filtering overrides the user has set
     return resourceManager.getSampler(
@@ -3732,58 +4079,42 @@ namespace dxvk {
       addressModeW,
       borderColor,
       getTotalMipBias(),
-      RtxOptions::useAnisotropicFiltering());
+      RtxOptions::useAnisotropicFiltering(),
+      lodMax);
   }
 
-  // rtx.incrementalSurfaceMaterialUpload: the per-surface material table, kept across frames, filled
-  // on worker threads, compared with what the buffer holds, and uploaded in changed runs. Point-
-  // instancer duplicate slots are written by the GPU culling pass from their template, so they are
-  // never written or compared here (their shadow bytes are poisoned so a CPU record landing there
-  // later is always uploaded). The camera-medium record, if any, goes last.
-  void SceneManager::uploadSurfaceMaterialsIncremental(const Rc<RtxContext>& ctx, size_t surfaceMaterialsGPUSize) {
-    const std::vector<RtInstance*>& surfaces = m_accelManager.getOrderedInstances();
-    const uint32_t surfaceCount = uint32_t(surfaces.size());
-    const uint32_t recordCount = surfaceCount + (m_startInMediumMaterialIndex_inCache != kInvalidMaterialCacheIndex ? 1u : 0u);
-    assert(size_t(recordCount) * kSurfaceMaterialGPUSize == surfaceMaterialsGPUSize);
-
-    std::vector<unsigned char>& data = m_surfaceMaterialsGPUData;
-    data.resize(surfaceMaterialsGPUSize);
-    m_surfaceMaterialSlotFlags.resize(recordCount);
-
-    const bool canDiff = m_uploadedSurfaceMaterialBuffer == m_surfaceMaterialBuffer &&
-      m_uploadedSurfaceMaterialData.size() >= kSurfaceMaterialGPUSize;
-    const size_t comparable = canDiff ? std::min(m_uploadedSurfaceMaterialData.size(), data.size()) / kSurfaceMaterialGPUSize : 0;
+  // Fills the per-surface material table on worker threads and uploads the records that differ from what the buffer holds
+  // (all of them without rtx.incrementalSurfaceMaterialUpload). The slots of a point instancer after its first are written by
+  // the GPU culling pass from their template. The camera-medium record, if any, goes last.
+  void SceneManager::uploadSurfaceMaterials(const Rc<RtxContext>& ctx) {
+    const SurfaceTable& surfaceTable = m_accelManager.getSurfaceTable();
+    const uint32_t runCount = uint32_t(surfaceTable.runCount());
     const auto& materialTable = m_surfaceMaterialCache.getObjectTable();
-    unsigned char* out = data.data();
-    const unsigned char* uploaded = m_uploadedSurfaceMaterialData.data();
-    uint8_t* flags = m_surfaceMaterialSlotFlags.data();
-    constexpr uint8_t kDirty = 1, kGpuOwned = 2;
+    const bool hasMediumMaterial = m_startInMediumMaterialIndex_inCache != kInvalidMaterialCacheIndex;
 
-    const auto writeRecord = [&](uint32_t slot, const RtSurfaceMaterial& material) {
-      size_t offset = size_t(slot) * kSurfaceMaterialGPUSize;
-      material.writeGPUData(out, offset, slot);
-      const bool dirty = !canDiff || slot >= comparable ||
-        std::memcmp(out + size_t(slot) * kSurfaceMaterialGPUSize, uploaded + size_t(slot) * kSurfaceMaterialGPUSize, kSurfaceMaterialGPUSize) != 0;
-      flags[slot] = dirty ? kDirty : 0;
+    m_surfaceMaterialRecords.setMirror(RtxOptions::accelIncrementalSelfCheckFrames() != 0);
+    if (m_uploadedSurfaceMaterialBuffer != m_surfaceMaterialBuffer || !RtxOptions::incrementalSurfaceMaterialUpload()) {
+      m_surfaceMaterialRecords.forget();
+      m_uploadedSurfaceMaterialBuffer = m_surfaceMaterialBuffer;
+    }
+    m_surfaceMaterialRecords.begin(surfaceTable.runs());
+    if (hasMediumMaterial) {
+      m_surfaceMaterialRecords.appendSlot();
+    }
+
+    const auto writeRecord = [&](uint32_t run, uint32_t slot, uint32_t materialIndex) {
+      assert(materialIndex < materialTable.size());
+      size_t offset = size_t(run) * kSurfaceMaterialGPUSize;
+      materialTable[materialIndex].writeGPUData(m_surfaceMaterialRecords.records(), offset, slot);
+      m_surfaceMaterialRecords.noteRecord(run);
     };
-
     constexpr uint32_t kChunk = 1024;
-    const uint32_t chunkCount = (surfaceCount + kChunk - 1) / kChunk;
+    const uint32_t chunkCount = (runCount + kChunk - 1) / kChunk;
     const auto processChunk = [&](uint32_t chunk) {
       const uint32_t begin = chunk * kChunk;
-      const uint32_t end = std::min(surfaceCount, begin + kChunk);
-      for (uint32_t i = begin; i < end; ++i) {
-        const RtSurface& surf = surfaces[i]->surface;
-        // For PointInstancer duplicates (entries beyond the template), skip
-        // writeGPUData - the GPU culling shader copies the template material.
-        if (surf.instancesToObject != nullptr &&
-            surf.surfaceIndexOfFirstInstance != SIZE_MAX &&
-            i > surf.surfaceIndexOfFirstInstance) {
-          flags[i] = kGpuOwned;
-          continue;
-        }
-        assert(surf.surfaceMaterialIndex < materialTable.size());
-        writeRecord(i, materialTable[surf.surfaceMaterialIndex]);
+      const uint32_t end = std::min(runCount, begin + kChunk);
+      for (uint32_t r = begin; r < end; ++r) {
+        writeRecord(r, surfaceTable.runs()[r].first, surfaceTable.instances[r]->surface.surfaceMaterialIndex);
       }
     };
     if (chunkCount <= 2) {
@@ -3794,54 +4125,17 @@ namespace dxvk {
       concurrency::parallel_for<uint32_t>(0, chunkCount, processChunk);
     }
 
-    if (m_startInMediumMaterialIndex_inCache != kInvalidMaterialCacheIndex) {
-      writeRecord(surfaceCount, materialTable[m_startInMediumMaterialIndex_inCache]);
-      m_startInMediumMaterialIndex = surfaceCount;
+    if (hasMediumMaterial) {
+      m_startInMediumMaterialIndex = surfaceTable.slotCount();
+      writeRecord(runCount, m_startInMediumMaterialIndex, m_startInMediumMaterialIndex_inCache);
     } else {
       m_startInMediumMaterialIndex = SURFACE_INDEX_INVALID;
     }
     m_lastUploadedStartInMediumMaterialIndexInCache = m_startInMediumMaterialIndex_inCache;
 
-    if (!canDiff) {
-      // The sequential path uploaded a zero-filled table; keep the GPU-owned slots identical.
-      for (uint32_t i = 0; i < recordCount; ++i) {
-        if (flags[i] == kGpuOwned) {
-          std::memset(out + size_t(i) * kSurfaceMaterialGPUSize, 0, kSurfaceMaterialGPUSize);
-        }
-      }
-      ctx->writeToBuffer(m_surfaceMaterialBuffer, 0, data.size(), data.data());
-    } else {
-      constexpr uint32_t kMergeGap = 8;
-      uint32_t runStart = UINT32_MAX, runEnd = 0;
-      const auto flushRun = [&]() {
-        if (runStart != UINT32_MAX) {
-          const size_t offset = size_t(runStart) * kSurfaceMaterialGPUSize;
-          ctx->writeToBuffer(m_surfaceMaterialBuffer, offset, size_t(runEnd - runStart) * kSurfaceMaterialGPUSize, out + offset);
-          runStart = UINT32_MAX;
-        }
-      };
-      for (uint32_t i = 0; i < recordCount; ++i) {
-        if (flags[i] != kDirty) {
-          continue;
-        }
-        if (runStart != UINT32_MAX && i > runEnd + kMergeGap) {
-          flushRun();
-        }
-        if (runStart == UINT32_MAX) {
-          runStart = i;
-        }
-        runEnd = i + 1;
-      }
-      flushRun();
-    }
-
-    m_uploadedSurfaceMaterialBuffer = m_surfaceMaterialBuffer;
-    m_uploadedSurfaceMaterialData.swap(data);
-    for (uint32_t i = 0; i < recordCount; ++i) {
-      if (flags[i] == kGpuOwned) {
-        std::memset(m_uploadedSurfaceMaterialData.data() + size_t(i) * kSurfaceMaterialGPUSize, 0xA5, kSurfaceMaterialGPUSize);
-      }
-    }
+    m_surfaceMaterialRecords.upload([&](size_t offset, size_t size, const void* data) {
+      ctx->writeToBuffer(m_surfaceMaterialBuffer, offset, size, data);
+    });
   }
 
   void SceneManager::prepareSceneData(Rc<RtxContext> ctx, DxvkBarrierSet& execBarriers) {
@@ -4187,7 +4481,7 @@ namespace dxvk {
       }
     }
     const bool startInMediumStateChanged = m_startInMediumMaterialIndex_inCache != m_lastUploadedStartInMediumMaterialIndexInCache;
-    bool materialSlotFlagsThisFrame = false; // [PointInstancerCheck]
+    bool surfaceMaterialsUploaded = false; // [PointInstancerCheck]
     // A live material written in place changes the tables without a scene change (patchLiveMaterialSlots).
     // So does a displacement scale option, which every displaced record bakes in.
     const float displacementFactors[3] = {
@@ -4223,8 +4517,6 @@ namespace dxvk {
         ScopedGpuProfileZone(ctx, "updateSurfaceMaterials");
         // Note: We duplicate the materials in the buffer so we don't have to do pointer chasing on the GPU
         size_t surfaceMaterialsGPUSize = m_accelManager.getSurfaceCount() * kSurfaceMaterialGPUSize;
-        const uint32_t expectedSurfaceMaterialEntries = m_accelManager.getSurfaceCount()
-          + (m_startInMediumMaterialIndex_inCache != kInvalidMaterialCacheIndex ? 1u : 0u);
         if (m_startInMediumMaterialIndex_inCache != kInvalidMaterialCacheIndex) {
           surfaceMaterialsGPUSize += kSurfaceMaterialGPUSize;
         }
@@ -4236,47 +4528,8 @@ namespace dxvk {
 
         // Material records read a few option values; capture them once (see beginMaterialGpuWriteBatch).
         beginMaterialGpuWriteBatch();
-        if (RtxOptions::incrementalSurfaceMaterialUpload()) {
-          uploadSurfaceMaterialsIncremental(ctx, surfaceMaterialsGPUSize);
-          materialSlotFlagsThisFrame = true;
-        } else {
-        m_uploadedSurfaceMaterialBuffer = nullptr;
-        m_uploadedSurfaceMaterialData.clear();
-        std::size_t dataOffset = 0;
-        uint32_t surfaceIndex = 0;
-        std::vector<unsigned char> surfaceMaterialsGPUData(surfaceMaterialsGPUSize);
-        for (auto&& pInstance : m_accelManager.getOrderedInstances()) {
-          // For PointInstancer duplicates (entries beyond the template), skip
-          // writeGPUData - the GPU culling shader copies the template material.
-          const auto& surf = pInstance->surface;
-          if (surf.instancesToObject != nullptr &&
-              surf.surfaceIndexOfFirstInstance != SIZE_MAX &&
-              surfaceIndex > surf.surfaceIndexOfFirstInstance) {
-            dataOffset += kSurfaceMaterialGPUSize;
-          } else {
-            assert(surf.surfaceMaterialIndex < m_surfaceMaterialCache.getObjectTable().size());
-            auto&& surfaceMaterial = m_surfaceMaterialCache.getObjectTable()[surf.surfaceMaterialIndex];
-            surfaceMaterial.writeGPUData(surfaceMaterialsGPUData.data(), dataOffset, surfaceIndex);
-          }
-          surfaceIndex++;
-        }
-
-        if (m_startInMediumMaterialIndex_inCache != kInvalidMaterialCacheIndex) {
-          auto&& surfaceMaterial = m_surfaceMaterialCache.getObjectTable()[m_startInMediumMaterialIndex_inCache];
-          surfaceMaterial.writeGPUData(surfaceMaterialsGPUData.data(), dataOffset, surfaceIndex);
-          m_startInMediumMaterialIndex = surfaceIndex;
-          surfaceIndex++;
-        } else {
-          m_startInMediumMaterialIndex = SURFACE_INDEX_INVALID;
-        }
-
-        assert(surfaceIndex == expectedSurfaceMaterialEntries);
-        assert(dataOffset == surfaceMaterialsGPUSize);
-        assert(surfaceMaterialsGPUData.size() == surfaceMaterialsGPUSize);
-        m_lastUploadedStartInMediumMaterialIndexInCache = m_startInMediumMaterialIndex_inCache;
-
-        ctx->writeToBuffer(m_surfaceMaterialBuffer, 0, surfaceMaterialsGPUData.size(), surfaceMaterialsGPUData.data());
-        } // !rtx.incrementalSurfaceMaterialUpload
+        uploadSurfaceMaterials(ctx);
+        surfaceMaterialsUploaded = true;
         // The core material records are written in the same option-capture batch.
         if (m_coreMaterials) {
           m_coreMaterials->writeAndUpload(ctx, *this);
@@ -4300,7 +4553,7 @@ namespace dxvk {
     }
     // rtx.coreMaterial.census, logging only, every 300 frames over the surface list just uploaded.
     if (RtxOptions::CoreMaterial::census()) {
-      runMaterialCensus(m_accelManager.getOrderedInstances(), m_surfaceMaterialCache.getObjectTable(),
+      runMaterialCensus(m_accelManager.getSurfaceTable(), m_surfaceMaterialCache.getObjectTable(),
                         m_surfaceMaterialExtensionCache.getObjectTable(), m_device->getCurrentFrameId());
     }
     ctx->recordGpuStageTiming("SceneSurfaceMaterialUpload");
@@ -4308,8 +4561,12 @@ namespace dxvk {
     {
       const uint32_t checkFrames = RtxOptions::accelIncrementalSelfCheckFrames();
       if (checkFrames != 0 && m_device->getCurrentFrameId() % checkFrames == 0) {
-        // kGpuOwned in uploadSurfaceMaterialsIncremental.
-        m_accelManager.selfCheckPointInstancers(materialSlotFlagsThisFrame ? &m_surfaceMaterialSlotFlags : nullptr, 2);
+        m_accelManager.selfCheckPointInstancers(surfaceMaterialsUploaded ? &m_surfaceMaterialRecords.uploadedRuns() : nullptr);
+        const uint32_t materialMismatches = m_surfaceMaterialRecords.countMirrorMismatches();
+        if (materialMismatches != 0) {
+          Logger::warn(str::format("[SurfaceMaterialCheck] frame ", m_device->getCurrentFrameId(), ": ", materialMismatches,
+            " surface material slots differ from the uploaded records."));
+        }
       }
     }
     m_accelManager.dispatchPointInstancerCulling(ctx, m_cameraManager, m_surfaceMaterialBuffer);
@@ -5813,6 +6070,13 @@ namespace dxvk {
     // together, so the two do not match one to one).
     const AccelManager::BuildStats bs = m_accelManager.takeBuildStats();
     const uint32_t f = std::max(bs.frames, 1u);
+    std::string builtBy;
+    for (uint32_t cause = 0; cause < uint32_t(AccelManager::BuildCause::Count); ++cause) {
+      if (bs.dynamicBuiltBy[cause] != 0) {
+        builtBy += str::format(builtBy.empty() ? " (" : ", ", AccelManager::buildCauseName(AccelManager::BuildCause(cause)), " ", bs.dynamicBuiltBy[cause]);
+      }
+    }
+    builtBy += builtBy.empty() ? "" : ")";
     Logger::info(str::format(
       "[AccelMem] builds over ", bs.frames, " frames (", bs.unchangedFrames, " unchanged)",
       " | merged dirty: move ", bs.dirtyByMove, ", hide/show ", bs.dirtyByHide, ", destroy ", bs.dirtyByDestroy,
@@ -5821,7 +6085,8 @@ namespace dxvk {
       "; added instances ", bs.addedInstances,
       " | merged BLAS: rebuilt ", bs.bucketsBuilt, ", refit ", bs.bucketsRefit, ", unchanged-skip ", bs.bucketsBuildSkipped,
       " (", bs.bucketPrimsBuilt / f, " prims/frame), cap splits ", bs.bucketsSplitByCap, ", cluster pulls ", bs.clusterPulls, ", young folds ", bs.clusterFolds, ", OMM-BLAS refits avoided ", bs.ommBlasRefitsAvoided,
-      " | per-geometry BLAS: built ", bs.dynamicBuilt, ", refit ", bs.dynamicRefit, ", refit-limit rebuilds ", bs.refitLimitRebuilds,
+      " | per-geometry BLAS: built ", bs.dynamicBuilt, builtBy, ", refit ", bs.dynamicRefit, ", refit-limit rebuilds ", bs.refitLimitRebuilds, ", hidden-vertex rebuilds ", bs.hiddenVertexRebuilds, ", hidden-vertex refits ", bs.hiddenVertexRefits,
+      ", kept without a micromap while changing ", bs.changingWithoutOmm,
       ", particle rebuilds ", bs.particleRebuilds, " (", bs.particleSpareReuses, " into the spare)",
       "; promoted to own BLAS: moved ", bs.promotedMoved, ", hidden/shown ", bs.promotedToggled, ", chronically dirty ", bs.promotedChronic,
       ", mover backoffs ", bs.moverBackoffs,

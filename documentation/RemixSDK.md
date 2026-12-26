@@ -119,7 +119,7 @@ Light:
     * `remixapi_LightInfoDistantEXT` -- distant (sun)
     * `remixapi_LightInfoDomeEXT` - dome (sky)
 * `.hash` should be a unique ID, it is used to identify the light source between the current and previous frame for a more stable denoising / light sampling
-* A created light stays in the scene every frame until `remixapi_Interface::DestroyLight`. To change its parameters, call `remixapi_Interface::UpdateLightDefinition` with the same handle. Do not destroy and re-create the same `.hash` in one frame: the destroy is applied at the end of the frame, after the create.
+* A created light stays in the scene every frame until `remixapi_Interface::DestroyLight`. To change its parameters, call `remixapi_Interface::UpdateLightDefinition` with the same handle. Creating a light again with the same `.hash` in the frame that destroyed it also works: it replaces the light.
 
 ---
 

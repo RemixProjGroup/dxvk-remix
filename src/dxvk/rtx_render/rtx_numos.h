@@ -19,8 +19,10 @@
 // lights get it divided out here and the shaders through RaytraceArgs::skyRadianceUnscale.
 
 #include <memory>
+#include <optional>
 
 #include "rtx_common_object.h"
+#include "../../util/util_vector.h"
 #include "rtx_option.h"
 #include "rtx_resources.h"
 
@@ -51,6 +53,9 @@ namespace dxvk {
       "provider then discards what it measured about the old world (NUMOS's automatic ground level), and the VRAM "
       "budget releases GPU memory the old world held (see rtx.vramBudget.enable). A teleport "
       "that moves the camera far (rtx.atmosphere.cloudAnchorCutKm) is detected without it.");
+    RTX_OPTION("rtx.numos", bool, logLights, false,
+      "Logs the direction, strength and cloud shading of the sun and moon lights of every ray traced frame, as they are "
+      "handed to the light manager. For tests: the log grows by one line per light and frame.");
     RTX_OPTION("rtx.numos", bool, cloudMotionVectors, true,
       "Gives pixels where the clouds hide the surface behind them the clouds' own depth and screen-space motion "
       "vectors, which the upscalers, ray reconstruction and frame generation read. Without it they move the clouds "
@@ -105,6 +110,33 @@ namespace dxvk {
     const Rc<DxvkBuffer>& argsBuffer() const { return m_argsBuffer; }
     numos::Renderer& renderer();
 
+    // The sky a frontend reads from the game itself (rtx.gameSky): the directions towards its sun and moon (engine
+    // space), whether its moon is the night's light, and its clock. While set and rtx.atmosphere.timeCycleEnable is
+    // off, it places NUMOS's sun this frame in place of rtx.atmosphere.sunElevation and sunRotation, without changing
+    // those options. The moon, while it is the night's light, takes the first moon's place. The clock, when given, sets
+    // the time of day the stars and the real moon turn with. Empty gives the sky back to the options. Render thread.
+    struct GameSky {
+      Vector3 towardSun { 0.0f, 1.0f, 0.0f };
+      std::optional<Vector3> towardMoon;
+      bool moonIsDominant = false;
+      std::optional<float> timeOfDayHours;
+      bool clockRunning = true;
+    };
+    void setGameSky(const std::optional<GameSky>& sky) { m_gameSky = sky; }
+    // What the game's sky did in the last frame, for the menus.
+    struct GameSkyState {
+      bool set = false;       // a frontend gives the game's sky
+      bool applied = false;   // it placed the sun (false while the time cycle runs or NUMOS is off)
+      float elevationDeg = 0.0f;
+      float rotationDeg = 0.0f;
+      bool moonApplied = false;  // the game's moon placed the first moon
+      float moonElevationDeg = 0.0f;
+      float moonRotationDeg = 0.0f;
+      std::optional<float> timeOfDayHours;  // the game's clock, when it gives one
+      bool clockRunning = true;
+    };
+    const GameSkyState& gameSkyState() const { return m_gameSkyState; }
+
   private:
     struct Impl;  // NUMOS types stay out of this header, which dxvk_objects.h spreads everywhere
 
@@ -135,6 +167,8 @@ namespace dxvk {
     uint32_t m_lastWorldChangeCount = 0;  // rtx.skyProvider.worldChangeCount last seen
     std::string m_lastGameStrike;         // the last __sky.lightningStrike value seen
     bool m_hostSkyOverride = false;
+    std::optional<GameSky> m_gameSky;
+    GameSkyState m_gameSkyState;
     bool m_postDepthDone = false;  // dispatchPostDepth ran since this frame's beginFrame
     bool m_argsCleared = false;    // the args buffer was zeroed once (it is read even while NUMOS is off)
   };

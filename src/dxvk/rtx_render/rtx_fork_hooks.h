@@ -133,7 +133,7 @@ namespace dxvk {
     // Implementation in rtx_fork_capture.cpp.
     void captureCoordSystemSkip(lss::Export& exportPrep);
 
-    // Drains the deferred external-light erases, updates and activations, in that order,
+    // Drains the deferred external-light erases and activations, in that order,
     // then activates the persistent lights.
     // Called at the top of LightManager::prepareSceneData, before linearization.
     // Requires friend access to LightManager (see rtx_light_manager.h).
@@ -393,6 +393,11 @@ namespace dxvk {
     // developer adds the FSR frame generation counters and its debug overlay, which the player menu leaves out.
     // Implementation in rtx_fork_upscaler_ui.cpp.
     void showFrameGenerationOptions(const Rc<DxvkContext>& ctx, bool isDlfgSupported, bool developer);
+
+    // Says which DLSS feature failed, or that XeSS did, and what runs instead.
+    // Draws nothing when the selected upscaler is not the replacement for a failed one.
+    // Implementation in rtx_fork_upscaler_ui.cpp.
+    void showUpscalerFailure(const Rc<DxvkContext>& ctx);
 
     // Draws the FSR upscaler settings: the status, the preset combo and the render resolution.
     // Implementation in rtx_fork_upscaler_ui.cpp.

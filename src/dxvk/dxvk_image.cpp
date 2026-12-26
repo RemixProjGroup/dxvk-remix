@@ -162,18 +162,24 @@ namespace dxvk {
       dedicatedRequirements.requiresDedicatedAllocation = VK_TRUE;
     }
 
-    // Ask driver whether we should be using a dedicated allocation
-    m_image.memory = memAlloc.alloc(&memReq.memoryRequirements,
-      dedicatedRequirements, dedMemoryAllocInfo, memFlags, hints, category);
-    
+    // The destructor does not run when the constructor throws, so the image is destroyed here.
+    try {
+      // Ask driver whether we should be using a dedicated allocation
+      m_image.memory = memAlloc.alloc(&memReq.memoryRequirements,
+        dedicatedRequirements, dedMemoryAllocInfo, memFlags, hints, category);
+
+      // Try to bind the allocated memory slice to the image
+      if (m_vkd->vkBindImageMemory(m_vkd->device(), m_image.image,
+            m_image.memory.memory(), m_image.memory.offset()) != VK_SUCCESS)
+        throw DxvkError("DxvkImage::DxvkImage: Failed to bind device memory");
+    } catch (...) {
+      m_vkd->vkDestroyImage(m_vkd->device(), m_image.image, nullptr);
+      throw;
+    }
+
     // NV-DXVK start: Implement memory profiler
     m_tracker.finalize(m_image.memory.length(), (m_image.memory.propertyFlags() & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0, (m_image.memory.propertyFlags() != memFlags));
     // NV-DXVK end
-    
-    // Try to bind the allocated memory slice to the image
-    if (m_vkd->vkBindImageMemory(m_vkd->device(), m_image.image,
-          m_image.memory.memory(), m_image.memory.offset()) != VK_SUCCESS)
-      throw DxvkError("DxvkImage::DxvkImage: Failed to bind device memory");
 
     if (unlikely(AllocationTrace::active()) && category == DxvkMemoryStats::Category::AppTexture)
       AllocationTrace::onImageCreated(*this, name);

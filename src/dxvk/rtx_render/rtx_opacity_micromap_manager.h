@@ -30,6 +30,7 @@
 #include "rtx_common_object.h"
 #include "rtx_staging.h"
 #include "rtx_omm_request_stats_purge.h"
+#include "rtx_slot_ranges.h"
 #include <vector>
 #include <list>
 #include <unordered_map>
@@ -64,6 +65,13 @@ namespace dxvk {
                "When an instance finds that its registered opacity micromap is no longer cached (evicted, dropped for a "
                "rebake, or destroyed with another instance that shared it), registers it again. Without this, such an "
                "instance traces without a micromap until it is recreated.");
+    RTX_OPTION("rtx.opacityMicromap", uint32_t, changingGeometryFrames, 0,
+               "Leaves the opacity micromap out of geometry whose vertices keep changing, such as swaying grass, leaves or a "
+               "character's hair. Geometry with a micromap cannot be updated and is built in full in every frame it changes, "
+               "which costs more GPU time than the micromap saves. Its cutouts are alpha tested instead, so the image stays "
+               "the same.\n"
+               "The value is the number of changes, without a pause of as many frames, after which geometry counts as "
+               "changing, and the number of frames it must keep still to get its micromap back. 8 works well. 0 = off.");
 
 
     struct Cache {
@@ -977,8 +985,7 @@ namespace dxvk {
     };
     std::unordered_map<const RtInstance*, SoftInstanceHash> m_softInstanceHashes;
     // Per-surface table: uint2 per surface slot (x: bindless + 1 | level << 16 | 2-state << 20, y: first data word).
-    std::vector<uint32_t> m_softTable;
-    std::vector<uint32_t> m_softUploadedTable;
+    slot_ranges::SlotRecordTable m_softTable { 2 * sizeof(uint32_t), slot_ranges::CopySlots::RepeatTemplate };
     Rc<DxvkBuffer> m_softTableBuffer;
     uint32_t m_softTableBindlessIndex = UINT32_MAX;
     uint32_t m_softTableAcquireFrame = 0;

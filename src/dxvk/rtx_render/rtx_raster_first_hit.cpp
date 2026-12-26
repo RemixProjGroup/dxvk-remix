@@ -314,8 +314,7 @@ namespace dxvk {
   void RtxRasterFirstHit::buildRecords(RtxContext& ctx, const RaytraceArgs& args, uint32_t primaryMask) {
     ScopedCpuProfileZone();
     const AccelManager& accel = ctx.getSceneManager().getAccelManager();
-    const std::vector<RtInstance*>& instances = accel.getOrderedInstances();
-    const std::vector<uint32_t>& firstIndexOffsets = accel.getOrderedInstanceFirstIndexOffsets();
+    const SurfaceTable& surfaceTable = accel.getSurfaceTable();
     const bool separateUnordered = RtxOptions::enableSeparateUnorderedApproximations();
     const uint32_t frameId = ctx.getDevice()->getCurrentFrameId();
 
@@ -329,11 +328,11 @@ namespace dxvk {
 
     m_records.clear();
     m_census = Census();
-    m_census.surfaces = uint32_t(instances.size());
+    m_census.surfaces = surfaceTable.slotCount();
 
-    const PointInstancerBatch* batch = nullptr;
-    for (uint32_t surfaceIndex = 0; surfaceIndex < instances.size(); surfaceIndex++) {
-      const RtInstance* instance = instances[surfaceIndex];
+    for (size_t r = 0; r < surfaceTable.runCount(); r++) {
+      const RtInstance* instance = surfaceTable.instances[r];
+      const slot_ranges::SlotRun& slots = surfaceTable.runs()[r];
       if (instance == nullptr) {
         continue;
       }
@@ -342,34 +341,20 @@ namespace dxvk {
       }
 
       const VkAccelerationStructureInstanceKHR& vkInstance = instance->getVkInstance();
-      const bool pointInstancer = instance->surface.instancesToObject != nullptr;
-      uint32_t tlasInstanceByteOffset = 0;
-      bool tlasMask = false;
-      if (pointInstancer) {
-        const size_t first = instance->surface.surfaceIndexOfFirstInstance;
-        if (first != SIZE_MAX && first <= surfaceIndex) {
-          if (batch == nullptr || batch->baseSurfaceIndex != first) {
-            const auto it = pointInstancerBatches.find(uint32_t(first));
-            batch = it != pointInstancerBatches.end() ? it->second : nullptr;
-          }
-          if (batch != nullptr && surfaceIndex - first < batch->instanceCount) {
-            tlasInstanceByteOffset = batch->instanceBufferByteOffset +
-              (surfaceIndex - uint32_t(first)) * uint32_t(sizeof(VkAccelerationStructureInstanceKHR));
-            tlasMask = true;
-          }
-        }
-      }
+      const auto batch = instance->surface.instancesToObject != nullptr
+        ? pointInstancerBatches.find(slots.first)
+        : pointInstancerBatches.end();
 
       if ((vkInstance.mask & primaryMask) == 0) {
         continue;
       }
-      m_census.primarySurfaces++;
+      m_census.primarySurfaces += slots.count;
 
       // Split (billboard) geometry and multi-range geometry have no single triangle range for this slot.
       const BlasEntry* blas = instance->getBlas();
-      if (blas == nullptr || instance->getBillboardCount() != 0 || firstIndexOffsets[surfaceIndex] != 0 ||
+      if (blas == nullptr || instance->getBillboardCount() != 0 || surfaceTable.firstIndexOffsets[r] != 0 ||
           blas->buildRanges.size() != 1) {
-        m_census.undrawable++;
+        m_census.undrawable += slots.count;
         continue;
       }
       const uint32_t primitiveCount = blas->buildRanges[0].primitiveCount;
@@ -378,9 +363,6 @@ namespace dxvk {
       }
 
       RasterFirstHitDrawRecord record = {};
-      record.surfaceIndex = surfaceIndex;
-      record.customIndex = (vkInstance.instanceCustomIndex & ~uint32_t(CUSTOM_INDEX_SURFACE_MASK)) |
-                           (surfaceIndex & uint32_t(CUSTOM_INDEX_SURFACE_MASK));
       record.primitiveCount = primitiveCount;
       record.flags = vkInstance.mask & RASTER_FIRST_HIT_RECORD_MASK_BITS;
       if ((vkInstance.flags & VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR) != 0) {
@@ -394,24 +376,35 @@ namespace dxvk {
       if (instance->surface.alphaState.isDecal) {
         record.flags |= RASTER_FIRST_HIT_RECORD_FLAG_DECAL;
       }
-      if (tlasMask) {
+      if (batch != pointInstancerBatches.end()) {
         record.flags |= RASTER_FIRST_HIT_RECORD_FLAG_TLAS_MASK;
-        record.tlasInstanceByteOffset = tlasInstanceByteOffset;
-        m_census.pointInstanceSlots++;
+        m_census.pointInstanceSlots += slots.count;
       }
 
-      // Geometry that changes on the GPU (skinning, refits, deformation) has no reliable bind pose bounds.
+      // Geometry that changes on the GPU (skinning, refits, deformation) has no reliable bind pose bounds. The bounds of
+      // a world-space capture are those of its shader's input.
       const AxisAlignedBoundingBox& bounds = blas->input.getGeometryData().boundingBox;
-      const bool changing = blas->deforming || blas->frameLastUpdated + 1 >= frameId || blas->input.getSkinningState().numBones > 0;
+      const bool changing = blas->deforming || blas->frameLastUpdated + 1 >= frameId || blas->input.getSkinningState().numBones > 0 ||
+                            blas->input.getGeometryData().worldSpacePositions;
       if (bounds.isValid() && !changing) {
         record.boundsMin = vec3(bounds.minPos.x, bounds.minPos.y, bounds.minPos.z);
         record.boundsMax = vec3(bounds.maxPos.x, bounds.maxPos.y, bounds.maxPos.z);
       } else {
         record.flags |= RASTER_FIRST_HIT_RECORD_FLAG_NO_BOUNDS;
-        m_census.noBounds++;
+        m_census.noBounds += slots.count;
       }
 
-      m_records.push_back(record);
+      // Every placement of a point instancer is drawn on its own.
+      for (uint32_t surfaceIndex = slots.first; surfaceIndex < slots.end(); surfaceIndex++) {
+        record.surfaceIndex = surfaceIndex;
+        record.customIndex = (vkInstance.instanceCustomIndex & ~uint32_t(CUSTOM_INDEX_SURFACE_MASK)) |
+                             (surfaceIndex & uint32_t(CUSTOM_INDEX_SURFACE_MASK));
+        if (batch != pointInstancerBatches.end()) {
+          record.tlasInstanceByteOffset = batch->second->instanceBufferByteOffset +
+            (surfaceIndex - slots.first) * uint32_t(sizeof(VkAccelerationStructureInstanceKHR));
+        }
+        m_records.push_back(record);
+      }
     }
 
     m_census.records = uint32_t(m_records.size());

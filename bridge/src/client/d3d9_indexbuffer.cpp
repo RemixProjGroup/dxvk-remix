@@ -68,6 +68,11 @@ void Direct3DIndexBuffer9_LSS::onDestroy() {
 
 HRESULT Direct3DIndexBuffer9_LSS::Lock(UINT OffsetToLock, UINT SizeToLock, void** ppbData, DWORD Flags) {
   LogFunctionCall();
+
+  if (ppbData == nullptr) {
+    return D3DERR_INVALIDCALL;
+  }
+
   {
     BRIDGE_PARENT_DEVICE_LOCKGUARD();
     const auto hresult = lock(OffsetToLock, SizeToLock, ppbData, Flags);

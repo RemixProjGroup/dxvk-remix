@@ -103,11 +103,11 @@ bool shouldRespawn(GpuDustParticle particle)
 
 float3 evalLighting(GpuDustParticle particle)
 {
-  MinimalSurfaceInteraction surfaceInteraction;
-  surfaceInteraction.position = particle.position;
-  float3 viewDir = particle.position - cameraGetWorldPosition(cb.camera);
-  
-  return evalVolumetricConsumerNEE(FilteredAccumulatedRadianceY, FilteredAccumulatedRadianceCoCg, cb.volumeArgs, surfaceInteraction, normalize(viewDir), froxelVolumeMain, true, particleCb.anisotropy);
+  const float3 viewDir = normalize(particle.position - cameraGetWorldPosition(cb.camera));
+
+  return loadVolumetricCache(FilteredAccumulatedRadianceY, FilteredAccumulatedRadianceCoCg, cb.volumeArgs, particle.position, froxelVolumeMain)
+           .evaluateHenyeyGreenstein(viewDir, particleCb.anisotropy)
+       * cb.volumeArgs.volumetricConsumerGain;
 }
 
 float calculateOpacity(GpuDustParticle particle)

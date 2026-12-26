@@ -132,6 +132,8 @@ namespace dxvk {
     Rc<DxvkSampler> m_defaultSampler;
 
     std::vector<std::string> m_zones;
+    // The [PerfGpu] stage names of the zones (rtx.profile.splitSkyStages), which the timing keeps by address.
+    std::unordered_map<std::string, std::string> m_zoneStages;
   };
 
 }

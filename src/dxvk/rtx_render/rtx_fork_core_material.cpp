@@ -46,12 +46,6 @@ namespace dxvk {
       END_PARAMETER()
     };
 
-    bool isPointInstancerDuplicate(uint32_t surfaceIndex, const RtSurface& surface) {
-      return surface.instancesToObject != nullptr &&
-             surface.surfaceIndexOfFirstInstance != SIZE_MAX &&
-             surfaceIndex > surface.surfaceIndexOfFirstInstance;
-    }
-
     bool isTwoSided(const RtInstance& instance) {
       return (instance.getVkInstance().flags & VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR) != 0;
     }
@@ -87,7 +81,7 @@ namespace dxvk {
                               const unsigned char* sideTable, uint32_t sideCount) {
       const uint32_t alpha = readU32(core, CORE_MATERIAL_OFFSET_ALPHA);
       const uint32_t tail = readU32(core, CORE_MATERIAL_OFFSET_TAIL);
-      const RtSurface::AlphaState& a = surface.alphaState;
+      const RtSurface::AlphaState a = surface.gpuAlphaState();
 
       // Alpha / surface dword, decoded field by field.
       const uint32_t expectedMode =
@@ -311,7 +305,9 @@ namespace dxvk {
   }
 
   CoreMaterialBuilder::CoreMaterialBuilder(DxvkDevice* device)
-    : CommonDeviceObject(device) {
+    : CommonDeviceObject(device)
+    , m_records(kRecordSize, slot_ranges::CopySlots::RepeatTemplate)
+    , m_legacyRecords(LEGACY_SURFACE_SIZE, slot_ranges::CopySlots::RepeatTemplate) {
   }
 
   CoreMaterialBuilder::~CoreMaterialBuilder() {
@@ -336,8 +332,12 @@ namespace dxvk {
     const uint32_t frame = m_device->getCurrentFrameId();
     m_writtenFrame = frame;
 
-    const std::vector<RtInstance*>& surfaces = scene.m_accelManager.getOrderedInstances();
-    const uint32_t surfaceCount = uint32_t(surfaces.size());
+    // Every run has one record, and the slots of a point instancer repeat it (the GPU culling pass copies the old record
+    // the same way).
+    const SurfaceTable& surfaceTable = scene.m_accelManager.getSurfaceTable();
+    const std::vector<RtInstance*>& instances = surfaceTable.instances;
+    const uint32_t runCount = uint32_t(instances.size());
+    const uint32_t surfaceCount = surfaceTable.slotCount();
     if (surfaceCount == 0) {
       m_tableValid = false;
       m_surfaceCount = 0;
@@ -346,19 +346,17 @@ namespace dxvk {
 
     const auto& materials = scene.m_surfaceMaterialCache.getObjectTable();
     const auto& extensions = scene.m_surfaceMaterialExtensionCache.getObjectTable();
-    m_data.resize(size_t(surfaceCount) * kRecordSize);
-    unsigned char* out = m_data.data();
+    m_records.setMirror(RtxOptions::CoreMaterial::selfCheck());
+    m_records.begin(surfaceTable.runs());
 
     // One side table entry per unique material that needs one, in first-use order (sequential, so the indices are
     // stable for an unchanged surface list).
     constexpr uint32_t kUnvisited = UINT32_MAX;
     m_materialToExtension.assign(materials.size(), kUnvisited);
     m_extensionMaterials.clear();
-    for (uint32_t i = 0; i < surfaceCount; ++i) {
-      const RtSurface& surface = surfaces[i]->surface;
-      const uint32_t materialIndex = surface.surfaceMaterialIndex;
-      if (isPointInstancerDuplicate(i, surface) || materialIndex >= materials.size() ||
-          m_materialToExtension[materialIndex] != kUnvisited) {
+    for (const RtInstance* instance : instances) {
+      const uint32_t materialIndex = instance->surface.surfaceMaterialIndex;
+      if (materialIndex >= materials.size() || m_materialToExtension[materialIndex] != kUnvisited) {
         continue;
       }
       if (materials[materialIndex].needsCoreExtension(extensions) && m_extensionMaterials.size() < SURFACE_INDEX_INVALID) {
@@ -375,25 +373,23 @@ namespace dxvk {
       materials[m_extensionMaterials[e]].writeCoreExtensionGPUData(m_extensionData.data(), offset, extensions);
     }
 
-    // Same chunking as the old record's incremental upload. Point-instancer duplicates are filled from their template below.
+    // Same chunking as the old record's incremental upload.
     constexpr uint32_t kChunk = 1024;
-    const uint32_t chunkCount = (surfaceCount + kChunk - 1) / kChunk;
+    const uint32_t chunkCount = (runCount + kChunk - 1) / kChunk;
     const auto processChunk = [&](uint32_t chunk) {
       const uint32_t begin = chunk * kChunk;
-      const uint32_t end = std::min(surfaceCount, begin + kChunk);
-      for (uint32_t i = begin; i < end; ++i) {
-        const RtInstance& instance = *surfaces[i];
+      const uint32_t end = std::min(runCount, begin + kChunk);
+      for (uint32_t r = begin; r < end; ++r) {
+        const RtInstance& instance = *instances[r];
         const RtSurface& surface = instance.surface;
-        if (isPointInstancerDuplicate(i, surface)) {
-          continue;
-        }
-        size_t offset = size_t(i) * kRecordSize;
         if (surface.surfaceMaterialIndex >= materials.size()) {
-          std::memset(out + offset, 0, kRecordSize);
+          std::memset(m_records.record(r), 0, kRecordSize);
           continue;
         }
+        size_t offset = size_t(r) * kRecordSize;
         const uint32_t coreExtension = m_materialToExtension[surface.surfaceMaterialIndex];
-        materials[surface.surfaceMaterialIndex].writeCoreGPUData(out, offset, i, surface, isTwoSided(instance), extensions,
+        materials[surface.surfaceMaterialIndex].writeCoreGPUData(m_records.records(), offset, surfaceTable.runs()[r].first,
+                                                                 surface, isTwoSided(instance), extensions,
                                                                  coreExtension == kUnvisited ? SURFACE_INDEX_INVALID : coreExtension);
       }
     };
@@ -404,24 +400,11 @@ namespace dxvk {
     } else {
       concurrency::parallel_for<uint32_t>(0, chunkCount, processChunk);
     }
-    // Point-instancer duplicate slots: the template's record (the GPU culling pass copies the old record the same way).
-    for (uint32_t i = 0; i < surfaceCount; ++i) {
-      const RtSurface& surface = surfaces[i]->surface;
-      if (isPointInstancerDuplicate(i, surface)) {
-        const size_t templateIndex = surface.surfaceIndexOfFirstInstance;
-        if (templateIndex < surfaceCount) {
-          std::memcpy(out + size_t(i) * kRecordSize, out + templateIndex * kRecordSize, kRecordSize);
-        } else {
-          std::memset(out + size_t(i) * kRecordSize, 0, kRecordSize);
-        }
-      }
-    }
-
     // Surfaces per class, for the frame feature mask's class bits.
     uint32_t classCounts[4] = {};
-    for (uint32_t i = 0; i < surfaceCount; ++i) {
-      const uint32_t tail = readU32(out + size_t(i) * kRecordSize, CORE_MATERIAL_OFFSET_TAIL);
-      ++classCounts[(tail >> CORE_MATERIAL_TAIL_CLASS_SHIFT) & CORE_MATERIAL_TAIL_CLASS_MASK];
+    for (uint32_t r = 0; r < runCount; ++r) {
+      const uint32_t tail = readU32(m_records.record(r), CORE_MATERIAL_OFFSET_TAIL);
+      classCounts[(tail >> CORE_MATERIAL_TAIL_CLASS_SHIFT) & CORE_MATERIAL_TAIL_CLASS_MASK] += surfaceTable.runs()[r].count;
     }
 
     // Buffer and bindless slot.
@@ -438,7 +421,7 @@ namespace dxvk {
       info.size = align(VkDeviceSize(std::max<uint32_t>(kMinRecords, surfaceCount + surfaceCount / 2)) * kRecordSize, 256);
       m_buffer = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXBuffer,
                                         "Core Material Buffer");
-      m_uploaded.clear();
+      m_records.forget();
     }
     if (m_buffer == nullptr) {
       m_tableValid = false;
@@ -449,31 +432,9 @@ namespace dxvk {
       m_acquireFrame = frame;
     }
 
-    // Diffed upload in merged runs of changed records.
-    const size_t comparable = std::min(m_uploaded.size(), m_data.size()) / kRecordSize;
-    constexpr uint32_t kMergeGap = 8;
-    uint32_t runStart = UINT32_MAX, runEnd = 0;
-    const auto flushRun = [&]() {
-      if (runStart != UINT32_MAX) {
-        const size_t offset = size_t(runStart) * kRecordSize;
-        ctx->writeToBuffer(m_buffer, offset, size_t(runEnd - runStart) * kRecordSize, out + offset);
-        runStart = UINT32_MAX;
-      }
-    };
-    for (uint32_t i = 0; i < surfaceCount; ++i) {
-      const size_t offset = size_t(i) * kRecordSize;
-      if (i < comparable && std::memcmp(out + offset, m_uploaded.data() + offset, kRecordSize) == 0) {
-        continue;
-      }
-      if (runStart != UINT32_MAX && i > runEnd + kMergeGap) {
-        flushRun();
-      }
-      if (runStart == UINT32_MAX) {
-        runStart = i;
-      }
-      runEnd = i + 1;
-    }
-    flushRun();
+    m_records.upload([&](size_t offset, size_t size, const void* data) {
+      ctx->writeToBuffer(m_buffer, offset, size, data);
+    });
 
     // The side table ("Core Material Extension Buffer"), small, uploaded whole when it changed. Kept allocated while
     // empty; the bindless index is reported only while it has entries.
@@ -508,7 +469,6 @@ namespace dxvk {
     m_extensionCount = m_extensionBuffer != nullptr ? extensionCount : 0;
 
     std::memcpy(m_classCounts, classCounts, sizeof(m_classCounts));
-    m_uploaded.swap(m_data);
     m_surfaceCount = surfaceCount;
     m_tableValid = true;
 
@@ -517,19 +477,20 @@ namespace dxvk {
 
   void CoreMaterialBuilder::writeLegacyRecords(const Rc<RtxContext>& ctx, SceneManager& scene) {
     const uint32_t frame = m_device->getCurrentFrameId();
-    const std::vector<RtInstance*>& surfaces = scene.m_accelManager.getOrderedInstances();
+    const SurfaceTable& surfaceTable = scene.m_accelManager.getSurfaceTable();
+    const std::vector<RtInstance*>& instances = surfaceTable.instances;
     const auto& materials = scene.m_surfaceMaterialCache.getObjectTable();
+    const uint32_t runCount = uint32_t(instances.size());
     const uint32_t surfaceCount = m_surfaceCount;
-    const unsigned char* records = m_uploaded.data();
 
     // hasLegacy and hasTextureOps are already in every core record's tail. The eye comes from the surface.
     bool anyLegacy = false, anyTextureOps = false, anyEye = false, anyTextureScroll = false;
-    for (uint32_t i = 0; i < surfaceCount; ++i) {
-      const uint32_t tail = readU32(records + size_t(i) * kRecordSize, CORE_MATERIAL_OFFSET_TAIL);
+    for (uint32_t r = 0; r < runCount; ++r) {
+      const uint32_t tail = readU32(m_records.uploadedRecord(r), CORE_MATERIAL_OFFSET_TAIL);
       anyLegacy = anyLegacy || (tail & CORE_MATERIAL_TAIL_HAS_LEGACY) != 0;
       anyTextureOps = anyTextureOps || (tail & CORE_MATERIAL_TAIL_HAS_TEXTURE_OPS) != 0;
-      anyEye = anyEye || surfaces[i]->surface.eyeParams.has_value();
-      anyTextureScroll = anyTextureScroll || surfaces[i]->surface.isTextureScrolling();
+      anyEye = anyEye || instances[r]->surface.eyeParams.has_value();
+      anyTextureScroll = anyTextureScroll || instances[r]->surface.isTextureScrolling();
     }
     m_anyTextureScroll = anyTextureScroll;
     m_anyLegacy = anyLegacy;
@@ -544,27 +505,23 @@ namespace dxvk {
         m_legacyBindlessIndex = UINT32_MAX;
       }
       m_legacyBuffer = nullptr;
-      m_legacyData.clear();
-      m_legacyUploaded.clear();
+      m_legacyRecords.forget();
       m_legacyRecordsValid = false;
       return;
     }
 
-    m_legacyData.resize(size_t(surfaceCount) * LEGACY_SURFACE_SIZE);
-    unsigned char* out = m_legacyData.data();
+    m_legacyRecords.setMirror(RtxOptions::CoreMaterial::selfCheck());
+    m_legacyRecords.begin(surfaceTable.runs());
     const uint64_t textureScrollTimeUs = GlobalTime::get().absoluteTimeUs();
     constexpr uint32_t kChunk = 1024;
-    const uint32_t chunkCount = (surfaceCount + kChunk - 1) / kChunk;
+    const uint32_t chunkCount = (runCount + kChunk - 1) / kChunk;
     const auto processChunk = [&](uint32_t chunk) {
       const uint32_t begin = chunk * kChunk;
-      const uint32_t end = std::min(surfaceCount, begin + kChunk);
-      for (uint32_t i = begin; i < end; ++i) {
-        const RtSurface& surface = surfaces[i]->surface;
-        if (isPointInstancerDuplicate(i, surface)) {
-          continue;
-        }
+      const uint32_t end = std::min(runCount, begin + kChunk);
+      for (uint32_t r = begin; r < end; ++r) {
+        const RtSurface& surface = instances[r]->surface;
         const RtSurfaceMaterial* material = surface.surfaceMaterialIndex < materials.size() ? &materials[surface.surfaceMaterialIndex] : nullptr;
-        writeLegacyRecord(out + size_t(i) * LEGACY_SURFACE_SIZE, surface, i, material, textureScrollTimeUs);
+        writeLegacyRecord(m_legacyRecords.record(r), surface, surfaceTable.runs()[r].first, material, textureScrollTimeUs);
       }
     };
     if (chunkCount <= 2) {
@@ -574,19 +531,6 @@ namespace dxvk {
     } else {
       concurrency::parallel_for<uint32_t>(0, chunkCount, processChunk);
     }
-    // Point-instancer duplicates: the template's record (the GPU culling pass copies data11-data15 from the template).
-    for (uint32_t i = 0; i < surfaceCount; ++i) {
-      const RtSurface& surface = surfaces[i]->surface;
-      if (isPointInstancerDuplicate(i, surface)) {
-        const size_t templateIndex = surface.surfaceIndexOfFirstInstance;
-        if (templateIndex < surfaceCount) {
-          std::memcpy(out + size_t(i) * LEGACY_SURFACE_SIZE, out + templateIndex * LEGACY_SURFACE_SIZE, LEGACY_SURFACE_SIZE);
-        } else {
-          std::memset(out + size_t(i) * LEGACY_SURFACE_SIZE, 0, LEGACY_SURFACE_SIZE);
-        }
-      }
-    }
-
     const VkDeviceSize requiredSize = VkDeviceSize(surfaceCount) * LEGACY_SURFACE_SIZE;
     if (m_legacyBuffer == nullptr || m_legacyBuffer->info().size < requiredSize) {
       if (m_legacyBindlessIndex != UINT32_MAX) {
@@ -600,7 +544,7 @@ namespace dxvk {
       info.size = align(VkDeviceSize(std::max<uint32_t>(kMinRecords, surfaceCount + surfaceCount / 2)) * LEGACY_SURFACE_SIZE, 256);
       m_legacyBuffer = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXBuffer,
                                               "Legacy Surface Buffer");
-      m_legacyUploaded.clear();
+      m_legacyRecords.forget();
     }
     if (m_legacyBuffer == nullptr) {
       m_legacyRecordsValid = false;
@@ -611,32 +555,9 @@ namespace dxvk {
       m_legacyAcquireFrame = frame;
     }
 
-    // Diffed upload in merged runs, as the core records.
-    const size_t comparable = std::min(m_legacyUploaded.size(), m_legacyData.size()) / LEGACY_SURFACE_SIZE;
-    constexpr uint32_t kMergeGap = 8;
-    uint32_t runStart = UINT32_MAX, runEnd = 0;
-    const auto flushRun = [&]() {
-      if (runStart != UINT32_MAX) {
-        const size_t offset = size_t(runStart) * LEGACY_SURFACE_SIZE;
-        ctx->writeToBuffer(m_legacyBuffer, offset, size_t(runEnd - runStart) * LEGACY_SURFACE_SIZE, out + offset);
-        runStart = UINT32_MAX;
-      }
-    };
-    for (uint32_t i = 0; i < surfaceCount; ++i) {
-      const size_t offset = size_t(i) * LEGACY_SURFACE_SIZE;
-      if (i < comparable && std::memcmp(out + offset, m_legacyUploaded.data() + offset, LEGACY_SURFACE_SIZE) == 0) {
-        continue;
-      }
-      if (runStart != UINT32_MAX && i > runEnd + kMergeGap) {
-        flushRun();
-      }
-      if (runStart == UINT32_MAX) {
-        runStart = i;
-      }
-      runEnd = i + 1;
-    }
-    flushRun();
-    m_legacyUploaded.swap(m_legacyData);
+    m_legacyRecords.upload([&](size_t offset, size_t size, const void* data) {
+      ctx->writeToBuffer(m_legacyBuffer, offset, size, data);
+    });
     m_legacyRecordsValid = true;
   }
 
@@ -646,8 +567,7 @@ namespace dxvk {
       m_legacyBindlessIndex = UINT32_MAX;
     }
     m_legacyBuffer = nullptr;
-    m_legacyData.clear();
-    m_legacyUploaded.clear();
+    m_legacyRecords.forget();
     m_legacyStateValid = false;
     m_legacyRecordsValid = false;
     m_anyLegacy = false;
@@ -695,7 +615,7 @@ namespace dxvk {
   void CoreMaterialBuilder::finishFrame(const Rc<RtxContext>& ctx, SceneManager& scene) {
     const uint32_t frame = m_device->getCurrentFrameId();
     m_finishedFrame = frame;
-    const uint32_t surfaceCount = uint32_t(scene.m_accelManager.getOrderedInstances().size());
+    const uint32_t surfaceCount = scene.m_accelManager.getSurfaceCount();
     const bool legacyStale = !m_legacyStateValid || m_anyTextureScroll;
     if (m_writtenFrame != frame && (!tableCurrent(surfaceCount) || legacyStale)) {
       // The old upload was skipped (scene unchanged) but the table does not describe these surfaces yet,
@@ -711,57 +631,48 @@ namespace dxvk {
 
   void CoreMaterialBuilder::selfCheck(SceneManager& scene) {
     ScopedCpuProfileZone();
-    const std::vector<RtInstance*>& surfaces = scene.m_accelManager.getOrderedInstances();
+    const SurfaceTable& surfaceTable = scene.m_accelManager.getSurfaceTable();
     const auto& materials = scene.m_surfaceMaterialCache.getObjectTable();
     const auto& extensions = scene.m_surfaceMaterialExtensionCache.getObjectTable();
     const uint32_t surfaceCount = m_surfaceCount;
-    const unsigned char* records = m_uploaded.data();
 
-    uint32_t mismatches = 0;
+    // The slots of each table that differ from its runs' records, for example a point instancer's copies.
+    uint32_t mismatches = m_records.countMirrorMismatches() + m_legacyRecords.countMirrorMismatches();
     uint32_t firstSurface = UINT32_MAX;
-    const char* firstField = "none";
+    const char* firstField = mismatches != 0 ? "slots" : "none";
     unsigned char old[kSurfaceMaterialGPUSize];
 
     // The old records are rebuilt with writeGPUData, so capture the options the same way the upload does.
     beginMaterialGpuWriteBatch();
-    for (uint32_t i = 0; i < surfaceCount && i < surfaces.size(); ++i) {
-      const RtInstance& instance = *surfaces[i];
+    const bool runsMatch = m_records.uploadedRuns() == surfaceTable.runs();
+    if (!runsMatch) {
+      ++mismatches;
+      firstField = "runs";
+    }
+    for (size_t r = 0; runsMatch && r < surfaceTable.runCount(); ++r) {
+      const uint32_t slot = surfaceTable.runs()[r].first;
+      const RtInstance& instance = *surfaceTable.instances[r];
       const RtSurface& surface = instance.surface;
-      const unsigned char* core = records + size_t(i) * kRecordSize;
+      const unsigned char* core = m_records.uploadedRecord(r);
       const char* field = nullptr;
-      if (isPointInstancerDuplicate(i, surface)) {
-        const size_t templateIndex = surface.surfaceIndexOfFirstInstance;
-        if (templateIndex >= surfaceCount ||
-            std::memcmp(core, records + templateIndex * kRecordSize, kRecordSize) != 0) {
-          field = "pointInstancerCopy";
-        }
-      } else if (surface.surfaceMaterialIndex >= materials.size()) {
+      if (surface.surfaceMaterialIndex >= materials.size()) {
         field = allZero(core, 0, kRecordSize) ? nullptr : "invalidMaterial";
       } else {
         const RtSurfaceMaterial& material = materials[surface.surfaceMaterialIndex];
         size_t offset = 0;
-        material.writeGPUData(old, offset, i);
+        material.writeGPUData(old, offset, slot);
         field = compareRecord(core, old, material, surface, isTwoSided(instance), extensions,
                               m_extensionUploaded.data(), m_extensionCount);
       }
       // The legacy record, when this table has one.
-      if (field == nullptr && m_legacyRecordsValid && m_legacyUploaded.size() >= size_t(surfaceCount) * LEGACY_SURFACE_SIZE) {
-        const unsigned char* legacy = m_legacyUploaded.data() + size_t(i) * LEGACY_SURFACE_SIZE;
-        if (isPointInstancerDuplicate(i, surface)) {
-          const size_t templateIndex = surface.surfaceIndexOfFirstInstance;
-          if (templateIndex >= surfaceCount ||
-              std::memcmp(legacy, m_legacyUploaded.data() + templateIndex * LEGACY_SURFACE_SIZE, LEGACY_SURFACE_SIZE) != 0) {
-            field = "legacyPointInstancerCopy";
-          }
-        } else {
-          field = compareLegacyRecord(legacy, surface,
-                                      surface.surfaceMaterialIndex < materials.size() ? &materials[surface.surfaceMaterialIndex] : nullptr,
-                                      GlobalTime::get().absoluteTimeUs());
-        }
+      if (field == nullptr && m_legacyRecordsValid && m_legacyRecords.uploadedRuns() == surfaceTable.runs()) {
+        field = compareLegacyRecord(m_legacyRecords.uploadedRecord(r), surface,
+                                    surface.surfaceMaterialIndex < materials.size() ? &materials[surface.surfaceMaterialIndex] : nullptr,
+                                    GlobalTime::get().absoluteTimeUs());
       }
       if (field != nullptr) {
         if (mismatches == 0) {
-          firstSurface = i;
+          firstSurface = slot;
           firstField = field;
         }
         ++mismatches;
@@ -770,7 +681,7 @@ namespace dxvk {
     endMaterialGpuWriteBatch();
 
     Logger::info(str::format("[CoreMaterial] check surfaces=", surfaceCount, " mismatches=", mismatches,
-                             " first=", firstSurface == UINT32_MAX ? std::string("none") : str::format(firstSurface, ":", firstField),
+                             " first=", firstSurface == UINT32_MAX ? std::string(firstField) : str::format(firstSurface, ":", firstField),
                              " (frame ", m_device->getCurrentFrameId(), ")"));
   }
 
@@ -871,8 +782,7 @@ namespace dxvk {
     std::memset(m_classCounts, 0, sizeof(m_classCounts));
     releaseLegacy(scene);
     m_buffer = nullptr;
-    m_data.clear();
-    m_uploaded.clear();
+    m_records.forget();
     m_tableValid = false;
     m_surfaceCount = 0;
   }

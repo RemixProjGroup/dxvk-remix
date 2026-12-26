@@ -60,10 +60,20 @@
 #include "rtx/pass/interleave_geometry.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 
 namespace dxvk {
-  static constexpr uint32_t kMaxInterleavedComponents = 3 + 3 + 2 + 1;
+  static constexpr uint32_t kMaxInterleavedComponents = 3 + 3 + 2 + 3 + 1;
+
+  namespace {
+    // A texture cutout travels as the second texcoord set and a terms stream beside the first texcoord set.
+    // See documentation/OpacityCutout.md.
+    bool hasCutoutStreams(const RasterGeometry& input) {
+      return input.cutoutTermsBuffer.defined() && input.texcoord1Buffer.defined() && input.texcoordBuffer.defined() &&
+             input.texcoord1Buffer.vertexFormat() == VK_FORMAT_R32G32_SFLOAT && input.cutoutTermsBuffer.vertexFormat() == VK_FORMAT_R16G16_SFLOAT;
+    }
+  }
 
   // Defined within an unnamed namespace to ensure unique definition across binary
   namespace {
@@ -151,6 +161,8 @@ namespace dxvk {
       STRUCTURED_BUFFER(INTERLEAVE_GEOMETRY_BINDING_NORMAL_INPUT)
       STRUCTURED_BUFFER(INTERLEAVE_GEOMETRY_BINDING_TEXCOORD_INPUT)
       STRUCTURED_BUFFER(INTERLEAVE_GEOMETRY_BINDING_COLOR0_INPUT)
+      STRUCTURED_BUFFER(INTERLEAVE_GEOMETRY_BINDING_TEXCOORD1_INPUT)
+      STRUCTURED_BUFFER(INTERLEAVE_GEOMETRY_BINDING_CUTOUT_INPUT)
       END_PARAMETER()
     };
 
@@ -338,14 +350,6 @@ namespace dxvk {
       (VkMemoryPropertyFlagBits) (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT),
       VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
 
-    m_pSmoothNormalsHashData = std::make_unique<RtxStagingDataAlloc>(
-      device,
-      "RtxStagingDataAlloc: Smooth Normals Hash Table",
-      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-      (VkBufferUsageFlags) (VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT),
-      VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
-      VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
-
     m_skinningContext = device->createContext();
     m_skinningArgs = std::make_unique<SkinningArgs>();
   }
@@ -354,9 +358,11 @@ namespace dxvk {
 
   void RtxGeometryUtils::onDestroy() {
     m_pCbData = nullptr;
-    m_pSmoothNormalsHashData = nullptr;
+    m_smoothNormalsScratch = nullptr;
     m_skinningContext = nullptr;
     m_pendingVertexUploads.clear();
+    m_pendingHistoryCopies.clear();
+    m_pendingSmoothNormals.clear();
   }
 
   void RtxGeometryUtils::dispatchSkinnedSmoothNormals(const RasterGeometry& input, RaytraceGeometry& geo) {
@@ -1170,8 +1176,13 @@ namespace dxvk {
     if (desc.hasColor0) 
       output.color0Buffer = RaytraceBuffer(targetSlice, desc.color0Offset, desc.stride, VK_FORMAT_B8G8R8A8_UNORM);
 
-    // The interleaved layout has no second texture coordinate set.
-    output.texcoord1Buffer = RaytraceBuffer();
+    // The interleaved layout has a second texture coordinate set only as a texture cutout's mask coordinates.
+    output.texcoord1Buffer = desc.hasCutout
+      ? RaytraceBuffer(targetSlice, desc.texcoord1Offset, desc.stride, VK_FORMAT_R32G32_SFLOAT)
+      : RaytraceBuffer();
+    output.cutoutTermsBuffer = desc.hasCutout
+      ? RaytraceBuffer(targetSlice, desc.cutoutTermsOffset, desc.stride, VK_FORMAT_R16G16_SFLOAT)
+      : RaytraceBuffer();
   }
 
   void RtxGeometryUtils::processGeometryBuffers(const RasterGeometry& input, RaytraceGeometry& output) {
@@ -1195,6 +1206,11 @@ namespace dxvk {
     output.texcoord1Buffer = texcoord1Interleaved
       ? RaytraceBuffer(slice, input.texcoord1Buffer.offsetFromSlice(), input.texcoord1Buffer.stride(), input.texcoord1Buffer.vertexFormat())
       : RaytraceBuffer();
+    const bool cutoutInterleaved = texcoord1Interleaved && hasCutoutStreams(input) && input.positionBuffer.matches(input.cutoutTermsBuffer) &&
+      input.positionBuffer.stride() == input.cutoutTermsBuffer.stride();
+    output.cutoutTermsBuffer = cutoutInterleaved
+      ? RaytraceBuffer(slice, input.cutoutTermsBuffer.offsetFromSlice(), input.cutoutTermsBuffer.stride(), input.cutoutTermsBuffer.vertexFormat())
+      : RaytraceBuffer();
   }
 
   size_t RtxGeometryUtils::computeOptimalVertexStride(const RasterGeometry& input, bool forceNormals) {
@@ -1209,6 +1225,10 @@ namespace dxvk {
       stride += sizeof(float) * 2;
     }
 
+    if (hasCutoutStreams(input)) {
+      stride += sizeof(float) * 2 + sizeof(uint32_t);
+    }
+
     if (input.color0Buffer.defined()) {
       stride += sizeof(uint32_t);
     }
@@ -1220,6 +1240,10 @@ namespace dxvk {
 
   void RtxGeometryUtils::cacheVertexDataOnGPU(const Rc<DxvkContext>& ctx, const RasterGeometry& input, RaytraceGeometry& output, bool forceNormals) {
     ScopedCpuProfileZone();
+    if (input.shaderWrittenVertices) {
+      ctx->emitBarrierAfterDraws(VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                 VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_SHADER_READ_BIT);
+    }
     // When forceNormals is set, we can't use the fast interleaved copy path because
     // we need to change the vertex layout to include normal space.
     if (input.isVertexDataInterleaved() && input.areFormatsGpuFriendly() && !forceNormals) {
@@ -1251,6 +1275,12 @@ namespace dxvk {
     describeInterleavedLayout(input, forceNormals, output);
 
     assert(output.buffer->info().size == align(output.stride * input.vertexCount, CACHE_LINE_SIZE));
+
+    // The exact decode does not write cutout streams. Dropping them keeps the surface from reading unwritten words.
+    assert(decode == nullptr || !output.hasCutout);
+    if (decode != nullptr) {
+      output.hasCutout = false;
+    }
 
     // The exact decode has no CPU implementation.
     bool mustUseGPU = decode != nullptr || input.positionBuffer.isPendingGpuWrite() || input.positionBuffer.mapPtr() == nullptr;
@@ -1324,6 +1354,17 @@ namespace dxvk {
       }
     }
 
+    // Only the GPU interleaves a cutout.
+    args.hasCutout = output.hasCutout;
+    if (args.hasCutout) {
+      mustUseGPU = true;
+      assert(input.texcoord1Buffer.offsetFromSlice() % 4 == 0 && input.cutoutTermsBuffer.offsetFromSlice() % 4 == 0);
+      args.texcoord1Offset = input.texcoord1Buffer.offsetFromSlice() / 4;
+      args.texcoord1Stride = input.texcoord1Buffer.stride() / 4;
+      args.cutoutTermsOffset = input.cutoutTermsBuffer.offsetFromSlice() / 4;
+      args.cutoutTermsStride = input.cutoutTermsBuffer.stride() / 4;
+    }
+
     args.minVertexIndex = 0;
     assert(output.stride % 4 == 0);
     args.outputStride = output.stride / 4;
@@ -1343,6 +1384,10 @@ namespace dxvk {
         ctx->bindResourceBuffer(INTERLEAVE_GEOMETRY_BINDING_TEXCOORD_INPUT, input.texcoordBuffer);
       if (args.hasColor0)
         ctx->bindResourceBuffer(INTERLEAVE_GEOMETRY_BINDING_COLOR0_INPUT, input.color0Buffer);
+      if (args.hasCutout) {
+        ctx->bindResourceBuffer(INTERLEAVE_GEOMETRY_BINDING_TEXCOORD1_INPUT, input.texcoord1Buffer);
+        ctx->bindResourceBuffer(INTERLEAVE_GEOMETRY_BINDING_CUTOUT_INPUT, input.cutoutTermsBuffer);
+      }
 
       ctx->setPushConstantBank(DxvkPushConstantBank::RTX);
 
@@ -1391,6 +1436,15 @@ namespace dxvk {
       offset += sizeof(float) * 2;
     }
 
+    // interleaveCutout writes these right after the texcoord.
+    output.hasCutout = hasCutoutStreams(input);
+    if (output.hasCutout) {
+      output.texcoord1Offset = offset;
+      offset += sizeof(float) * 2;
+      output.cutoutTermsOffset = offset;
+      offset += sizeof(uint32_t);
+    }
+
     output.hasColor0 = input.color0Buffer.defined();
     if (output.hasColor0) {
       output.color0Offset = offset;
@@ -1407,14 +1461,42 @@ namespace dxvk {
       describeInterleavedLayout(input, forceNormals, layout);
       processGeometryBuffers(layout, output);
     }
-    m_pendingVertexUploads.push_back({ input, output.historyBuffer[0], forceNormals });
+    // The upload replaces the normals an earlier draw of the frame queued for this geometry.
+    const Rc<DxvkBuffer>& target = output.historyBuffer[0];
+    m_pendingSmoothNormals.erase(std::remove_if(m_pendingSmoothNormals.begin(), m_pendingSmoothNormals.end(),
+                                                [&](const PendingSmoothNormals& mesh) { return mesh.normals.buffer() == target; }),
+                                 m_pendingSmoothNormals.end());
+    m_pendingVertexUploads.push_back({ input, target, forceNormals });
+  }
+
+  bool RtxGeometryUtils::isVertexWritePending(const Rc<DxvkBuffer>& buffer) const {
+    return std::any_of(m_pendingVertexUploads.begin(), m_pendingVertexUploads.end(),
+                       [&](const PendingVertexUpload& upload) { return upload.target == buffer; }) ||
+           std::any_of(m_pendingHistoryCopies.begin(), m_pendingHistoryCopies.end(),
+                       [&](const PendingHistoryCopy& copy) { return copy.target == buffer; });
+  }
+
+  void RtxGeometryUtils::copyVertexHistory(const Rc<DxvkContext>& ctx, const Rc<DxvkBuffer>& source, const Rc<DxvkBuffer>& target) {
+    if (isVertexWritePending(source) || isVertexWritePending(target)) {
+      m_pendingHistoryCopies.push_back({ source, target });
+    } else {
+      ctx->copyBuffer(target, 0, source, 0, target->info().size);
+    }
   }
 
   void RtxGeometryUtils::flushVertexDataUploads(const Rc<DxvkContext>& ctx) {
-    if (m_pendingVertexUploads.empty()) {
+    if (m_pendingVertexUploads.empty() && m_pendingHistoryCopies.empty() && m_pendingSmoothNormals.empty()) {
       return;
     }
     ScopedGpuProfileZone(ctx, "flushVertexDataUploads");
+    const perf::WorkScope workScope { perf::Work::NormalsSkinning };
+    // One barrier covers every upload whose vertices a vertex shader wrote.
+    const bool shaderWritten = std::any_of(m_pendingVertexUploads.begin(), m_pendingVertexUploads.end(),
+                                           [](const PendingVertexUpload& upload) { return upload.input.shaderWrittenVertices; });
+    if (shaderWritten) {
+      ctx->emitBarrierAfterDraws(VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                 VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_SHADER_READ_BIT);
+    }
     // The same writes cacheVertexDataOnGPU makes, recorded back to back, so they end at most one render pass.
     for (const PendingVertexUpload& upload : m_pendingVertexUploads) {
       const RasterGeometry& input = upload.input;
@@ -1428,6 +1510,61 @@ namespace dxvk {
       }
     }
     m_pendingVertexUploads.clear();
+    for (const PendingHistoryCopy& copy : m_pendingHistoryCopies) {
+      ctx->copyBuffer(copy.target, 0, copy.source, 0, copy.target->info().size);
+    }
+    m_pendingHistoryCopies.clear();
+    recordSmoothNormals(ctx, m_pendingSmoothNormals);
+    m_pendingSmoothNormals.clear();
+  }
+
+  void RtxGeometryUtils::recordSmoothNormals(const Rc<DxvkContext>& ctx, const std::vector<PendingSmoothNormals>& meshes) {
+    // Meshes that fit into this together share their barriers. A larger mesh goes alone.
+    constexpr VkDeviceSize kSharedScratchBytes = 64ull << 20;
+    const VkDeviceSize alignment = std::max<VkDeviceSize>(16, device()->properties().core.properties.limits.minStorageBufferOffsetAlignment);
+    std::vector<VkDeviceSize> offsets;
+    for (size_t first = 0; first < meshes.size(); first += offsets.size()) {
+      offsets.clear();
+      VkDeviceSize bytes = 0;
+      for (size_t i = first; i < meshes.size(); ++i) {
+        if (i > first && bytes + meshes[i].scratchBytes > kSharedScratchBytes) {
+          break;
+        }
+        offsets.push_back(bytes);
+        bytes = align(bytes + meshes[i].scratchBytes, alignment);
+      }
+
+      if (m_smoothNormalsScratch == nullptr || m_smoothNormalsScratch->info().size < bytes) {
+        DxvkBufferCreateInfo info;
+        info.size = std::max(bytes, kSharedScratchBytes);
+        info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        info.stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+        info.access = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+        m_smoothNormalsScratch = device()->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXBuffer,
+                                                        "Smooth normals scratch");
+      }
+      ctx->clearBuffer(m_smoothNormalsScratch, 0, bytes, 0);
+
+      ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, SmoothNormalsShader::getShader());
+      ctx->setPushConstantBank(DxvkPushConstantBank::RTX);
+      // Phase 1 sums angle-weighted face normals by position and by vertex.
+      // Phase 2 sums, for each vertex, the faces at its position within the crease angle, and writes the encoded normal.
+      for (uint32_t phase = 1; phase <= 2; ++phase) {
+        for (size_t i = 0; i < offsets.size(); ++i) {
+          const PendingSmoothNormals& mesh = meshes[first + i];
+          ctx->bindResourceBuffer(SMOOTH_NORMALS_BINDING_POSITION_RO, mesh.positions);
+          ctx->bindResourceBuffer(SMOOTH_NORMALS_BINDING_NORMAL_RW, mesh.normals);
+          ctx->bindResourceBuffer(SMOOTH_NORMALS_BINDING_INDEX_INPUT, mesh.indices);
+          ctx->bindResourceBuffer(SMOOTH_NORMALS_BINDING_HASH_TABLE, DxvkBufferSlice(m_smoothNormalsScratch, offsets[i], mesh.scratchBytes));
+          SmoothNormalsArgs args = mesh.args;
+          args.phase = phase;
+          ctx->pushConstants(0, sizeof(SmoothNormalsArgs), &args);
+          const uint32_t count = phase == 1 ? args.numTriangles : args.numVertices;
+          const VkExtent3D workgroups = util::computeBlockCount(VkExtent3D { count, 1, 1 }, VkExtent3D { 128, 1, 1 });
+          ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
+        }
+      }
+    }
   }
 
   void RtxGeometryUtils::decodeSkin(
@@ -1577,8 +1714,8 @@ namespace dxvk {
       return;
     }
 
-    // Compute hash table size as next power-of-two >= numVertices * 4 (load factor < 0.25)
-    uint32_t hashTableSize = std::max(geo.vertexCount * 4u, 256u);
+    // The position table's size: the next power of two of at least twice the vertices (load factor at most 0.5).
+    uint32_t hashTableSize = std::max(geo.vertexCount * 2u, 256u);
     hashTableSize--;
     hashTableSize |= hashTableSize >> 1;
     hashTableSize |= hashTableSize >> 2;
@@ -1594,6 +1731,13 @@ namespace dxvk {
     params.useShortIndices = (geo.indexBuffer.indexType() == VK_INDEX_TYPE_UINT16) ? 1 : 0;
     params.phase = 0;
     params.hashTableSize = hashTableSize;
+    params.ownOffset = hashTableSize * SMOOTH_NORMALS_ENTRY_INTS;
+    const RasterGeometry::GeneratedNormals& settings = input.generatedNormals;
+    params.angleWeighted = settings.angleWeighted ? 1u : 0u;
+    params.creaseCos = smoothNormalsCreaseCos(settings.creaseDegrees);
+    params.uprightAxis = settings.uprightFacesYield ? (RtxOptions::zUp() ? 3u : 2u) : 0u;
+    params.uprightOffset = params.ownOffset + geo.vertexCount * 3u;
+    const uint32_t scratchInts = params.uprightOffset + (params.uprightAxis != 0 ? geo.vertexCount * 3u : 0u);
 
     assert(geo.vertexCount == input.vertexCount);
 
@@ -1603,7 +1747,9 @@ namespace dxvk {
     const bool pendingGpuWrite = input.positionBuffer.isPendingGpuWrite() || input.indexBuffer.isPendingGpuWrite();
 
     const uint32_t kMaxTrianglesForCPU = 512;
-    const bool useCPU = numTriangles <= kMaxTrianglesForCPU && !pendingGpuWrite && !mustUseGPU && !gpuOnly;
+    // The CPU path writes the normals at once, which a queued upload would overwrite.
+    const bool useCPU = numTriangles <= kMaxTrianglesForCPU && !pendingGpuWrite && !mustUseGPU && !gpuOnly &&
+                        !isVertexWritePending(geo.normalBuffer.buffer());
 
     if (useCPU) {
       // --- CPU path: uses the same shared functions as the GPU shader ---
@@ -1617,8 +1763,8 @@ namespace dxvk {
       params.normalStride = 0; 
       params.indexOffset = input.indexBuffer.offsetFromSlice();
 
-      // Allocate and zero the hash table on the CPU
-      std::vector<int32_t> hashTable(hashTableSize * 4, 0);
+      // Allocate and zero the scratch on the CPU
+      std::vector<int32_t> hashTable(scratchInts, 0);
 
       // Phase 1: Accumulate face normals (shared function)
       for (uint32_t tri = 0; tri < numTriangles; tri++) {
@@ -1639,33 +1785,15 @@ namespace dxvk {
       params.normalStride = geo.normalBuffer.stride();
       params.indexOffset = geo.indexBuffer.offsetFromSlice();
 
-      // Sub-allocate from a pooled device-local buffer for the hash table (4 ints per entry: tag + 3 normal components)
-      const VkDeviceSize hashBufSize = hashTableSize * 4 * sizeof(int);
-      DxvkBufferSlice hashTableSlice = m_pSmoothNormalsHashData->alloc(16, hashBufSize);
-
-      ctx->bindResourceBuffer(SMOOTH_NORMALS_BINDING_POSITION_RO, DxvkBufferSlice(geo.positionBuffer.buffer()));
-      ctx->bindResourceBuffer(SMOOTH_NORMALS_BINDING_NORMAL_RW, DxvkBufferSlice(geo.normalBuffer.buffer()));
-      ctx->bindResourceBuffer(SMOOTH_NORMALS_BINDING_INDEX_INPUT, DxvkBufferSlice(geo.indexBuffer.buffer()));
-      ctx->bindResourceBuffer(SMOOTH_NORMALS_BINDING_HASH_TABLE, hashTableSlice);
-
-      ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, SmoothNormalsShader::getShader());
-      ctx->setPushConstantBank(DxvkPushConstantBank::RTX);
-
-      const VkExtent3D vertexWorkgroups = util::computeBlockCount(VkExtent3D { params.numVertices, 1, 1 }, VkExtent3D { 128, 1, 1 });
-      const VkExtent3D triangleWorkgroups = util::computeBlockCount(VkExtent3D { params.numTriangles, 1, 1 }, VkExtent3D { 128, 1, 1 });
-
-      // Clear the hash table slice to zero using vkCmdFillBuffer
-      ctx->clearBuffer(hashTableSlice.buffer(), hashTableSlice.offset(), hashBufSize, 0);
-
-      // Phase 1: Accumulate area-weighted face normals into hash table by position
-      params.phase = 1;
-      ctx->pushConstants(0, sizeof(SmoothNormalsArgs), &params);
-      ctx->dispatch(triangleWorkgroups.width, triangleWorkgroups.height, triangleWorkgroups.depth);
-
-      // Phase 2: Each vertex reads its smoothed normal from hash table, normalizes, writes encoded output
-      params.phase = 2;
-      ctx->pushConstants(0, sizeof(SmoothNormalsArgs), &params);
-      ctx->dispatch(vertexWorkgroups.width, vertexWorkgroups.height, vertexWorkgroups.depth);
+      // The scratch holds the position table and the vertices' own sums.
+      const PendingSmoothNormals mesh { DxvkBufferSlice(geo.positionBuffer.buffer()), DxvkBufferSlice(geo.normalBuffer.buffer()),
+                                        DxvkBufferSlice(geo.indexBuffer.buffer()), params, VkDeviceSize(scratchInts) * sizeof(int) };
+      // Skinned meshes are recorded into their own context, whose commands run after their skinning.
+      if (deferVertexUploads() && !gpuOnly) {
+        m_pendingSmoothNormals.push_back(mesh);
+      } else {
+        recordSmoothNormals(ctx, { mesh });
+      }
     }
 
     // Smooth normals always outputs octahedral-encoded normals (single R32_UINT per vertex).

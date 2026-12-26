@@ -30,12 +30,14 @@
 class Direct3DVertexDeclaration9_LSS: public D3DBase<IDirect3DVertexDeclaration9> {
   void onDestroy() override;
   std::vector<D3DVERTEXELEMENT9> m_elements;
+  const DWORD m_fvf;
 
 protected:
   BaseDirect3DDevice9Ex_LSS* const m_pDevice = nullptr;
 public:
-  Direct3DVertexDeclaration9_LSS(BaseDirect3DDevice9Ex_LSS* const pDevice, CONST D3DVERTEXELEMENT9* pVertexElements)
+  Direct3DVertexDeclaration9_LSS(BaseDirect3DDevice9Ex_LSS* const pDevice, CONST D3DVERTEXELEMENT9* pVertexElements, DWORD fvf = 0)
     : D3DBase((IDirect3DVertexDeclaration9*) nullptr, pDevice)
+    , m_fvf(fvf)
     , m_pDevice(pDevice) {
 
     const D3DVERTEXELEMENT9* counter = pVertexElements;
@@ -54,4 +56,13 @@ public:
   /*** IDirect3DVertexDeclaration9 methods ***/
   STDMETHOD(GetDevice)(THIS_ IDirect3DDevice9** ppDevice);
   STDMETHOD(GetDeclaration)(THIS_ D3DVERTEXELEMENT9* pElement, UINT* pNumElements);
+
+  // The vertex format SetFVF made this declaration from.
+  // 0 for a declaration the game created itself.
+  DWORD getFvf() const {
+    return m_fvf;
+  }
+
+  // The elements of a vertex format, with the end marker.
+  static std::vector<D3DVERTEXELEMENT9> elementsFromFvf(DWORD fvf);
 };

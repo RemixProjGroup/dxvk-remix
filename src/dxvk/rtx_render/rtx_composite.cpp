@@ -35,6 +35,7 @@
 #include "rtx_restir_gi_rayquery.h"
 #include "rtx_debug_view.h"
 #include "rtx_numos.h"
+#include "rtx_game_sky_light.h"
 #include "rtx_sparse_rendering.h"
 
 #include "../util/util_global_time.h"
@@ -42,6 +43,7 @@
 #include <rtx_shaders/composite.h>
 #include <rtx_shaders/composite_sky_provider.h>
 #include <rtx_shaders/composite_sky_provider_haze_check.h>
+#include <rtx_shaders/composite_sky_provider_haze_v3.h>
 #include <rtx_shaders/composite_alpha_blend.h>
 #include "rtx_texture_manager.h"
 
@@ -174,20 +176,26 @@ namespace dxvk {
         RW_TEXTURE2D(COMPOSITE_PRIMARY_SCREEN_SPACE_MOTION_VECTOR_INPUT_OUTPUT)
         RW_TEXTURE2D(COMPOSITE_PRIMARY_DEPTH_DLSSRR_INPUT_OUTPUT)
         RW_TEXTURE2D(COMPOSITE_PRIMARY_SCREEN_SPACE_MOTION_VECTOR_DLSSRR_INPUT_OUTPUT)
+        TEXTURE2D(COMPOSITE_PREVIOUS_SKY_COVER_INPUT)
+        RW_TEXTURE2D(COMPOSITE_SKY_COVER_OUTPUT)
+        RW_TEXTURE2D(COMPOSITE_PRIMARY_DISOCCLUSION_MASK_OUTPUT)
       END_PARAMETER()
     };
 
     PREWARM_SHADER_PIPELINE(CompositeShader);
 
-    // The sky provider variant is used only while a sky provider renders, and its haze check variant only
-    // while a haze check debug view is shown, see composite.comp.slang.
+    // The sky provider variants are used only while a sky provider renders, one for each haze, and the haze check
+    // variant only while a haze check debug view is shown, see composite.comp.slang.
     Rc<DxvkShader> getCompositeShader(bool skyProviderActive, uint32_t debugView) {
       if (!skyProviderActive) {
         return CompositeShader::getShader();
       }
+      if (!RtxNumos::hazeReplacesVolumetrics()) {
+        return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, CompositeShader, composite_sky_provider);
+      }
       return debugView >= DEBUG_VIEW_HAZE_GATE && debugView <= DEBUG_VIEW_HAZE_FULL_IDENTITY
         ? GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, CompositeShader, composite_sky_provider_haze_check)
-        : GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, CompositeShader, composite_sky_provider);
+        : GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, CompositeShader, composite_sky_provider_haze_v3);
     }
 
     struct CompositeShaderVariantPrewarmer {
@@ -225,6 +233,7 @@ namespace dxvk {
       RemixGui::DragFloat("Neighbor Normal Similarity", &stochasticAlphaBlendNormalSimilarityObject(), 0.001f, 0.0f, 1.f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
       RemixGui::DragFloat("Neighbor Depth Difference", &stochasticAlphaBlendDepthDifferenceObject(), 0.001f, 0.0f, 1.f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
       RemixGui::DragFloat("Neighbor Planar Difference", &stochasticAlphaBlendPlanarDifferenceObject(), 0.001f, 0.0f, 1.f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+      RemixGui::DragFloat("Backing Surface Distance", &stochasticAlphaBlendBackingDistanceObject(), 0.01f, 0.0f, 100.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
       RemixGui::Checkbox("Use Radiance Volume", &stochasticAlphaBlendUseRadianceVolumeObject());
       RemixGui::DragFloat("Radiance Volume Multiplier", &stochasticAlphaBlendRadianceVolumeMultiplierObject(), 0.001f, 0.0f, 10.f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
       RemixGui::Checkbox("Discard Black Pixels", &stochasticAlphaBlendDiscardBlackPixelObject());
@@ -352,10 +361,26 @@ namespace dxvk {
         }
       }
     }
+
+    const bool clearSkyHistory = DxvkRayReconstruction::clearSkyHistoryBehindParticles() && RtxOptions::isRayReconstructionEnabled();
+    if (clearSkyHistory != m_clearSkyHistory) {
+      m_clearSkyHistory = clearSkyHistory;
+      createSkyCover(ctx, frameBeginCtx.downscaledExtent);
+    }
   }
 
   void CompositePass::createDownscaledResource(Rc<DxvkContext>& ctx, const VkExtent3D& downscaledExtent) {
     m_accumulation.resetNumAccumulatedFrames();
+    createSkyCover(ctx, downscaledExtent);
+  }
+
+  void CompositePass::createSkyCover(Rc<DxvkContext>& ctx, const VkExtent3D& downscaledExtent) {
+    for (Resources::Resource& skyCover : m_skyCover) {
+      skyCover.reset();
+      if (m_clearSkyHistory) {
+        skyCover = Resources::createImageResource(ctx, "sky cover", downscaledExtent, VK_FORMAT_R8_UNORM);
+      }
+    }
   }
 
   void CompositePass::dispatch(
@@ -456,6 +481,11 @@ namespace dxvk {
       ctx->useRayReconstruction() ? rtOutput.m_primaryDepthDLSSRR.view(Resources::AccessType::ReadWrite) : nullptr, nullptr);
     ctx->bindResourceView(COMPOSITE_PRIMARY_SCREEN_SPACE_MOTION_VECTOR_DLSSRR_INPUT_OUTPUT,
       ctx->useRayReconstruction() ? rtOutput.m_primaryScreenSpaceMotionVectorDLSSRR.view : nullptr, nullptr);
+    const bool clearSkyHistory = m_clearSkyHistory && ctx->useRayReconstruction() && m_skyCover[0].isValid();
+    ctx->bindResourceView(COMPOSITE_PREVIOUS_SKY_COVER_INPUT, clearSkyHistory ? m_skyCover[(frameIdx + 1) & 1].view : nullptr, nullptr);
+    ctx->bindResourceView(COMPOSITE_SKY_COVER_OUTPUT, clearSkyHistory ? m_skyCover[frameIdx & 1].view : nullptr, nullptr);
+    ctx->bindResourceView(COMPOSITE_PRIMARY_DISOCCLUSION_MASK_OUTPUT,
+      clearSkyHistory ? rtOutput.m_primaryDisocclusionThresholdMix.view : nullptr, nullptr);
     const DomeLightArgs& domeLightArgs = sceneManager.getLightManager().getDomeLightArgs();
     ctx->bindResourceSampler(COMPOSITE_SKY_LIGHT_TEXTURE, linearSampler);
     if (domeLightArgs.active && domeLightArgs.textureIndex != BINDING_INDEX_INVALID) {
@@ -470,8 +500,21 @@ namespace dxvk {
     compositeArgs.camera = sceneManager.getCamera().getShaderConstants();
     compositeArgs.frameIdx = frameIdx;
 
+    const std::optional<GameWaterFog> waterFog = gameWaterFog();
+    if (enableFog() && waterFog.has_value()) {
+      // The camera is under water, where the water's fog takes the place of every fog of the air.
+      // Its color is one of the exposed picture, so it looks the same by day and at night.
+      const float exposure = PreExposure::trackedExposure();
+      const float level = std::isfinite(exposure) && exposure > 0.0f ? RtxOptions::skyBrightness() / exposure : 1.0f;
+      const Vector3 color = waterFog->fog.color * (level * PreExposure::get());
+      compositeArgs.fogMode = COMPOSITE_FOG_MODE_POWER;
+      compositeArgs.fogColor = { color.x, color.y, color.z };
+      compositeArgs.fogEnd = waterFog->fog.end;
+      compositeArgs.fogScale = 1.0f / (waterFog->fog.end - waterFog->fog.start);
+      compositeArgs.fogDensity = waterFog->fog.power;
+      compositeArgs.maxFogDistance = maxFogDistance();
     // NUMOS's v3 haze owns the air in front of every pixel; the depth-based fog would count it twice.
-    if (enableFog() && !RtxNumos::hazeReplacesVolumetrics()) {
+    } else if (enableFog() && !RtxNumos::hazeReplacesVolumetrics()) {
       // Pre-exposure (rtx_pre_exposure.h): the fog colour is radiance.
       const float colorScale = fogColorScale() * PreExposure::get();
       auto& fog = settings.fog;
@@ -487,6 +530,17 @@ namespace dxvk {
       compositeArgs.fogScale = fog.scale;
       compositeArgs.fogDensity = fabsf(fog.density);
       compositeArgs.maxFogDistance = maxFogDistance();
+
+      // The fog the game reports for its original sky takes the place of the fog of its draws. Its color has the scale
+      // of the sky's picture, so far land fades into the horizon.
+      if (const std::optional<GameSkyFog> skyFog = originalSkyFog()) {
+        const Vector3 color = skyFog->color * (originalSkyBrightness() * PreExposure::get());
+        compositeArgs.fogMode = COMPOSITE_FOG_MODE_POWER;
+        compositeArgs.fogColor = { color.x, color.y, color.z };
+        compositeArgs.fogEnd = skyFog->end;
+        compositeArgs.fogScale = 1.0f / (skyFog->end - skyFog->start);
+        compositeArgs.fogDensity = skyFog->power;
+      }
     }
 
     // Combine the direct and indirect channels if the seperated denoiser is enabled, otherwise the channels will be combined
@@ -510,12 +564,14 @@ namespace dxvk {
     ctx->getCommonObjects()->metaNumos().bindCompositeResources(*ctx, compositeArgs.skyProviderActive,
       compositeArgs.skyWorldUnitsPerKm, compositeArgs.skyRadianceScale, compositeArgs.skyHostSkyOverride,
       compositeArgs.skyCloudsValid);
+    compositeArgs.skyIsBackdrop = rtOutput.m_raytraceArgs.backdropIntensity > 0.f;
     // Depth-based fog covers only a sky that nothing authored. The game's sky draws carry the game's own fog.
-    const bool skyAuthored = settings.gameSkyRasterized || compositeArgs.skyProviderActive || domeLightArgs.active;
-    compositeArgs.fogApplyToSky = fogApplyToSky() && !skyAuthored;
+    const bool skyAuthored = settings.gameSkyRasterized || compositeArgs.skyProviderActive || compositeArgs.skyIsBackdrop || domeLightArgs.active;
+    // The water around the camera lies before every sky.
+    compositeArgs.fogApplyToSky = waterFog.has_value() || (fogApplyToSky() && !skyAuthored);
     // A submerged camera (any start-in medium): no aerial perspective, see composite_args.h.
     compositeArgs.skyCameraInMedium =
-      rtOutput.m_raytraceArgs.startInMediumMaterialIndex != SURFACE_INDEX_INVALID ? 1u : 0u;
+      waterFog.has_value() || rtOutput.m_raytraceArgs.startInMediumMaterialIndex != SURFACE_INDEX_INVALID ? 1u : 0u;
     // The upscaler's bias mask: NUMOS's layer share, and the unordered-emissive bits only where the
     // active upscaler's anti-ghost option asks for them (DLSS and ray reconstruction only).
     compositeArgs.skyWriteBiasMask = ctx->getCommonObjects()->metaNumos().writesUpscalerBiasMask() ? 1u : 0u;
@@ -568,9 +624,13 @@ namespace dxvk {
     compositeArgs.stochasticAlphaBlendRadiusExpandFactor = stochasticAlphaBlendRadiusExpandFactor();
     compositeArgs.stochasticAlphaBlendShareNeighbors = stochasticAlphaBlendShareNeighbors();
     compositeArgs.stochasticAlphaBlendAverageSearchMatches = stochasticAlphaBlendAverageSearchMatches();
+    // The mask holds the logarithm of its values while Ray Reconstruction's prepass blurs it (geometry_resolver.slangh).
+    compositeArgs.skyHistoryClearValue = !clearSkyHistory ? 0.0f
+      : DxvkRayReconstruction::enableDisocclusionMaskBlur() ? 9.2103403719762f : 10000.0f;
     compositeArgs.stochasticAlphaBlendNormalSimilarity = stochasticAlphaBlendNormalSimilarity();
     compositeArgs.stochasticAlphaBlendDepthDifference = stochasticAlphaBlendDepthDifference();
     compositeArgs.stochasticAlphaBlendPlanarDifference = stochasticAlphaBlendPlanarDifference();
+    compositeArgs.stochasticAlphaBlendBackingDistance = stochasticAlphaBlendBackingDistance();
     compositeArgs.stochasticAlphaBlendDiscardBlackPixel = stochasticAlphaBlendDiscardBlackPixel();
     compositeArgs.stochasticAlphaBlendRadianceVolumeMultiplier = stochasticAlphaBlendRadianceVolumeMultiplier();
     compositeArgs.alphaBlendSurfacePackMult = RtxOptions::getMeterToWorldUnitScale();
@@ -593,7 +653,7 @@ namespace dxvk {
 
     compositeArgs.domeLightArgs = domeLightArgs;
     compositeArgs.domeLightArgs.radiance = compositeArgs.domeLightArgs.radiance * PreExposure::get();
-    compositeArgs.skyBrightness = RtxOptions::skyBrightness() * PreExposure::get();
+    compositeArgs.skyBrightness = originalSkyBrightness() * PreExposure::get();
     const bool sparseRenderingEnabled = rtOutput.m_raytraceArgs.sparseRenderingArgs.mode != SparseRenderingMode::Off;
 
     Rc<DxvkBuffer> cb = getCompositeConstantsBuffer();
@@ -608,6 +668,7 @@ namespace dxvk {
       ctx->setFramePassStage(RtxFramePassStage::CompositionAlphaBlend);
       ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, CompositeAlphaBlendShader::getShader());
       ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
+      ctx->recordGpuStageTiming("CompositeAlphaBlend"); // Per-pass [PerfGpu] split
     }
 
     {

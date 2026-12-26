@@ -99,6 +99,10 @@
 //!>       GBUFFER_FEATURE_DEBUG_VIEW=1 GBUFFER_FEATURE_OBJECT_PICKING=1
 //!>       UNORDERED_RESOLVE_WBOIT GBUFFER_VISIBILITY_INPUT
 
+// The displaced kernels the default feature set binds get a `relief` twin: the variant itself compiles out the SCCR shell
+// march and the wall projection (OPAQUE_MATERIAL_RELIEF_EXTRAS=0) and is bound while both options are off
+// (RtFrameFeatures::reliefExtras).
+//!twin relief OPAQUE_MATERIAL_RELIEF_EXTRAS=0 gbuffer_rayquery_psr_prepare_stochastic_alpha_wboit_slimpom_visibility gbuffer_rayquery_psr_prepare_stochastic_alpha_wboit_leanpom_visibility
 //!end-variants
 
 #include "rtx/pass/gbuffer/gbuffer_rayquery.comp.slang"

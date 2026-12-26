@@ -43,6 +43,7 @@ namespace dxvk {
     const NumosWeather::Preset* g_weatherPreset = nullptr;
     const numos::Settings* g_shownSettings = nullptr;
     const numos::FrameOutputs* g_numosOutputs = nullptr;  // this frame's, or null while NUMOS is off
+    const RtxNumos::GameSkyState* g_gameSky = nullptr;  // what the game's own sky did last frame
 
     // Opens the Weather Presets window (defined with the window below).
     void openPresetWindow();
@@ -52,6 +53,7 @@ namespace dxvk {
       g_weatherPreset = weather.find(weather.activePreset());
       g_shownSettings = &weather.current();
       g_numosOutputs = ctx->getCommonObjects()->metaNumos().outputs();
+      g_gameSky = &ctx->getCommonObjects()->metaNumos().gameSkyState();
     }
 
     // ------------------------------------------------------------------------------------------
@@ -312,12 +314,30 @@ namespace dxvk {
       setting("sunIntensity", "Sun Intensity", 0.01f, 0.0f, 100.0f, "%.2f");
 
       const bool timeCycle = boolValue("timeCycleEnable");
-      ImGui::BeginDisabled(timeCycle);
+      const bool gameSun = g_gameSky != nullptr && g_gameSky->applied;
+      ImGui::BeginDisabled(timeCycle || gameSun);
       setting("sunElevation", "Sun Elevation", 0.01f, -90.0f, 90.0f, "%.2f deg");
       setting("sunRotation", "Sun Rotation", 0.01f, 0.0f, 360.0f, "%.1f deg");
       ImGui::EndDisabled();
       if (timeCycle) {
         ImGui::TextDisabled("The day / night cycle below drives the sun.");
+        if (g_gameSky != nullptr && g_gameSky->set) {
+          ImGui::TextDisabled("The game's own sun is ignored while the cycle runs.");
+        }
+      } else if (gameSun) {
+        ImGui::TextWrapped("The sun follows the game's own sun: %.1f deg above the horizon, %.1f deg around. "
+                           "Sun Elevation and Sun Rotation keep their values for when it stops.",
+                           g_gameSky->elevationDeg, g_gameSky->rotationDeg);
+        if (g_gameSky->moonApplied) {
+          ImGui::TextWrapped("The game lights its night with its moon, so the first moon sits there: %.1f deg above the "
+                             "horizon, %.1f deg around.", g_gameSky->moonElevationDeg, g_gameSky->moonRotationDeg);
+        }
+        if (g_gameSky->timeOfDayHours.has_value()) {
+          const float hours = *g_gameSky->timeOfDayHours;
+          const int minutes = int(hours * 60.0f) % (24 * 60);
+          ImGui::TextWrapped("The game's clock reads %02d:%02d%s, and the stars turn with it.", minutes / 60, minutes % 60,
+                             g_gameSky->clockRunning ? "" : " and stands still (the game is paused)");
+        }
       }
 
       // Sun Size is the visible disc; Shadow Softness is the sun light's radius, which sets the
@@ -933,6 +953,7 @@ namespace dxvk {
         // Photometer and host calibration.
         Photometer::showImguiSettings(g_numosOutputs ? g_numosOutputs->luxPerUnit : 0.0f);
         RemixGui::Separator();
+        RemixGui::Checkbox("Log Sun and Moon Lights###rtx.numos.logLights", &RtxNumos::logLightsObject());
         RemixGui::Checkbox("Args Probe###rtx.skyProvider.argsProbe", &RtxNumos::argsProbeObject());
         RemixGui::SetTooltipToLastRow("Diagnostic (not saved): every sky miss turns green when the ray tracing passes read "
                                       "this frame's NUMOS arguments from their constant buffer, red when they read anything else.");

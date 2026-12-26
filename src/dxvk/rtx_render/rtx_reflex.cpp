@@ -24,7 +24,10 @@
 #include "dxvk_device.h"
 #include "../../util/util_env.h"
 #include "../../util/util_frame_pacer.h"
+#include "../../util/util_time.h"
 
+#include <algorithm>
+#include <chrono>
 #include <limits>
 #include <cassert>
 #include <windows.h>
@@ -147,7 +150,7 @@ namespace dxvk {
     NvLL_VK_Unload();
   }
 
-  void RtxReflex::sleep() const {
+  void RtxReflex::sleep() {
     // Early out if Reflex was not initialized
     // Note: This Reflex sleep code is run even when the Reflex mode is set to None as this is the recommendation from the
     // Reflex team as the API expects the sleep function to be called even in this case. Do note however that this does have
@@ -164,7 +167,7 @@ namespace dxvk {
 
     uint64_t signalValue = 0;
     vkd->vkGetSemaphoreCounterValue(vkd->device(), m_lowLatencySemaphore, &signalValue);
-    signalValue += 1;
+    signalValue = std::max(signalValue, m_sleepValue) + 1;
 
     // Sleep
 
@@ -185,7 +188,21 @@ namespace dxvk {
 
     if (status == NVLL_VK_OK) {
       ScopedCpuProfileZoneN("Reflex_WaitSemaphore");
-      vkd->vkWaitSemaphores(vkd->device(), &semaphoreWaitInfo, 500000000);
+      m_sleepValue = signalValue;
+
+      const float limitMs = m_sleepLimit.limitMs(float(m_currentIntervalUs) * 1e-3f);
+      const auto start = dxvk::high_resolution_clock::now();
+      const VkResult result = vkd->vkWaitSemaphores(vkd->device(), &semaphoreWaitInfo, uint64_t(double(limitMs) * 1e6));
+      m_sleepLimit.waited(std::chrono::duration<float, std::milli>(dxvk::high_resolution_clock::now() - start).count(), result == VK_TIMEOUT);
+
+      constexpr uint32_t kReportSleeps = 3600;
+      if (m_sleepLimit.waits() >= kReportSleeps) {
+        if (m_sleepLimit.atLimit()) {
+          Logger::info(str::format("[Reflex] the driver answered late in ", m_sleepLimit.atLimit(), " of ", m_sleepLimit.waits(),
+                                   " frames, which went on without it. A sleep usually takes ", m_sleepLimit.usualMs(), " ms."));
+        }
+        m_sleepLimit.restartCounts();
+      }
     } else {
       Logger::warn(str::format("Unable to invoke Reflex sleep function: ", NvLLStatusToString(status)));
     }
@@ -228,6 +245,12 @@ namespace dxvk {
 
     if (currentThread != 0) {
       assert(g_PCLStatsIdThread == currentThread);
+    }
+
+    // Pings are only posted while a tool collects PC latency stats, and the look into the message queue is a call
+    // into the window system.
+    if (!g_PCLStatsEnable) {
+      return;
     }
 
     // Place latency ping marker when requested

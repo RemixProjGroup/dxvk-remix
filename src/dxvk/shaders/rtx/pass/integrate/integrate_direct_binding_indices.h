@@ -113,6 +113,8 @@
 #define INTEGRATE_DIRECT_SPLIT_FLAG_RTXDI      (1u << 1) // the local sample came from the RTXDI reservoir
 #define INTEGRATE_DIRECT_SPLIT_FLAG_SUN        (1u << 2) // a valid dedicated sun sample
 #define INTEGRATE_DIRECT_SPLIT_FLAG_ORIGIN     (1u << 3) // the origin plane holds the secondary surface's origin
+#define INTEGRATE_DIRECT_SPLIT_FLAG_LOCAL_BEHIND (1u << 4) // the local light is behind a thin surface
+#define INTEGRATE_DIRECT_SPLIT_FLAG_SUN_BEHIND   (1u << 5) // the sun is behind a thin surface
 
 // Aliased Inputs/Outputs
 

@@ -58,6 +58,11 @@ struct NEECacheUtils
     {
       return NEE_CACHE_INVALID_ID;
     }
+    // A surface that cannot emit light takes no IDs (AccelManager, countPrimitiveIds).
+    if (getSurfacePrimitiveCount(surfaceIndex, PrimitiveIDPrefixSumBuffer) == 0)
+    {
+      return NEE_CACHE_INVALID_ID;
+    }
     int prefixSum = PrimitiveIDPrefixSumBuffer[surfaceIndex];
     return primitiveIndex + prefixSum;
   }
@@ -197,12 +202,12 @@ struct NEECacheUtils
   #endif
 
       const OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction =
-        opaqueSurfaceMaterialInteractionCreate(opaqueSurfaceMaterial, surface, surfaceInteraction, rayInteracton);
+        opaqueSurfaceMaterialInteractionCreate(opaqueSurfaceMaterial, surface, surfaceInteraction, rayInteracton, false);
 
       lightSample.radiance = sanitize(opaqueSurfaceMaterialInteraction.emissiveRadiance, 0.0);
 
       // Special handling for emissive particles with opaque material, see the opaque material branch in resolveVertex()
-      bool separateUnorderedApproximations = cb.enableSeparateUnorderedApproximations && cb.enableUnorderedResolveInIndirectRays;
+      bool separateUnorderedApproximations = INDIRECT_UNORDERED_RESOLVE && cb.enableSeparateUnorderedApproximations && cb.enableUnorderedResolveInIndirectRays;
       const uint8_t resolveMode =
         resolveModeEmissiveOpacityTransmissionApprox |
         (cb.enableTransmissionApproximationInIndirectRays ? resolveModeTranslucencyTransmissionApprox : 0) |
@@ -324,7 +329,7 @@ struct NEECacheUtils
     {
       OpaqueSurfaceMaterial opaqueSurfaceMaterial = opaqueSurfaceMaterialCreate(memoryPolymorphicSurfaceMaterial);
       const OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction =
-        opaqueSurfaceMaterialInteractionCreate(opaqueSurfaceMaterial, surface, surfaceInteraction, rayInteracton);
+        opaqueSurfaceMaterialInteractionCreate(opaqueSurfaceMaterial, surface, surfaceInteraction, rayInteracton, false);
 
       lightIntensity = opaqueSurfaceMaterialInteraction.emissiveRadiance * surfaceInteraction.triangleArea;
     }

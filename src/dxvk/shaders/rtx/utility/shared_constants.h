@@ -46,6 +46,32 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 #define OPAQUE_MATERIAL_BSDF_LAYERS 1
 #endif
 
+// 1 compiles the albedo mixed from several textures (SURFACE_MATERIAL_EXTENSION_FLAG_SHADER_LAYERS) into a kernel. A kernel
+// with a `paints` twin compiles it out (OPAQUE_MATERIAL_SHADER_LAYERS=0) and its twin carries it. Every other kernel that
+// creates a material at a ray hit carries it. See docs/ShaderVariants.md, "Twins", and documentation/ShaderLayers.md.
+#ifndef OPAQUE_MATERIAL_SHADER_LAYERS
+#define OPAQUE_MATERIAL_SHADER_LAYERS 1
+#endif
+
+// 1 compiles the texture cutout test (documentation/OpacityCutout.md) into a kernel. A kernel can compile it out with 0.
+#ifndef SURFACE_OPACITY_CUTOUT
+#define SURFACE_OPACITY_CUTOUT 1
+#endif
+
+// 1 compiles the optional SCCR relief code of the G-buffer into a kernel: the shell march (rtx.displacement.shell.enable)
+// and the wall projection (rtx.displacement.wallProjection). A kernel with a `relief` twin compiles it out
+// (OPAQUE_MATERIAL_RELIEF_EXTRAS=0) and its twin carries it. Every other kernel with displacement carries it.
+#ifndef OPAQUE_MATERIAL_RELIEF_EXTRAS
+#define OPAQUE_MATERIAL_RELIEF_EXTRAS 1
+#endif
+
+// 1 compiles the particles and other unordered surfaces along indirect rays (rtx.enableUnorderedResolveInIndirectRays)
+// into an indirect kernel. A kernel with an `unordered` twin compiles them out (INDIRECT_UNORDERED_RESOLVE=0) and its twin
+// carries them. Every other kernel carries them.
+#ifndef INDIRECT_UNORDERED_RESOLVE
+#define INDIRECT_UNORDERED_RESOLVE 1
+#endif
+
 // The base reflectivity at and above which the grazing reflectance stays 1 when it follows the base reflectivity.
 // The standard dielectric F0 is 0.04; 0.039 absorbs the 16-bit float rounding of the stored base reflectivity.
 #define GRAZING_FOLLOWS_BASE_REFLECTIVITY_REFERENCE 0.039f
@@ -56,6 +82,10 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 #define ENERGY_CONSERVING_BSDF_MODE_LEGACY 0
 #define ENERGY_CONSERVING_BSDF_MODE_OPT_IN 1
 #define ENERGY_CONSERVING_BSDF_MODE_ALL 2
+// The largest measurement distance of a thin-opaque material's Lambert transmission model, where the energy-conserving
+// BSDF gives it thin-walled transmission. Above it the Hanrahan single-scattering model applies
+// (documentation/FoliageSystem.md, "Thin-walled transmission").
+#define THIN_WALLED_MAX_MEASUREMENT_DISTANCE 0.05f
 // bits for flags field in OpaqueSurfaceMaterial
 #define OPAQUE_SURFACE_MATERIAL_FLAG_USE_THIN_FILM_LAYER (1 << COMMON_MATERIAL_FLAG_TYPE_OFFSET(0))
 #define OPAQUE_SURFACE_MATERIAL_FLAG_ALPHA_IS_THIN_FILM_THICKNESS (1 << COMMON_MATERIAL_FLAG_TYPE_OFFSET(1))
@@ -142,9 +172,12 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 #define SURFACE_MATERIAL_EXTENSION_FLAG_LAYER_MASK_VERTEX_THRESHOLD (1 << 12)
 #define SURFACE_MATERIAL_EXTENSION_FLAGS_SECONDARY_TEXCOORD_LAYERS \
   (SURFACE_MATERIAL_EXTENSION_FLAG_DETAIL_NORMAL | SURFACE_MATERIAL_EXTENSION_FLAG_MASKED_LAYER)
-// The entry has a BSDF entry ("entry B") at its index + 1. Bits 14 and 15 are free.
+// The entry has a BSDF entry ("entry B") at its index + 1. Bit 15 is free.
 // See documentation/SurfaceMaterialExtension.md.
 #define SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY (1 << 13)
+// The entry's albedo is mixed from several textures at the hit (rtx.worldSpaceCapture.shaderLayers). The layer entries
+// follow the entry and its BSDF entry (shader_layers_record.h, documentation/ShaderLayers.md).
+#define SURFACE_MATERIAL_EXTENSION_FLAG_SHADER_LAYERS (1 << 14)
 
 // Bits for word 0 of a BSDF entry. Bits 6 and 7 are reserved for the energy-conserving BSDF's inputs.
 // The entry carries the OpenPBR coat inputs of a coated material (documentation/EnergyConservingBsdf.md, "Coat"):

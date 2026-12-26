@@ -32,9 +32,11 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "../../d3d9/d3d9_rtx.h"
+#include "../../dxvk/dxvk_perf_counters.h"
 #include "../../dxvk/rtx_render/rtx_frontend_interface.h"
 #include "../../dxvk/rtx_render/rtx_frontend_ui.h"
 #include "../../dxvk/rtx_render/rtx_imgui.h"
@@ -47,6 +49,7 @@
 #include "../translator/instance_matcher.h"
 #include "../translator/lifetime.h"
 #include "../translator/material_translator.h"
+#include "../translator/placed_copies.h"
 #include "../translator/sky_rules.h"
 #include "d3d9_camera.h"
 #include "d3d9_draw_call.h"
@@ -168,6 +171,8 @@ namespace dxvk {
           RemixGui::Checkbox("Orthographic Is UI", &D3D9Rtx::orthographicIsUIObject());
           RemixGui::Checkbox("Pre-Transformed Vertices Is UI", &D3D9Rtx::preTransformedVerticesIsUIObject());
           RemixGui::Checkbox("Allow Cubemaps", &D3D9Rtx::allowCubemapsObject());
+          RemixGui::Checkbox("Trace Blended Cutouts as Solid", &D3D9Rtx::solidBlendedCutoutsObject());
+          RemixGui::DragFloat("Light Through Cutouts", &D3D9Rtx::cutoutTransmissionObject(), 0.01f, 0.f, 1.f, "%.2f");
         }
 
         void drawShaderSupportPanel() {
@@ -184,6 +189,7 @@ namespace dxvk {
               ImGui::Indent();
               RemixGui::Checkbox("World-Space Capture (restart)", &D3D9Rtx::WorldSpaceCapture::enableObject());
               RemixGui::Checkbox("Auto-Detect Camera Constants", &D3D9Rtx::WorldSpaceCapture::autoDetectObject());
+              RemixGui::Checkbox("Auto-Detect Materials Only", &D3D9Rtx::WorldSpaceCapture::autoDetectMaterialsObject());
               RemixGui::Checkbox("Save Discovered Bindings to rtx.conf", &D3D9Rtx::WorldSpaceCapture::saveDiscoveredBindingsObject());
               RemixGui::Checkbox("Single Camera", &D3D9Rtx::WorldSpaceCapture::singleCameraObject());
               RemixGui::Checkbox("Camera Residuals", &D3D9Rtx::WorldSpaceCapture::cameraResidualsObject());
@@ -195,6 +201,7 @@ namespace dxvk {
               ImGui::Indent();
               RemixGui::InputText("Camera Constants", &D3D9Rtx::WorldSpaceCapture::cameraConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
               RemixGui::InputText("Shared Camera Constants", &D3D9Rtx::WorldSpaceCapture::sharedCameraConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::Checkbox("Place Shared Camera Draws With the Game's View and Projection Transforms", &D3D9Rtx::WorldSpaceCapture::fixedFunctionCameraObject());
               RemixGui::InputText("Substitute Constants", &D3D9Rtx::WorldSpaceCapture::substituteConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
               RemixGui::InputText("Ignored Constants", &D3D9Rtx::WorldSpaceCapture::ignoredConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
               RemixGui::Checkbox("Hash Only Constants That Reach Captured Outputs", &D3D9Rtx::WorldSpaceCapture::hashCapturedConstantsOnlyObject());
@@ -205,16 +212,52 @@ namespace dxvk {
               RemixGui::InputText("Object-to-World Constant", &D3D9Rtx::WorldSpaceCapture::objectToWorldConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
               RemixGui::InputText("Object-to-View Constants", &D3D9Rtx::WorldSpaceCapture::objectToViewConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
               RemixGui::InputText("Unproject Constants", &D3D9Rtx::WorldSpaceCapture::unprojectConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::Checkbox("Find Camera-Relative Clip Matrices", &D3D9Rtx::WorldSpaceCapture::relativeClipMatricesObject());
+              RemixGui::Combo("Place Draws From Their Own Output", &D3D9Rtx::WorldSpaceCapture::unprojectedCaptureObject(),
+                              "Off\0For Draws No Rule Placed\0Compare With Placed Draws (Report Only)\0");
               ImGui::Unindent();
             }
             if (RemixGui::CollapsingHeader("Draw Selection", ImGuiTreeNodeFlags_CollapsingHeader)) {
               ImGui::Indent();
               RemixGui::Checkbox("Skip Repeat Passes", &D3D9Rtx::WorldSpaceCapture::skipRepeatPassesObject());
+              RemixGui::Checkbox("Skip Passes That Only Soften Cut Edges", &D3D9Rtx::WorldSpaceCapture::skipSoftEdgePassesObject());
               RemixGui::Checkbox("Skip Unplanned Draws", &D3D9Rtx::WorldSpaceCapture::skipUnplannedDrawsObject());
+              RemixGui::Checkbox("Place Mesh Replacements Where the Game Draws the Object", &D3D9Rtx::WorldSpaceCapture::placeMeshReplacementsObject());
+              RemixGui::Checkbox("Replace Copies Placed from a Table with Models", &D3D9Rtx::WorldSpaceCapture::replaceTableCopiesObject());
+              RemixGui::Checkbox("Skip Mirror Views", &D3D9Rtx::WorldSpaceCapture::skipWindowViewsObject());
+              RemixGui::Checkbox("Skip Draws Into Render Targets Nothing Uses", &D3D9Rtx::WorldSpaceCapture::skipUnreadTargetsObject());
+              RemixGui::Checkbox("Run Captured Draws Without Pixel Work", &D3D9Rtx::WorldSpaceCapture::captureWithoutPixelsObject());
+              RemixGui::Checkbox("Leave Out Other Draws the Ray Traced Image Covers", &D3D9Rtx::WorldSpaceCapture::skipReplacedRasterObject());
+              RemixGui::Checkbox("Apply the Game's Screen Effects to the Ray Traced Image", &D3D9Rtx::WorldSpaceCapture::gameScreenEffectsObject());
+              RemixGui::Checkbox("Ray Trace Objects in Front of a Live Picture of the Scene", &D3D9Rtx::WorldSpaceCapture::objectsOverLivePictureObject());
+              RemixGui::Checkbox("Only UI Over the Ray Traced Image", &D3D9Rtx::WorldSpaceCapture::rasterOnlyUiObject());
+              RemixGui::Checkbox("Show Interface Parts Without a Texture", &D3D9Rtx::WorldSpaceCapture::untexturedUiObject());
+              RemixGui::Checkbox("Leave Distance Fog Out of Ray Tracing", &D3D9Rtx::WorldSpaceCapture::skipDistanceFogObject());
+              RemixGui::Checkbox("Skip Glowing Draws While They Are Black", &D3D9Rtx::WorldSpaceCapture::skipDrawsThatAddNothingObject());
+              RemixGui::Checkbox("Tint Surfaces by a Second Texture", &D3D9Rtx::WorldSpaceCapture::secondTextureTintObject());
               RemixGui::Checkbox("Skip Albedo-less Draws", &D3D9Rtx::WorldSpaceCapture::skipAlbedoLessDrawsObject());
               RemixGui::Checkbox("Rasterize Blended Effects", &D3D9Rtx::WorldSpaceCapture::rasterizeBlendedEffectsObject());
               RemixGui::Checkbox("Auto Categories", &D3D9Rtx::WorldSpaceCapture::autoCategoriesObject());
+              RemixGui::Checkbox("Draws on the Far Plane Are Sky", &D3D9Rtx::WorldSpaceCapture::farPlaneSkyObject());
               RemixGui::Checkbox("Auto Tag Textures", &D3D9Rtx::WorldSpaceCapture::autoTagTexturesObject());
+              ImGui::Unindent();
+            }
+            if (RemixGui::CollapsingHeader("Capture Speed", ImGuiTreeNodeFlags_CollapsingHeader)) {
+              ImGui::Indent();
+              RemixGui::Checkbox("Keep the Vertices of Every Copy of a Mesh", &D3D9Rtx::WorldSpaceCapture::keepEveryCopyObject());
+              RemixGui::Checkbox("Reuse Capture Buffers", &D3D9Rtx::WorldSpaceCapture::poolCaptureBuffersObject());
+              RemixGui::Checkbox("Keep Captures Whose Changed Constants Move Nothing", &D3D9Rtx::WorldSpaceCapture::reuseUnmovedCapturesObject());
+              RemixGui::DragInt("Check One Kept Capture in Every N (0 = Off)", &D3D9Rtx::WorldSpaceCapture::reuseUnmovedCheckIntervalObject(), 1.f, 0, 100000);
+              RemixGui::DragInt("Most Checks per Frame (0 = No Limit)", &D3D9Rtx::WorldSpaceCapture::reuseUnmovedChecksPerFrameObject(), 0.1f, 0, 64);
+              RemixGui::Checkbox("Also Test Shaders with Lighting Instructions", &D3D9Rtx::WorldSpaceCapture::reuseLightingInstructionsObject());
+              RemixGui::Checkbox("Test Indexed Registers a Mesh Does Not Reach", &D3D9Rtx::WorldSpaceCapture::reuseReachedRegistersObject());
+              RemixGui::DragFloat("Keep Swaying Meshes That Moved Less Than (Pixels, 0 = Off)", &D3D9Rtx::WorldSpaceCapture::reuseMovementPixelsObject(), 0.01f, 0.f, 8.f, "%.2f");
+              RemixGui::Checkbox("Ignore Coordinates No Flat Texture Reads", &D3D9Rtx::WorldSpaceCapture::reuseUnsampledCoordinatesObject());
+              RemixGui::Checkbox("Keep Captures Whose Placement Moved One Rounding Step", &D3D9Rtx::WorldSpaceCapture::reuseRoundedPlacementsObject());
+              RemixGui::Checkbox("Keep Captures Whose Material Alone Changed", &D3D9Rtx::WorldSpaceCapture::reuseAcrossMaterialChangesObject());
+              RemixGui::DragInt("Most Captures per Frame from Changed Constants (0 = No Limit)", &D3D9Rtx::WorldSpaceCapture::recapturesPerFrameObject(), 1.f, 0, 100000);
+              RemixGui::Checkbox("Prepare a Draw Only When Something It Reads Changed", &D3D9Rtx::WorldSpaceCapture::skipUnchangedDrawsObject());
+              RemixGui::DragInt("Compare One Unprepared Draw in Every N (0 = Off)", &D3D9Rtx::WorldSpaceCapture::skipUnchangedCheckIntervalObject(), 1.f, 0, 100000);
               ImGui::Unindent();
             }
             if (RemixGui::CollapsingHeader("Shader Materials", ImGuiTreeNodeFlags_CollapsingHeader)) {
@@ -223,15 +266,56 @@ namespace dxvk {
               RemixGui::InputText("Material Color Constants", &D3D9Rtx::WorldSpaceCapture::materialColorConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
               RemixGui::Checkbox("Recover Material Colors from Lit Shaders", &D3D9Rtx::WorldSpaceCapture::recoverLitMaterialsObject());
               RemixGui::Checkbox("Capture Vertex Color", &D3D9Rtx::WorldSpaceCapture::captureVertexColorObject());
+              RemixGui::Checkbox("Tint and Fade by Vertex Colors Where the Shader Does", &D3D9Rtx::WorldSpaceCapture::vertexColorFromShaderObject());
+              RemixGui::Checkbox("Soften Light Beams and Glows Where the Game Fades Them by the View", &D3D9Rtx::WorldSpaceCapture::vertexFadesObject());
+              RemixGui::Checkbox("Take the Opacity of Dust, Smoke and Fading Objects from the Shader", &D3D9Rtx::WorldSpaceCapture::opacityFromShaderObject());
+              RemixGui::Checkbox("Show Screens the Game Renders Pictures For", &D3D9Rtx::WorldSpaceCapture::renderedPicturesObject());
+              RemixGui::Checkbox("Show Untextured Blended Sheets as Glass", &D3D9Rtx::WorldSpaceCapture::translucentBlendsObject());
+              RemixGui::Checkbox("Give Each Window Pane Its Own Opacity", &D3D9Rtx::WorldSpaceCapture::constantSheetOpacityObject());
+              RemixGui::Checkbox("Show Eyelashes and Other One-Colour Cutouts in Their Own Shape and Colour", &D3D9Rtx::WorldSpaceCapture::flatPaintOutlinesObject());
+              RemixGui::Checkbox("Show Mirrors as Real Mirrors", &D3D9Rtx::WorldSpaceCapture::cubeMapMirrorsObject());
+              RemixGui::DragFloat("Glow of Plain Surfaces the Game Does Not Light", &D3D9Rtx::WorldSpaceCapture::unlitColorIntensityObject(), 0.1f, 0.f, 10000.f, "%.2f");
+              RemixGui::Checkbox("Let Textured Surfaces the Game Does Not Light Glow Too", &D3D9Rtx::WorldSpaceCapture::unlitTexturesObject());
+              RemixGui::Checkbox("Let Crosshairs and Other Unlit Layers on Held Objects Glow Too", &D3D9Rtx::WorldSpaceCapture::unlitFirstPersonLayersObject());
+              RemixGui::Checkbox("Let Neon Tubes and Other Strengthened See-Through Layers Glow Too", &D3D9Rtx::WorldSpaceCapture::unlitBrightLayersObject());
+              RemixGui::Checkbox("Brighten Rain and Other Layers by the Colour Their Shader Adds", &D3D9Rtx::WorldSpaceCapture::brightenedLayersObject());
+              RemixGui::DragFloat("Glow of Lamps and Signs by Their Material Colour", &D3D9Rtx::WorldSpaceCapture::materialGlowIntensityObject(), 0.1f, 0.f, 10000.f, "%.2f");
+              RemixGui::DragFloat("Glow of the Game's Clear Colour Where It Draws No Sky", &D3D9Rtx::WorldSpaceCapture::clearColorIntensityObject(), 0.1f, 0.f, 10000.f, "%.2f");
+              RemixGui::Checkbox("Show Glass Objects as Tinted Glass", &D3D9Rtx::WorldSpaceCapture::sceneCopyGlassObject());
+              RemixGui::Checkbox("Let Lamp Shades and Fading Objects Show What Is Behind Them", &D3D9Rtx::WorldSpaceCapture::sceneCopyPaintObject());
+              RemixGui::Checkbox("Show the Sea, Ponds and Pools as Water", &D3D9Rtx::WorldSpaceCapture::sceneCopyWaterObject());
+              RemixGui::ColorEdit3("Water: Light Kept at the Depth Below", &D3D9Rtx::WorldSpaceCapture::waterTransmittanceColorObject());
+              RemixGui::DragFloat("Water: That Depth (meters)", &D3D9Rtx::WorldSpaceCapture::waterTransmittanceDistanceObject(), 0.05f, 0.01f, 100.f);
+              RemixGui::InputText("Water: Constants With Its Own Colour", &D3D9Rtx::WorldSpaceCapture::waterColorConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::InputText("Water: Constant With How Much of It Shows", &D3D9Rtx::WorldSpaceCapture::waterColorShareConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::Checkbox("Water: Leave Out Walls Hanging Below the Surface", &D3D9Rtx::WorldSpaceCapture::waterWithoutWallsObject());
+              RemixGui::DragFloat("Water: Ripple Strength", &D3D9Rtx::WorldSpaceCapture::waterNormalStrengthObject(), 0.01f, 0.f, 2.f);
+              RemixGui::Checkbox("Light Painted Ground Layers Instead of Letting Them Glow", &D3D9Rtx::WorldSpaceCapture::litPremultipliedLayersObject());
+              RemixGui::Checkbox("Lay Painted Ground Layers on the Surface Below", &D3D9Rtx::WorldSpaceCapture::paintedLayersAsDecalsObject());
+              RemixGui::Checkbox("Shade Surfaces Mixed From Several Textures With the Game's Own Textures", &RtxOptions::ShaderLayers::shaderLayersObject());
+              RemixGui::Checkbox("Also Shade Ground Mixed by Vertex Weights With the Game's Own Textures", &RtxOptions::ShaderLayers::layersFromVertexWeightsObject());
+              RemixGui::Checkbox("Log Which Shaders Give a Layer Recipe", &D3D9Rtx::WorldSpaceCapture::logShaderLayersObject());
+              RemixGui::Checkbox("Check Reused Layer Recipes Against Each Draw (slow)", &D3D9Rtx::WorldSpaceCapture::checkShaderLayerKeysObject());
+              RemixGui::Checkbox("Check What Is Remembered of Each Shader Against Each Draw (slow)", &D3D9Rtx::WorldSpaceCapture::checkCapturePlansObject());
+              RemixGui::Checkbox("Find Colour Textures From the Game's Shaders Before Measuring", &D3D9Rtx::WorldSpaceCapture::textureRolesFromShaderObject());
+              RemixGui::Checkbox("Check Colour Textures Found From Shaders by Measuring Them (slow)", &D3D9Rtx::WorldSpaceCapture::checkTextureRolesObject());
+              RemixGui::Checkbox("Show Opaque Surfaces in the Same Plane in the Game's Draw Order", &D3D9Rtx::WorldSpaceCapture::orderCoplanarSurfacesObject());
               RemixGui::InputText("Normal Output (restart)", &D3D9Rtx::WorldSpaceCapture::normalOutputObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::Checkbox("Use the Mesh's Own Normals (restart)", &D3D9Rtx::WorldSpaceCapture::meshNormalsObject());
+              RemixGui::Checkbox("Also for Trees and Plants (restart)", &D3D9Rtx::WorldSpaceCapture::meshNormalsOfPlacedCopiesObject());
               RemixGui::InputText("Normal Map Samplers", &D3D9Rtx::WorldSpaceCapture::normalSamplersObject(), ImGuiInputTextFlags_EnterReturnsTrue);
               RemixGui::SliderInt("Normal Map Layout", &D3D9Rtx::WorldSpaceCapture::normalMapLayoutObject(), 0, 1);
+              RemixGui::Checkbox("Turn Normal Maps the Way the Game's Shaders Do", &D3D9Rtx::WorldSpaceCapture::normalMapsFollowShaderObject());
               RemixGui::Checkbox("Smooth Captured Normals", &D3D9Rtx::WorldSpaceCapture::smoothNormalsObject());
+              RemixGui::Checkbox("Keep Ground Even Along Upright Edge Strips", &D3D9Rtx::WorldSpaceCapture::smoothNormalsUprightFacesYieldObject());
               RemixGui::InputText("Gloss Map Samplers", &D3D9Rtx::WorldSpaceCapture::glossSamplersObject(), ImGuiInputTextFlags_EnterReturnsTrue);
               RemixGui::Checkbox("Gloss In Alpha (Specular Colour In RGB)", &D3D9Rtx::WorldSpaceCapture::glossInAlphaObject());
               RemixGui::DragFloat("Specular Metal Strength", &D3D9Rtx::WorldSpaceCapture::specularMetalStrengthObject(), 0.01f, 0.f, 1.f);
               RemixGui::InputText("Emissive Map Samplers", &D3D9Rtx::WorldSpaceCapture::emissiveSamplersObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::InputText("Emissive Map: Constants With Its Strength", &D3D9Rtx::WorldSpaceCapture::emissiveColorConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
               RemixGui::DragFloat("Emissive Map Intensity", &D3D9Rtx::WorldSpaceCapture::emissiveIntensityObject(), 0.05f, 0.f, 100.f);
+              RemixGui::Checkbox("Keep Objects Solid While They Fade Out", &D3D9Rtx::WorldSpaceCapture::solidFadingObjectsObject());
+              RemixGui::InputText("Cutout Mask Samplers (restart)", &D3D9Rtx::WorldSpaceCapture::opacitySamplersObject(), ImGuiInputTextFlags_EnterReturnsTrue);
               ImGui::Unindent();
             }
             if (RemixGui::CollapsingHeader("Shader Lights", ImGuiTreeNodeFlags_CollapsingHeader)) {
@@ -258,6 +342,19 @@ namespace dxvk {
               RemixGui::DragFloat("Shader Emission Scale", &D3D9Rtx::ShaderEmission::intensityScaleObject(), 0.05f, 0.f, 10000.f);
               ImGui::Unindent();
             }
+            if (RemixGui::CollapsingHeader("Sun, Moon and Clock From the Game", ImGuiTreeNodeFlags_CollapsingHeader)) {
+              ImGui::Indent();
+              RemixGui::Checkbox("Place the Sky's Sun and Moon Where the Game Says", &D3D9Rtx::GameSky::enableObject());
+              RemixGui::InputText("Constant Pointing at the Sun", &D3D9Rtx::GameSky::sunDirectionConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::InputText("Constant Pointing at the Moon", &D3D9Rtx::GameSky::moonDirectionConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::InputText("Constant That Says the Moon Lights the Night (Name.x)", &D3D9Rtx::GameSky::moonSwitchConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::InputText("Constant Holding the Time of Day (Name.w)", &D3D9Rtx::GameSky::timeOfDayConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::DragFloat("Time of Day Value to Hours", &D3D9Rtx::GameSky::timeOfDayScaleObject(), 0.1f, 0.f, 1000.f);
+              if (D3D9Rtx::GameSky::enable()) {
+                ImGui::TextWrapped("Where the sky's sun and moon are now, and the game's clock, show in the sky settings, under Sky.");
+              }
+              ImGui::Unindent();
+            }
             if (RemixGui::CollapsingHeader("Vertex Color Lights", ImGuiTreeNodeFlags_CollapsingHeader)) {
               ImGui::Indent();
               RemixGui::Checkbox("Vertex Color Lights", &D3D9Rtx::VertexColorLights::enableObject());
@@ -269,6 +366,14 @@ namespace dxvk {
               RemixGui::DragFloat("Vertex Light Intensity", &D3D9Rtx::VertexColorLights::intensityObject(), 0.05f, 0.f, 100.f);
               RemixGui::InputText("Vertex Light World Matrix Register", &D3D9Rtx::VertexColorLights::worldMatrixRegisterObject(), ImGuiInputTextFlags_EnterReturnsTrue);
               RemixGui::InputText("Vertex Light Color Scale", &D3D9Rtx::VertexColorLights::colorScaleConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              ImGui::Unindent();
+            }
+            if (RemixGui::CollapsingHeader("Lamp Lights", ImGuiTreeNodeFlags_CollapsingHeader)) {
+              ImGui::Indent();
+              RemixGui::Checkbox("Light Lamps", &D3D9Rtx::LampLights::enableObject());
+              RemixGui::InputText("Lamp Colour Constant", &D3D9Rtx::LampLights::colorConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::DragFloat("Lamp Brightness", &D3D9Rtx::LampLights::intensityObject(), 0.0001f, 0.f, 1000.f, "%.5f");
+              RemixGui::Checkbox("Log the Lamps of Every Frame", &D3D9Rtx::LampLights::logFramesObject());
               ImGui::Unindent();
             }
             if (RemixGui::CollapsingHeader("Glow Textures", ImGuiTreeNodeFlags_CollapsingHeader)) {
@@ -284,6 +389,18 @@ namespace dxvk {
             if (RemixGui::CollapsingHeader("Capture Diagnostics", ImGuiTreeNodeFlags_CollapsingHeader)) {
               ImGui::Indent();
               RemixGui::Checkbox("Log Changing Constants", &D3D9Rtx::WorldSpaceCapture::logChangingConstantsObject());
+              RemixGui::Checkbox("Log Why Draws Are Captured Again", &D3D9Rtx::WorldSpaceCapture::logRecaptureRegistersObject());
+              RemixGui::Checkbox("Log Each Captured Mesh Once", &D3D9Rtx::WorldSpaceCapture::logMeshIdentityObject());
+              RemixGui::Checkbox("Log Copies Placed from a Table and Their Textures", &D3D9Rtx::WorldSpaceCapture::logTableCopiesObject());
+              RemixGui::Checkbox("Log the Textures of Each Shader Pair Once", &D3D9Rtx::WorldSpaceCapture::logPairTexturesObject());
+              RemixGui::DragInt("Report What Happened to the Draws Every N Frames (0 = Off)", &D3D9Rtx::WorldSpaceCapture::reportIntervalFramesObject(), 1.f, 0, 100000);
+              RemixGui::DragInt("Write a List of One Frame's Draws Every N Frames (0 = Off)", &D3D9Rtx::WorldSpaceCapture::drawListIntervalFramesObject(), 1.f, 0, 100000);
+              RemixGui::InputText("Write These Meshes to Files (Surface or Material Keys)", &D3D9Rtx::WorldSpaceCapture::dumpMeshesObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::DragInt("Most Meshes Written per Listed Key", &D3D9Rtx::WorldSpaceCapture::dumpMeshesPerKeyObject(), 1.f, 1, 100000);
+              RemixGui::Checkbox("Check Captured Positions", &D3D9Rtx::WorldSpaceCapture::checkCapturesObject());
+              RemixGui::DragInt("While The Camera Moves, Check One Draw In (0 = One in 300, As When It Stands Still)",
+                                &D3D9Rtx::WorldSpaceCapture::checkIntervalMovingObject(), 1.f, 0, 100000);
+              RemixGui::InputText("Check Every Draw of These Vertex Shaders (Hashes)", &D3D9Rtx::WorldSpaceCapture::checkShadersObject(), ImGuiInputTextFlags_EnterReturnsTrue);
               ImGui::Unindent();
             }
             ImGui::Unindent();
@@ -320,6 +437,24 @@ namespace dxvk {
           return ff;
         }
 
+        // The asset hash of the draw's mesh without its material.
+        static XXH64_hash_t meshHashAlone(const DrawCallState& state) {
+          return state.assetMesh != 0 ? XXH64_hash_t(state.assetMesh)
+                                      : state.getGeometryData().getHashForRule(RtxOptions::geometryAssetHashRule());
+        }
+
+        // The meshes the draw holds for scene captures, each under the hash its replacement is looked up by.
+        static std::shared_ptr<const PlacedMeshes> placedMeshes(const DrawCallState& state) {
+          if (!frontend::placedMeshesWanted() || state.placedMeshes == nullptr) {
+            return nullptr;
+          }
+          auto named = std::make_shared<PlacedMeshes>(*state.placedMeshes);
+          for (PlacedMeshes::Mesh& mesh : named->meshes) {
+            mesh.hash = translator::texturedMesh(mesh.hash != 0 ? mesh.hash : meshHashAlone(state), state.getMaterialData().getHash()).hash;
+          }
+          return named;
+        }
+
         // The description of a prepared draw: its transforms, camera, categories, legacy material, skinning and raster
         // flags. Its object-picking value is the draw's own ID.
         frontend::SceneInstanceDesc describe(const DrawCallState& state) {
@@ -335,6 +470,12 @@ namespace dxvk {
           desc.categories = state.getCategoryFlags().raw();
           desc.vertexShader = state.usesVertexShader;
           desc.raytracedRenderTarget = state.isUsingRaytracedRenderTarget;
+          desc.cutout = state.cutout;
+          desc.layers = state.layers;
+          desc.identityKey = state.identitySurface;
+          desc.vertexPlacement = state.vertexPlacement;
+          desc.placedMeshes = placedMeshes(state);
+          desc.otherVertices = state.otherPlaces;
           desc.objectPickingValue = state.drawCallID;
           desc.legacyMaterial = std::make_shared<const LegacyMaterialData>(state.getMaterialData());
           // A draw whose vertices use one bone has it in its transforms and no bones left.
@@ -413,20 +554,25 @@ namespace dxvk {
         }
       }
 
+      // The content of a layered albedo, 0 for none.
+      static XXH64_hash_t layersHash(const std::shared_ptr<const LayeredSurfaceDesc>& layers) {
+        return layers != nullptr ? layers->hash : 0;
+      }
+
       // ---- CS thread -------------------------------------------------------------------------------------------
 
       struct D3D9Frontend::Impl {
-        // Draws with a skipped capture that did not match the scene's copy (D3D9Frontend::skippedCaptureMismatches).
-        std::atomic<uint32_t> skippedCaptureMismatches { 0 };
-
         struct Object {
           XXH64_hash_t assetHash = 0;   // mesh hash for the hash checker / hash dumps (reportAssetUse)
           XXH64_hash_t legacyHash0 = 0; // the legacy asset hashes submitDrawState also tracks (0 = rule off)
           XXH64_hash_t legacyHash1 = 0;
           XXH64_hash_t fogHash = 0;     // 0 = no fog
           XXH64_hash_t described = 0;   // descriptionKey of the last description
+          XXH64_hash_t layers = 0;      // the layered albedo the scene has (layersHash)
           AxisAlignedBoundingBox bounds;
           Matrix4 objectToWorld;
+          // Where a captured draw's vertex shader puts the bounds, unless objectToWorld already holds that place.
+          Matrix4 vertexPlacement;
           uint32_t categories = 0;
           uint32_t frameCreated = 0;
           uint32_t frameLastSeen = 0;
@@ -436,6 +582,8 @@ namespace dxvk {
           // The scene expanded a USD mesh replacement for it (InstanceFeedback::replaced). The scene's copy owns the
           // replacement's lights and graphs.
           bool replaced = false;
+          // objectToWorld is where the captured draw's vertex shader puts the mesh (placeReplacement).
+          bool placedByShader = false;
           AxisAlignedBoundingBox lightBounds;   // object space, the replacement's lights
           uint32_t lights = 0;
           uint32_t decalParts = 0;      // the replacement's decal instances (InstanceFeedback::decalParts)
@@ -451,15 +599,19 @@ namespace dxvk {
           // motion history: the vertex layout, the counts and the colour texture.
           XXH64_hash_t pairKey = 0;
           bool agedOut = false;         // released because the game stopped drawing it
+          translator::PlacedDraw placed; // where a world-space captured object is drawn (retireStale)
+          std::shared_ptr<const PlacedMeshes> placedMeshes; // for a draw that keeps its last vertices
+          // A captured draw's mesh, while the scene holds it. The next capture keeps its index buffer (createMesh).
+          std::weak_ptr<const std::vector<RasterGeometry>> capturedMesh;
           bool hiddenUnseen = false;    // hidden in the frames it is not drawn, until the app thread's destroy arrives
         };
-        std::unordered_map<uint64_t, Object> objects;
+        fast_unordered_map<Object> objects;
         // The objects the scene accepted this frame, for the pairing with the objects that went stale (endFrame).
         std::vector<uint64_t> createdThisFrame;
         // Objects whose scene entry has a merged pass (SceneInterface::setMergedPass).
-        std::unordered_set<uint64_t> mergedPasses;
+        fast_unordered_set mergedPasses;
         // A draw of each fog state, which the backend makes a fog replacement material from (FrameInfo::fog).
-        std::unordered_map<XXH64_hash_t, frontend::DrawMaterialSource> fogDraws;
+        fast_unordered_map<frontend::DrawMaterialSource> fogDraws;
 
         // A draw of each fog state, for the fog replacement material at the flush. Bounded: a game whose fog changes
         // every frame refills it from the frame's draws.
@@ -484,7 +636,7 @@ namespace dxvk {
           if (fogDraws.size() < kMaxFogDraws) {
             return true;
           }
-          std::unordered_set<XXH64_hash_t> used;
+          fast_unordered_set used;
           for (const auto& [handle, object] : objects) {
             if (object.fogHash != 0) {
               used.insert(object.fogHash);
@@ -547,6 +699,7 @@ namespace dxvk {
           uint64_t historyJumps = 0;     // the resets for a draw that did not continue its geometry's last draw
           float refitMotionMax = 0.f;    // the largest move between two draws of deforming geometry that continue it
           uint64_t topologyRebuilds = 0; // rebuilds of geometry whose draw changed its topology in place, history kept
+          uint64_t otherVertices = 0;    // updates whose vertices belong to other objects than the last ones, history kept
           uint64_t mergedPasses = 0;     // Merged passes described to the scene
           uint64_t rasterMisses = 0;     // RasterOnly draws that were not rasterized sky draws (expected 0)
           uint64_t skyboxMoves = 0;      // 3D-skybox reprojections applied
@@ -570,13 +723,16 @@ namespace dxvk {
           uint64_t verified = 0;         // repeats prepared in full for the self-check (CommitMode::VerifyRepeat)
           uint64_t verifyMismatches = 0; // ... whose full preparation differs from the scene's copy
           uint64_t skippedCaptureUpdates = 0; // updates of draws whose world-space capture was skipped as unchanged
-          uint64_t skippedDropped[3] = {}; // ... that the scene's copy did not match: SkipMismatch
+          uint64_t skippedUpdated[3] = {}; // ... that the scene's copy did not match, updated from kept vertices: SkipMismatch
         } totals;
         uint32_t verifyLogs = 0;         // [D3D9v2] repeatMismatch lines written (first 20)
         uint32_t skipMismatchLogs = 0;   // [D3D9v2] skipMismatch lines written (first 20)
-        bool warnedSkipDescription = false;
+        // rtx.materialProbe.logGroundOutside: terrain bakes that gave nothing since the last [GroundTiles] line of them,
+        // and the first frame that writes the next line.
+        uint32_t terrainMissesUnlogged = 0;
+        uint32_t terrainMissLogFrame = 0;
 
-        // Why a draw with a skipped capture could not keep the scene's copy.
+        // Why a draw with a skipped capture did not match the scene's copy.
         enum class SkipMismatch : uint32_t { NoObject, Description, World };
 
         // The capture buffer of a vertex-captured draw (its positions), or null.
@@ -589,15 +745,18 @@ namespace dxvk {
         // (FullGeometryHash, the hash acquireGeometry reuses geometry by), the bones, both materials, the texture
         // transform, the categories, the camera and the resolver's replacement (ReplacementQuery::version). The world
         // matrix is compared with Object::objectToWorld, which follows the moves applied since the description. The fog
-        // is compared with Object::fogHash, since the scene's copy is built the same under any fog.
-        static XXH64_hash_t descriptionKey(const DrawCallState& state, const MaterialData& material, uint64_t replacement) {
+        // is compared with Object::fogHash, since the scene's copy is built the same under any fog. replacedMesh is the
+        // asset hash of a captured mesh that shows none of its own geometry, which stands for that geometry then.
+        static XXH64_hash_t descriptionKey(const DrawCallState& state, const MaterialData& material, uint64_t replacement,
+                                           XXH64_hash_t replacedMesh = 0) {
           const DrawCallTransforms& transforms = state.getTransformData();
           const struct {
             XXH64_hash_t geometry, bones, material, legacyMaterial;
             uint64_t replacementVersion;
             uint32_t categories, cameraType, texgenMode, pad;
           } k = {
-            state.getGeometryData().getHashForRule<rules::FullGeometryHash>(), state.getSkinningState().boneHash,
+            replacedMesh != 0 ? replacedMesh : state.getGeometryData().getHashForRule<rules::FullGeometryHash>(),
+            state.getSkinningState().boneHash,
             material.getHash(), state.getMaterialData().computeIdentityHash(),
             replacement, state.getCategoryFlags().raw(), uint32_t(state.cameraType),
             uint32_t(transforms.texgenMode), 0u
@@ -790,7 +949,9 @@ namespace dxvk {
 
         // A stale object leaves the frame's scene at once, as the game does not draw it in this frame. The app thread's
         // destroy follows a frame or two later. A new object of this frame that draws the same mesh next to it is taken
-        // to be the same object under a new key, so it takes over the stale object's motion history.
+        // to be the same object under a new key, so it takes over the stale object's motion history. World-space captured
+        // objects are compared by where their shader places them (translator::continuedDistanceSqr), and a change of the
+        // vertex shader or a texture leaves the mesh and the place the same.
         void retireStale(frontend::SceneInterface& scene, uint64_t handle, Object& object, uint32_t frame) {
           object.agedOut = true;
           hideUnseen(scene, handle, object);
@@ -803,12 +964,23 @@ namespace dxvk {
           float bestDistanceSqr = std::numeric_limits<float>::infinity();
           for (const uint64_t created : createdThisFrame) {
             const auto found = objects.find(created);
-            if (found == objects.end() || found->second.pairKey != object.pairKey || found->second.releasing) {
+            if (found == objects.end() || found->second.releasing) {
               continue;
             }
             const Object& candidate = found->second;
-            const Vector3 other = (candidate.objectToWorld * Vector4(candidate.bounds.getCentroid(), 1.f)).xyz();
-            const float distanceSqr = lengthSqr(other - centre);
+            const bool look = candidate.pairKey == object.pairKey;
+            float distanceSqr;
+            if (object.placed.mesh != 0 && candidate.placed.mesh != 0) {
+              distanceSqr = translator::continuedDistanceSqr(object.placed, candidate.placed, look);
+              if (distanceSqr < 0.f) {
+                continue;
+              }
+            } else if (look) {
+              const Vector3 other = (candidate.objectToWorld * Vector4(candidate.bounds.getCentroid(), 1.f)).xyz();
+              distanceSqr = lengthSqr(other - centre);
+            } else {
+              continue;
+            }
             if (distanceSqr <= maxDistanceSqr && distanceSqr < bestDistanceSqr) {
               best = created;
               bestDistanceSqr = distanceSqr;
@@ -980,6 +1152,7 @@ namespace dxvk {
         // when its description or world matrix differs from the scene's copy.
         void handover(RtxContext* ctx, const DrawParameters& params, DrawCallState& state, uint64_t handle, bool update,
                       bool verify = false) {
+          const perf::WorkScope workScope { perf::Work::Handover };
           if (!verify) {
             totals.handovers++;
           }
@@ -1005,9 +1178,12 @@ namespace dxvk {
               channel->push(handle, translator::Channel::Kind::Retry);
               return;
             }
-          } else if (!prepareDraw(ctx, params, state, overrideMaterial, skinningCamera(state))) {
-            reject(handle, "not submitted");
-            return;
+          } else {
+            const perf::WorkScope prepareScope { perf::Work::HandoverPrepare };
+            if (!prepareDraw(ctx, params, state, overrideMaterial, skinningCamera(state))) {
+              reject(handle, "not submitted");
+              return;
+            }
           }
           // As around submitDrawState's dynamic update: every option the translation and the build read is tagged, so
           // changing it re-prepares the scene's objects (flush, translator::Channel::reprepare).
@@ -1024,18 +1200,35 @@ namespace dxvk {
               checkParity(*translation, state);
             }
           }
-          MaterialData material = bakedTerrain ? *overrideMaterial : translation->material;
+          // surfaceDescs reads only the translation's states later, so its material moves out.
+          MaterialData material = bakedTerrain ? MaterialData(*overrideMaterial) : std::move(translation->material);
           // The asset resolver's mesh replacement for the draw. The scene expands it, so the frontend only reads what
           // it has to send: the original geometry or not, and which keys count as used.
           frontend::AssetKeys keys;
-          keys.mesh = state.getHash(RtxOptions::geometryAssetHashRule());
+          const XXH64_hash_t meshAlone = meshHashAlone(state);
+          keys.mesh = meshAlone ^ state.getMaterialData().getHash();
+          const bool placesReplacement = D3D9Rtx::WorldSpaceCapture::placeMeshReplacements() && state.placesReplacement;
+          if (placesReplacement) {
+            keys.meshAlone = meshAlone;
+          }
           if ((RtxOptions::geometryHashGenerationRule() & rules::LegacyAssetHash0) == rules::LegacyAssetHash0) {
             keys.legacyMesh[0] = state.getHashLegacy(rules::LegacyAssetHash0);
           }
           if ((RtxOptions::geometryHashGenerationRule() & rules::LegacyAssetHash1) == rules::LegacyAssetHash1) {
             keys.legacyMesh[1] = state.getHashLegacy(rules::LegacyAssetHash1);
           }
-          const frontend::ReplacementQuery replacement = scene.findReplacement(keys);
+          frontend::ReplacementQuery replacement = scene.findReplacement(keys);
+          bool placedByShader = placesReplacement && !skybox && !bakedTerrain && (replacement.hasMesh || replacement.hasLight);
+          const bool unplaced = placedByShader && !placeReplacement(state, handle);
+          if (unplaced) {
+            placedByShader = false;
+            if (!state.holdsInstances) {
+              logUnplaced(keyOf(keys, replacement.matchedKey));
+            }
+            replacement = frontend::ReplacementQuery();
+          }
+          // Nothing of the game's draw is shown but its place and its material.
+          const bool modelOnly = placedByShader && !replacement.keepsOriginal;
           const char* reason = eligibility(state, overrideMaterial);
           if (reason != nullptr) {
             rejectHandover(scene, handle, reason);
@@ -1050,9 +1243,9 @@ namespace dxvk {
           // the rebuild. Camera-dependent captures, 3D-skybox and baked-terrain draws are always described again, since
           // their positions or transforms come from more than the geometry hash and the draw's own transforms show. A
           // world-space capture replay depends only on what the geometry hash covers.
-          const XXH64_hash_t described = descriptionKey(kept, material, replacement.version);
+          const XXH64_hash_t described = descriptionKey(kept, material, replacement.version, modelOnly ? keys.mesh : 0);
           const XXH64_hash_t fogHash = kept.getFogState().mode != frontend::FogMode::None ? kept.getFogState().getHash() : 0;
-          if (update && (!kept.vertexCaptured || kept.worldSpaceCaptured) && !skybox && !bakedTerrain) {
+          if (update && (!kept.vertexCaptured || kept.worldSpaceCaptured || modelOnly) && !skybox && !bakedTerrain) {
             const auto previous = objects.find(handle);
             const Matrix4& objectToWorld = kept.getTransformData().objectToWorld;
             const bool sameDescription = previous != objects.end() && previous->second.described == described &&
@@ -1060,6 +1253,7 @@ namespace dxvk {
             const bool sameWorld = previous != objects.end() &&
                                    std::memcmp(&previous->second.objectToWorld, &objectToWorld, sizeof(Matrix4)) == 0;
             const bool sameFog = previous != objects.end() && previous->second.fogHash == fogHash;
+            const bool sameLayers = previous != objects.end() && previous->second.layers == layersHash(kept.layers);
             if (verify && previous != objects.end() && !previous->second.releasing) {
               totals.verified++;
               if (!sameDescription || !sameWorld || !sameFog) {
@@ -1077,7 +1271,7 @@ namespace dxvk {
                 }
               }
             }
-            if (previous != objects.end() && !previous->second.releasing && sameDescription && sameWorld) {
+            if (previous != objects.end() && !previous->second.releasing && sameDescription && sameWorld && sameLayers) {
               previous->second.frameLastSeen = scene.frameIndex();
               previous->second.fogHash = fogHash;
               totals.unchangedUpdates++;
@@ -1085,35 +1279,24 @@ namespace dxvk {
             }
           }
 
-          // A draw whose capture was skipped has no captured vertices, so only the unchanged path above can take it. The
-          // object is dropped for this frame, and the D3D9 side captures every draw again from the next one.
+          // A draw whose capture was skipped carries the vertices its inputs gave last frame, so an update that does not
+          // match the scene's copy is taken like any other. It is counted by what differed.
           if (kept.worldSpaceCaptureSkipped) {
             const auto previous = objects.find(handle);
             const SkipMismatch reason = previous == objects.end() || previous->second.releasing ||
                                         previous->second.reprepareEpoch != reprepareEpoch ? SkipMismatch::NoObject
                                       : previous->second.described != described ? SkipMismatch::Description
                                       : SkipMismatch::World;
-            totals.skippedDropped[uint32_t(reason)]++;
-            // Every hash of a draw's constants must leave out the same registers (hashVertexShaderConstants), or a
-            // skipped capture's description differs and the object blinks.
-            if (reason == SkipMismatch::Description && !warnedSkipDescription) {
-              warnedSkipDescription = true;
-              Logger::warn("[D3D9v2] A draw whose world-space capture was skipped as unchanged has a different description "
-                           "than the scene's copy, so it is dropped for a frame and may blink. A hash of the draw's inputs "
-                           "sees a change the capture change test does not. Logged once.");
-            }
+            totals.skippedUpdated[uint32_t(reason)]++;
             if (D3D9V2Options::log() && skipMismatchLogs < 20) {
               ++skipMismatchLogs;
               static constexpr const char* kReasons[] = { "no scene copy", "description", "world matrix" };
-              Logger::warn(str::format("[D3D9v2] skipMismatch: a draw whose capture was skipped as unchanged differs from the "
-                                       "scene's copy in its ", kReasons[uint32_t(reason)], " and is dropped for this frame "
+              Logger::info(str::format("[D3D9v2] skipMismatch: a draw whose capture was skipped as unchanged differs from the "
+                                       "scene's copy in its ", kReasons[uint32_t(reason)], " and updates it from its kept vertices "
                                        "(handle 0x", std::hex, handle, ", geometry hash 0x",
                                        kept.getGeometryData().getHashForRule<rules::FullGeometryHash>(), std::dec,
                                        "). First 20 are logged."));
             }
-            skippedCaptureMismatches.fetch_add(1, std::memory_order_relaxed);
-            eraseObject(scene, handle);
-            return;
           }
 
           // The draw's own geometry: the whole object, or the original a replacement keeps (includeOriginal).
@@ -1126,12 +1309,19 @@ namespace dxvk {
           const bool deforming = kept.getSkinningState().numBones > 0 || kept.dynamicSource || kept.vertexCaptured || update;
           const XXH64_hash_t layoutHash = layoutKey(geometry);
           const bool needOriginal = !replacement.found || replacement.keepsOriginal;
+          const DxvkBuffer* captureBuffer = captureBufferOf(kept);
           if (needOriginal) {
             // The draw's buffers are D3D9-owned or staging memory that is reused after the frame, so the scene gets
-            // copies. A vertex-capture buffer is adopted instead: it is a new buffer per draw
-            // (D3D9Rtx::allocVertexCaptureBuffer), written once by the raster draw recorded before this commit. The
-            // hashes and bounds were finalized by prepareDraw.
-            if (!scene.createMesh(geometry, captureBufferOf(kept))) {
+            // copies. A vertex-capture buffer is adopted instead: it is a new buffer per capture
+            // (D3D9Rtx::allocVertexCaptureBuffer), written once by the raster draw recorded before this commit, or by an
+            // earlier frame's when the capture was skipped. Nothing writes it afterwards. The hashes and bounds were
+            // finalized by prepareDraw.
+            const perf::WorkScope createScope { perf::Work::CreateMesh };
+            std::shared_ptr<const std::vector<RasterGeometry>> lastMesh;
+            if (const auto last = objects.find(handle); captureBuffer != nullptr && last != objects.end()) {
+              lastMesh = last->second.capturedMesh.lock();
+            }
+            if (!scene.createMesh(geometry, captureBuffer, lastMesh != nullptr ? &lastMesh->front() : nullptr)) {
               rejectHandover(scene, handle, "snapshot");
               return;
             }
@@ -1142,49 +1332,74 @@ namespace dxvk {
           object.assetHash = keys.mesh;
           // The legacy hashes a per-frame draw reports: all with the rule on, but for a replaced draw only those looked
           // at before the replacement was found.
-          if (keys.legacyMesh[0].has_value() && (!replacement.found || replacement.matchedKey >= 1)) {
+          const bool legacyLookedAt = !replacement.found || replacement.matchedKey == 1 || replacement.matchedKey == 2;
+          if (keys.legacyMesh[0].has_value() && legacyLookedAt) {
             object.legacyHash0 = *keys.legacyMesh[0];
           }
-          if (keys.legacyMesh[1].has_value() && (!replacement.found || replacement.matchedKey >= 2)) {
+          if (keys.legacyMesh[1].has_value() && legacyLookedAt && replacement.matchedKey != 1) {
             object.legacyHash1 = *keys.legacyMesh[1];
           }
           object.bounds = originalBounds;
           object.objectToWorld = kept.getTransformData().objectToWorld;
+          object.vertexPlacement = placedByShader ? Matrix4() : kept.vertexPlacement;
           const uint64_t pairParts[3] = { layoutHash, (uint64_t(geometry.indexCount) << 32) | geometry.vertexCount,
                                           kept.getMaterialData().getColorTexture().getImageHash() };
           object.pairKey = XXH3_64bits(pairParts, sizeof(pairParts));
+          object.placed.mesh = kept.placedMesh;
+          object.placed.places = kept.placedList;
+          if (kept.placedMesh != 0 && originalBounds.isValid()) {
+            object.placed.centre = (kept.vertexPlacement * Vector4(originalBounds.getCentroid(), 1.f)).xyz();
+            object.placed.extent = length((kept.vertexPlacement * Vector4(originalBounds.maxPos - originalBounds.minPos, 0.f)).xyz());
+          } else {
+            object.placed.centre = kept.vertexPlacement[3].xyz();
+          }
           object.categories = kept.getCategoryFlags().raw();
           object.frameCreated = frame;
           object.frameLastSeen = frame;
           object.described = described;
+          object.layers = layersHash(kept.layers);
           object.reprepareEpoch = reprepareEpoch;
           object.fogHash = fogHash;
 
           frontend::SceneInstanceDesc desc = describe(kept);
+          if (const auto last = objects.find(handle); desc.placedMeshes == nullptr && kept.keepsLastVertices && last != objects.end()) {
+            desc.placedMeshes = last->second.placedMeshes;
+          }
+          object.placedMeshes = desc.placedMeshes;
           XXH64_hash_t meshKey;
           if (!replacement.found) {
             meshKey = deforming ? layoutHash : originalFullHash;
           } else {
             // Objects replaced by the same replacement share the prims' geometry. The key includes the original geometry
             // when the replacement keeps it.
-            const XXH64_hash_t lookupHash = replacement.matchedKey == 0 ? keys.mesh : *keys.legacyMesh[replacement.matchedKey - 1];
+            const XXH64_hash_t lookupHash = keyOf(keys, replacement.matchedKey);
             constexpr uint64_t kReplacedSeed = 0x56344d6573685265ull;
             meshKey = XXH3_64bits_withSeed(&lookupHash, sizeof(lookupHash), kReplacedSeed);
-            if (replacement.keepsOriginal) {
+            if (placedByShader) {
+              // Meshes with one model share it, as two levels of detail can. The original geometry belongs to the entry.
+              meshKey = scene.replacementContent(keys);
+            } else if (replacement.keepsOriginal) {
               meshKey = XXH3_64bits_withSeed(&originalFullHash, sizeof(originalFullHash), meshKey);
             }
           }
           desc.mesh = kMeshNamespace | (meshKey & (kMeshNamespace - 1));
           desc.inlineSubmeshes = std::make_shared<const std::vector<RasterGeometry>>(1, std::move(geometry));
+          if (needOriginal && captureBuffer != nullptr) {
+            object.capturedMesh = desc.inlineSubmeshes;
+          }
           if (translation.has_value()) {
             desc.surface = surfaceDescs(*translation);
           }
           // The scene expands the resolver's replacement for these keys into submeshes and parts.
-          desc.assetKeys = keys;
+          if (!unplaced) {
+            desc.assetKeys = keys;
+          }
+          desc.ownGeometryInWorld = placedByShader;
           desc.resolvedMaterial = std::make_shared<const MaterialData>(std::move(material));
           // Geometry that changes between descriptions (skinned, dynamic / user-pointer data, or an object updated in
           // place) is owned by the entry.
           object.skinned = kept.getSkinningState().numBones > 0;
+          object.placedByShader = placedByShader;
           object.nonMainCamera = kept.cameraType != translator::CameraClass::Main;
           object.skybox3d = skybox;
           object.terrain = bakedTerrain;
@@ -1199,7 +1414,10 @@ namespace dxvk {
           // Built now: the scene owns the object from this draw on. The scene's record points at the description's
           // geometry, not at the D3D9 or staging buffers the draw was made from.
           frontend::PreparedInstance prepared = frontend::prepareInstance(std::move(desc));
-          scene.buildInstance(handle, std::move(prepared));
+          {
+            const perf::WorkScope buildScope { perf::Work::BuildNow };
+            scene.buildInstance(handle, std::move(prepared));
+          }
           const frontend::InstanceFeedback result = buildResult(scene, handle);
           if (result.kind == frontend::InstanceFeedback::Kind::Accepted) {
             if (result.replaced) {
@@ -1220,10 +1438,12 @@ namespace dxvk {
             if (previous != objects.end()) {
               // An update: same object, and its age carries over. The scene carries the replacement's lights over.
               object.frameCreated = previous->second.frameCreated;
+              // The scene's copy stays hidden through the rebuild, so the flush still has to show it.
+              object.hiddenUnseen = previous->second.hiddenUnseen;
               // An update that moves the object counts as a move, so it is not anti-culled mid-motion.
-              object.frameMoved = sameMatrix(previous->second.objectToWorld, object.objectToWorld)
-                ? previous->second.frameMoved
-                : frame;
+              const bool samePlace = sameMatrix(previous->second.objectToWorld, object.objectToWorld) &&
+                                     sameMatrix(previous->second.vertexPlacement, object.vertexPlacement);
+              object.frameMoved = samePlace ? previous->second.frameMoved : frame;
               totals.updated++;
             } else {
               totals.accepted++;
@@ -1251,13 +1471,23 @@ namespace dxvk {
           if (found == objects.end() || !found->second.terrain) {
             return false;
           }
+          frontend::SceneInterface scene { *ctx };
           const TerrainReplay baked = finalizeForReplay(ctx, state) ? replayTerrain(*ctx, params, state) : TerrainReplay {};
           totals.terrainChannelPasses += baked.channelPasses;
           if (baked.material == nullptr) {
             totals.terrainMisses++;  // baking off or failed this frame: the scene keeps its last texture transform
+            if (MaterialProbe::logGroundOutside()) {
+              // Counted apart from the interval line, which only rtx.d3d9v2.log writes.
+              ++terrainMissesUnlogged;
+              if (scene.frameIndex() >= terrainMissLogFrame) {
+                terrainMissLogFrame = scene.frameIndex() + 300;
+                Logger::info(str::format("[GroundTiles] ", terrainMissesUnlogged, " ground draw(s) whose bake gave nothing since the last "
+                                         "line, at frame ", scene.frameIndex(), ": those objects kept their last texture transform."));
+                terrainMissesUnlogged = 0;
+              }
+            }
             return true;
           }
-          frontend::SceneInterface scene { *ctx };
           const DrawCallTransforms& transforms = state.getTransformData();
           scene.setTextureTransform(handle, transforms.textureTransform, frontend::TexGen(transforms.texgenMode));
           if (baked.cascadesChanged) {
@@ -1266,6 +1496,13 @@ namespace dxvk {
           }
           totals.terrainBakes++;
           return true;
+        }
+
+        // A terrain object described while the baker had no paint to give, such as in the first frame after an interior: it
+        // shows its draw's own material. Its draw does not change when the ground bakes, so the app thread sends no update.
+        bool describedUnbaked(const DrawCallState& state, uint64_t handle) const {
+          const auto found = objects.find(handle);
+          return found != objects.end() && !found->second.terrain && bakedTerrainCategory(state.getCategoryFlags().raw());
         }
 
         // A baked terrain object the scene rejected: the app thread replays its draw as a raster service until it hears
@@ -1300,7 +1537,7 @@ namespace dxvk {
           uint32_t frameLastUsed = 0;
         };
         struct PerDraws {
-          std::unordered_map<XXH64_hash_t, PerDrawMesh> meshes;
+          fast_unordered_map<PerDrawMesh> meshes;
           bool drawn = false;
           bool lastFlush = false;  // the last flush with a frame batch had per-draw draws
         } perDraws;
@@ -1387,6 +1624,155 @@ namespace dxvk {
           perDraws.drawn = true;
         }
 
+        // The key ReplacementQuery::matchedKey speaks of.
+        static XXH64_hash_t keyOf(const frontend::AssetKeys& keys, uint32_t matchedKey) {
+          return matchedKey == 0 ? keys.mesh : matchedKey == 3 ? *keys.meshAlone : *keys.legacyMesh[matchedKey - 1];
+        }
+
+        // Meshes of captured draws whose replacement has no place, each logged once.
+        std::unordered_set<uint64_t> loggedUnplacedMeshes;
+
+        void logUnplaced(uint64_t mesh) {
+          if (loggedUnplacedMeshes.insert(mesh).second) {
+            Logger::warn(str::format("[MeshReplacement] mesh_", hashToString(mesh), " has a replacement, but the place of its mesh cannot be "
+                                     "worked out, as for a mesh with bones or blend shapes. The game's own mesh is shown."));
+          }
+        }
+
+        // Gives a captured draw the world matrix its vertex shader applies to the mesh, for what the mesh replacement
+        // adds. The draw's own vertices are in world space already (frontend::SceneInstanceDesc::ownGeometryInWorld).
+        // Returns false when the place is not known.
+        bool placeReplacement(DrawCallState& state, uint64_t handle) {
+          const auto found = objects.find(handle);
+          const Object* pLast = found != objects.end() && found->second.placedByShader && !found->second.releasing ? &found->second : nullptr;
+          Matrix4& objectToWorld = state.modifyTransformData().objectToWorld;
+          if (state.meshPlace.has_value()) {
+            // The numbers a measured place comes from change by rounding, which must not move the object.
+            const bool holds = pLast != nullptr && translator::holdsPlace(pLast->objectToWorld, state.meshPlace->objectToWorld, state.meshPlace->rounding);
+            objectToWorld = holds ? pLast->objectToWorld : state.meshPlace->objectToWorld;
+            return true;
+          }
+          if (state.keepsLastVertices && pLast != nullptr) {
+            objectToWorld = pLast->objectToWorld;
+            return true;
+          }
+          return false;
+        }
+
+        // The draw thread was sent what the mods have for the meshes of copies.
+        bool copyModelsSent = false;
+        // Meshes of copies whose model the scene could not show, each logged once.
+        std::unordered_set<uint64_t> loggedCopyMeshes;
+
+        void logCopyMesh(uint64_t mesh, const std::string& problem) {
+          if (loggedCopyMeshes.insert(mesh).second) {
+            Logger::warn(str::format("[TableCopies] mesh_", hashToString(mesh), " ", problem));
+          }
+        }
+
+        static frontend::AssetKeys copyKeys(const translator::CopyMesh& mesh) {
+          frontend::AssetKeys keys;
+          keys.mesh = mesh.hash;
+          keys.meshAlone = mesh.alone;
+          return keys;
+        }
+
+        // What the mods have for the mesh of a copy placed from a table or drawn as an instance.
+        translator::CopyModel findCopyModel(const frontend::SceneInterface& scene, const frontend::AssetKeys& keys) {
+          translator::CopyModel model;
+          const frontend::ReplacementQuery replacement = scene.findReplacement(keys);
+          if (replacement.keepsOriginal) {
+            model.keepsOriginal = true;
+          } else if (replacement.hasMesh) {
+            model.kind = translator::CopyModel::Kind::Model;
+            model.model = scene.replacementContent(keys);
+            model.drawMaterial = replacement.showsOriginalMaterial;
+          } else if (replacement.found) {
+            model.kind = translator::CopyModel::Kind::Hidden;
+          }
+          return model;
+        }
+
+        // What the mods have for every mesh they replace, whether the game draws it or not.
+        std::shared_ptr<const translator::CopyModels> findCopyModels(const frontend::SceneInterface& scene) {
+          std::vector<uint64_t> meshes;
+          scene.collectReplacedMeshes(meshes);
+          auto found = std::make_shared<translator::CopyModels>();
+          found->models.reserve(meshes.size());
+          for (const uint64_t mesh : meshes) {
+            frontend::AssetKeys keys;
+            keys.mesh = mesh;
+            const translator::CopyModel model = findCopyModel(scene, keys);
+            if (model.kind != translator::CopyModel::Kind::None || model.keepsOriginal) {
+              found->models.emplace(mesh, model);
+            }
+          }
+          return found;
+        }
+
+        // A model takes the place of a copy. The scene owns it like any handed-over object. All copies of a model share its
+        // geometry, and nothing of the game's draw is part of it but the look of the parts without a material.
+        void buildCopy(frontend::SceneInterface& scene, const translator::FrameBatch::Copy& copy) {
+          const frontend::AssetKeys keys = copyKeys(copy.mesh);
+          const translator::CopyModel model = findCopyModel(scene, keys);
+          if (model.kind != translator::CopyModel::Kind::Model) {
+            channel->push(copy.handle, translator::Channel::Kind::Rejected);
+            return;
+          }
+          const XXH64_hash_t meshKey = keyOf(keys, scene.findReplacement(keys).matchedKey);
+          // The mesh's own geometry is not sent, only its bounds.
+          RasterGeometry original;
+          original.boundingBox = copy.bounds;
+          frontend::SceneInstanceDesc desc;
+          desc.mesh = kMeshNamespace | (model.model & (kMeshNamespace - 1));
+          desc.objectToWorld = copy.objectToWorld;
+          desc.inlineSubmeshes = std::make_shared<const std::vector<RasterGeometry>>(1, std::move(original));
+          if (copy.look.material != nullptr) {
+            DrawCallState draw;
+            draw.modifyMaterialData() = *copy.look.material;
+            draw.modifyCategoryFlags() = CategoryFlags(copy.look.categories);
+            translator::MaterialTranslation translation =
+              translator::MaterialTranslator::translate(scene.resolveMaterial(*copy.look.material), fixedFunctionState(draw));
+            desc.categories = copy.look.categories;
+            desc.legacyMaterial = copy.look.material;
+            desc.surface = surfaceDescs(translation);
+            desc.resolvedMaterial = std::make_shared<const MaterialData>(std::move(translation.material));
+          } else {
+            const LegacyMaterialData legacyMaterial;
+            desc.legacyMaterial = std::make_shared<const LegacyMaterialData>(legacyMaterial);
+            desc.resolvedMaterial = std::make_shared<const MaterialData>(scene.resolveMaterial(legacyMaterial));
+          }
+          desc.assetKeys = keys;
+          desc.sharedModel = true;
+          desc.objectPickingValue = pickingValue(copy.handle);
+          {
+            const perf::WorkScope buildScope { perf::Work::BuildNow };
+            scene.buildInstance(copy.handle, frontend::prepareInstance(std::move(desc)));
+          }
+          const frontend::InstanceFeedback result = buildResult(scene, copy.handle);
+          if (result.kind != frontend::InstanceFeedback::Kind::Accepted) {
+            const char* reason = result.reason != nullptr ? result.reason : "scene";
+            logCopyMesh(meshKey, str::format("has a model the scene cannot show (", reason, "). The game's own copies are shown."));
+            if (!result.resolverRejected && !result.inputRejected) {
+              scene.destroyInstance(copy.handle);
+            }
+            reject(copy.handle, reason);
+            return;
+          }
+          const uint32_t frame = scene.frameIndex();
+          Object object;
+          object.assetHash = meshKey;
+          object.objectToWorld = copy.objectToWorld;
+          object.frameCreated = frame;
+          object.frameLastSeen = frame;
+          object.replaced = true;
+          object.bounds = result.bounds;
+          object.lightBounds = result.lightBounds;
+          object.lights = result.lights;
+          totals.lightsCreated += result.lightsCreated;
+          objects[copy.handle] = std::move(object);
+        }
+
         void flush(RtxContext* ctx, const translator::FrameBatch& batch) {
           frontend::SceneInterface sceneInterface { *ctx };
           const uint32_t frame = sceneInterface.frameIndex();
@@ -1414,6 +1800,13 @@ namespace dxvk {
           const uint32_t events = sceneInterface.takeSceneEvents();
           const bool clearChanged = (events & frontend::kSceneEventCleared) != 0;
           const bool modsChanged = (events & frontend::kSceneEventModsChanged) != 0;
+          // The models go ahead of the releases below, since a draw that is prepared again needs to know that there are any.
+          if (!D3D9Rtx::WorldSpaceCapture::replaceTableCopies() && !D3D9Rtx::WorldSpaceCapture::placeMeshReplacements()) {
+            copyModelsSent = false;
+          } else if (!copyModelsSent || modsChanged || (events & frontend::kSceneEventTranslationInvalid) != 0) {
+            channel->sendCopyModels(findCopyModels(sceneInterface));
+            copyModelsSent = true;
+          }
           const bool resetRequested = clearChanged || modsChanged;
           if (resetRequested && !objects.empty()) {
             // Everything is handed over again; the entries stay until the app thread's destroys arrive.
@@ -1434,6 +1827,9 @@ namespace dxvk {
           for (const uint64_t handle : batch.destroys) {
             eraseObject(sceneInterface, handle);
           }
+          for (const translator::FrameBatch::Copy& copy : batch.copies) {
+            buildCopy(sceneInterface, copy);
+          }
           for (const translator::FrameBatch::Move& move : batch.moves) {
             const auto found = objects.find(move.handle);
             if (found != objects.end() && found->second.skybox3d) {
@@ -1450,6 +1846,13 @@ namespace dxvk {
           for (const translator::FrameBatch::SortOrder& order : batch.sortOrders) {
             if (objects.find(order.handle) != objects.end()) {
               sceneInterface.setSortOrder(order.handle, order.order);
+            }
+          }
+          for (const translator::FrameBatch::Layers& layers : batch.layers) {
+            const auto found = objects.find(layers.handle);
+            if (found != objects.end()) {
+              sceneInterface.setLayers(layers.handle, layers.layers);
+              found->second.layers = layersHash(layers.layers);
             }
           }
           for (const uint64_t handle : batch.seen) {
@@ -1555,6 +1958,8 @@ namespace dxvk {
             // Replacement lights keep the object alive as they keep its replacement instance (light anti-culling).
             unseen.lightBounds = object.replaced ? &object.lightBounds : nullptr;
             unseen.objectToWorld = &object.objectToWorld;
+            unseen.vertexPlacement = &object.vertexPlacement;
+            unseen.severalPlaces = object.placed.places != 0;
             if (!translator::LifetimePolicy::isStale(unseen, lifetime) || translator::LifetimePolicy::keepUnseen(unseen, lifetime)) {
               continue;
             }
@@ -1567,6 +1972,7 @@ namespace dxvk {
           totals.historyJumps += history.jumps;
           totals.refitMotionMax = std::max(totals.refitMotionMax, history.maxMotion);
           totals.topologyRebuilds += history.topologyRebuilds;
+          totals.otherVertices += history.otherVertices;
           if (RtxOptions::CoreMaterial::selfCheck()) {
             logParity(frame);
           }
@@ -1599,12 +2005,12 @@ namespace dxvk {
               " lightsCreated=", totals.lightsCreated, " updated=", totals.updated,
               " unchangedUpdates=", totals.unchangedUpdates, " recreations=", totals.recreations,
               " verified=", totals.verified, " verifyMismatches=", totals.verifyMismatches,
-              " skippedCaptureUpdates=", totals.skippedCaptureUpdates, " (dropped: no copy ",
-              totals.skippedDropped[uint32_t(SkipMismatch::NoObject)], " description ",
-              totals.skippedDropped[uint32_t(SkipMismatch::Description)], " world ",
-              totals.skippedDropped[uint32_t(SkipMismatch::World)], ")",
+              " skippedCaptureUpdates=", totals.skippedCaptureUpdates, " (updated from kept vertices: no copy ",
+              totals.skippedUpdated[uint32_t(SkipMismatch::NoObject)], " description ",
+              totals.skippedUpdated[uint32_t(SkipMismatch::Description)], " world ",
+              totals.skippedUpdated[uint32_t(SkipMismatch::World)], ")",
               " hiddenUnseen=", totals.hiddenUnseen, " historyResets=", totals.historyResets, " (jumps ", totals.historyJumps, ") refitMotionMax=", totals.refitMotionMax,
-              " topologyRebuilds=", totals.topologyRebuilds,
+              " topologyRebuilds=", totals.topologyRebuilds, " otherVertices=", totals.otherVertices,
               " mergedPasses=", totals.mergedPasses,
               " rasterMisses=", totals.rasterMisses, " skyboxMoves=", totals.skyboxMoves, " skyboxRetries=", totals.skyboxRetries,
               " terrain: bakes=", totals.terrainBakes, " misses=", totals.terrainMisses, " rejectedBakes=", totals.rejectedBakes,
@@ -1626,12 +2032,9 @@ namespace dxvk {
         : m_impl(std::make_shared<Impl>()) {
       }
 
-      uint32_t D3D9Frontend::skippedCaptureMismatches() const {
-        return m_impl->skippedCaptureMismatches.load(std::memory_order_relaxed);
-      }
-
       void D3D9Frontend::commit(RtxContext* ctx, const DrawParameters& params, DrawCallState& drawCallState,
                                 CommitMode mode, uint64_t handle) {
+        const perf::WorkScope workScope { perf::Work::Commit };
         m_impl->keepFogDraw(drawCallState);
         // Held skinned draws go first once this frame's camera is set up, and a draw of a held object waits for it.
         m_impl->drainSkinned(ctx, false, handle);
@@ -1656,7 +2059,12 @@ namespace dxvk {
           return;
         case CommitMode::RasterOnly:
           // The scene owns the object, and only its raster services run: a terrain object's bake, else the sky matte
-          // and probe replay, else a 3D-skybox object's transforms.
+          // and probe replay, else a 3D-skybox object's transforms. A terrain object without the baker's material is described
+          // again, which bakes its draw.
+          if (m_impl->describedUnbaked(drawCallState, handle)) {
+            m_impl->handover(ctx, params, drawCallState, handle, true);
+            return;
+          }
           if (!m_impl->terrainDraw(ctx, params, drawCallState, handle) &&
               !m_impl->rejectedTerrainDraw(ctx, params, drawCallState, handle) &&
               !(drawCallState.cameraType == translator::CameraClass::Sky && m_impl->skyDraw(ctx, params, drawCallState)) &&
@@ -1716,8 +2124,8 @@ namespace dxvk {
           XXH64_hash_t inputsNoVsConstants = 0;
           bool versioned = false;
         };
-        std::unordered_map<XXH64_hash_t, std::vector<Seen>> previous;
-        std::unordered_map<XXH64_hash_t, std::vector<Seen>> current;
+        fast_unordered_map<std::vector<Seen>> previous;
+        fast_unordered_map<std::vector<Seen>> current;
 
         struct Totals {
           uint64_t draws = 0;
@@ -1732,6 +2140,7 @@ namespace dxvk {
           // The scene's objects
           uint64_t skipped = 0;           // direct, unchanged: nothing queued
           uint64_t moved = 0;             // direct, moved: setTransform
+          uint64_t otherPlaces = 0;       // a batch whose list of places holds other objects than in its last draw
           uint64_t changed = 0;           // direct, changed: handed back
           uint64_t handovers = 0;
           uint64_t cameraFeeds = 0;       // Cameras sent (first draw of a camera type in a frame)
@@ -1770,6 +2179,9 @@ namespace dxvk {
         // Skinned lifecycle lines written in this log interval.
         static constexpr uint32_t kSkinEventLinesPerInterval = 40;
         uint32_t skinEventLines = 0;
+        // rtx.d3d9v2.log: the draws of an interval that found no object of an earlier frame, with the reason.
+        static constexpr uint32_t kNewObjectLinesPerInterval = 24;
+        uint32_t newObjectLines = 0;
 
         // Why draws of objects the scene does not own were not handed over, per class. A draw counts once in every class
         // it is in (not exclusive). Collected only while rtx.d3d9v2.log is on.
@@ -1789,6 +2201,90 @@ namespace dxvk {
           }
           if (!acceptedCamera(cameraType)) {
             notEligible[kNeCameraUnknown]++;
+          }
+        }
+
+        // What made draws of scene-owned objects differ from their last draw. A draw counts once in every part that
+        // differs. Collected only while rtx.d3d9v2.log is on.
+        // epoch: the scene's copy is of an older re-preparation epoch.
+        // unknown: an input the draw reads cannot be compared.
+        enum ChangedPart : uint32_t {
+          kCpFlags, kCpStreams, kCpIndices, kCpPixelShader, kCpMaterial, kCpConstants, kCpTexgen, kCpExtra, kCpBones, kCpTextureTransform,
+          kCpWorld, kCpCategories, kCpCamera, kCpFog, kCpEpoch, kCpUnknown, kCpCount
+        };
+        static constexpr const char* kChangedPartNames[kCpCount] = {
+          "flags", "streams", "indices", "pixelShader", "material", "constants", "texgen", "extra", "bones", "textureTransform",
+          "world", "categories", "camera", "fog", "epoch", "unknown"
+        };
+        uint64_t changedParts[kCpCount] = {};
+        // The changed draws per vertex shader, each with the parts seen, as a bit mask of ChangedPart.
+        struct ChangedShader {
+          uint64_t draws = 0;
+          uint32_t parts = 0;
+        };
+        fast_unordered_map<ChangedShader> changedShaders;
+
+        // Called before the change test overwrites the record of the object's last draw.
+        void countChangedParts(const translator::DrawInputs& last, const translator::DrawInputs& in, const translator::ChangeRecord& record,
+                               const translator::DerivedState* pDerived, bool comparable) {
+          uint32_t parts = 0;
+          const auto note = [&parts](ChangedPart part, bool differs) { parts |= differs ? 1u << part : 0u; };
+          note(kCpFlags, last.flags != in.flags || last.streamMask != in.streamMask);
+          for (uint32_t i = 0; i < translator::DrawInputs::kMaxStreams; ++i) {
+            note(kCpStreams, (in.streamMask & (1u << i)) && last.streams[i].buffer.version != in.streams[i].buffer.version);
+          }
+          note(kCpIndices, last.indices.version != in.indices.version);
+          note(kCpPixelShader, last.psBytecode != in.psBytecode);
+          note(kCpMaterial, last.material != in.material);
+          note(kCpConstants, last.vsConstants != in.vsConstants);
+          note(kCpTexgen, last.texgenMode != in.texgenMode);
+          note(kCpExtra, last.extra != in.extra);
+          note(kCpBones, last.boneHash != in.boneHash || last.skinViewHash != in.skinViewHash);
+          note(kCpTextureTransform, std::memcmp(&last.textureTransform, &in.textureTransform, sizeof(Matrix4)) != 0);
+          note(kCpWorld, std::memcmp(&last.objectToWorld, &in.objectToWorld, sizeof(Matrix4)) != 0);
+          if (pDerived != nullptr) {
+            note(kCpCategories, pDerived->categories != record.derivedCategories);
+            note(kCpCamera, pDerived->cameraType != record.derivedCamera);
+            note(kCpFog, pDerived->fog != record.derivedFog);
+          }
+          note(kCpEpoch, record.reprepareEpoch != reprepareEpoch);
+          note(kCpUnknown, !comparable);
+          if (parts == 0) {
+            return;
+          }
+          for (uint32_t i = 0; i < kCpCount; ++i) {
+            changedParts[i] += (parts >> i) & 1u;
+          }
+          ChangedShader& shader = changedShaders[in.vsBytecode];
+          ++shader.draws;
+          shader.parts |= parts;
+        }
+
+        void logChangedParts(uint32_t frameCount) {
+          std::string line;
+          for (uint32_t i = 0; i < kCpCount; ++i) {
+            if (changedParts[i] != 0) {
+              line += str::format(" ", kChangedPartNames[i], "=", double(changedParts[i]) / frameCount);
+            }
+            changedParts[i] = 0;
+          }
+          std::vector<std::pair<XXH64_hash_t, ChangedShader>> shaders(changedShaders.begin(), changedShaders.end());
+          changedShaders.clear();
+          if (line.empty()) {
+            return;
+          }
+          Logger::info(str::format("[D3D9v2] changed draws of scene objects (per frame, a draw counts in each part that differs):", line));
+          std::sort(shaders.begin(), shaders.end(), [](const auto& a, const auto& b) { return a.second.draws > b.second.draws; });
+          constexpr size_t kLoggedShaders = 12;
+          for (size_t i = 0; i < std::min(shaders.size(), kLoggedShaders); ++i) {
+            std::string parts;
+            for (uint32_t part = 0; part < kCpCount; ++part) {
+              if (shaders[i].second.parts & (1u << part)) {
+                parts += str::format(" ", kChangedPartNames[part]);
+              }
+            }
+            Logger::info(str::format("[D3D9v2]   vs 0x", std::hex, shaders[i].first, std::dec, " ",
+                                     double(shaders[i].second.draws) / frameCount, " per frame:", parts));
           }
         }
 
@@ -1817,6 +2313,8 @@ namespace dxvk {
           State state = State::Legacy;
           int32_t sortOrder = -1;         // The decal order last sent to the scene (-1 = none)
           uint32_t decalParts = 0;        // The decal instances of its mesh replacement (Channel::Kind::DecalParts)
+          std::shared_ptr<const LayeredSurfaceDesc> layers;  // The layered albedo the scene has
+          XXH64_hash_t ownLayers = 0;     // The one its last draw had by itself, without the passes over it
           bool rasterService = false;     // A sky-camera object: its draw is replayed every frame (RasterOnly)
           // Fixed-function skinned draws: the class skinnedByClass lists the object under (0 = not listed), and its last
           // draw's bone centroid, drawn counts, bone extent, used bone range, material and object key.
@@ -1830,28 +2328,31 @@ namespace dxvk {
           XXH64_hash_t skinMaterial = 0;
           translator::MaterialIdentityParts skinMaterialParts;
           XXH64_hash_t skinObjectKey = 0;
+          translator::PlaceHistory places;  // the world places its last draw read from its constants
           XXH64_hash_t resetSignature = 0;  // translator::DrawInputs::resetSignature of the last draw (0 = coarse-keyed)
+          // The last draw, kept for countChangedParts only while rtx.d3d9v2.log is on.
+          std::unique_ptr<translator::DrawInputs> pLogged;
           // The last full preparation's record and derived state.
           translator::DrawInputs last;
           PreparedState prepared;
         };
-        std::unordered_map<XXH64_hash_t, Object> objects;       // by object key + slot (InstanceMatcher)
+        fast_unordered_map<Object> objects;       // by object key + slot (InstanceMatcher)
         SkyMode lastSkyMode = SkyMode::SkyboxRasterization;
-        std::unordered_map<uint64_t, XXH64_hash_t> byHandle;    // direct objects
+        fast_unordered_map<XXH64_hash_t> byHandle;    // direct objects
         translator::InstanceMatcher matcher;
         // This frame's draws (frameDrawKey) to the object of the first one, by inputs and by pre-key.
-        std::unordered_map<XXH64_hash_t, XXH64_hash_t> frameDraws;
-        std::unordered_map<XXH64_hash_t, XXH64_hash_t> framePreKeys;
+        fast_frame_table<XXH64_hash_t> frameDraws;
+        fast_frame_table<XXH64_hash_t> framePreKeys;
         // This frame's draws by pass key (frameDrawKey of passInputsOf) to the object of the first one, and whether a
         // later pass was merged into it.
         struct FramePass {
           XXH64_hash_t object = 0;
           bool merged = false;
         };
-        std::unordered_map<XXH64_hash_t, FramePass> framePasses;
+        fast_frame_table<FramePass> framePasses;
         // Skinned objects by material and primitive type (skinClassOf), and this frame's new skinned objects waiting to
         // take over an undrawn one: the waiting draw's object key and the undrawn object's.
-        std::unordered_map<XXH64_hash_t, std::vector<XXH64_hash_t>> skinnedByClass;
+        fast_unordered_map<std::vector<XXH64_hash_t>> skinnedByClass;
         struct SkinPairing {
           XXH64_hash_t waiting;
           XXH64_hash_t partner;
@@ -1874,6 +2375,60 @@ namespace dxvk {
         uint64_t nextHandle = 1;
         translator::DecalRank decalRank;  // The ranks of this frame's Direct decals
         translator::FogOrder fogOrder;
+        // Copies placed from a table or drawn as instances: what the mods have for their meshes, null until the CS thread
+        // sent it, and the models that stand at their places. The models' handles are not in byHandle.
+        std::shared_ptr<const translator::CopyModels> copyModels;
+        uint32_t copyModelsVersion = 0;
+        // Models the scene could not show since copyModels arrived.
+        std::unordered_set<uint64_t> rejectedModels;
+        // Meshes logged for a replacement that keeps the original mesh.
+        std::unordered_set<uint64_t> loggedKeptMeshes;
+        translator::PlacedCopies placedCopies;
+        uint32_t placedSince = 0;
+
+        const translator::CopyModel& copyModel(const translator::CopyMesh& mesh) {
+          static const translator::CopyModel kNoModel;
+          const translator::CopyModel* pModel = copyModels != nullptr ? copyModels->find(mesh) : nullptr;
+          if (pModel == nullptr || rejectedModels.count(pModel->model) != 0) {
+            return kNoModel;
+          }
+          if (pModel->keepsOriginal && loggedKeptMeshes.insert(mesh.hash).second) {
+            Logger::warn(str::format("[TableCopies] mesh_", hashToString(copyModels->models.count(mesh.hash) != 0 ? mesh.hash : mesh.alone),
+                                     " has a replacement that keeps the original mesh, which does not work where the game draws several "
+                                     "copies in one draw. The game's own copies are shown. Set preserveOriginalDrawCall to 0 to replace them."));
+          }
+          return *pModel;
+        }
+
+        void placeCopy(const translator::CopyMesh& mesh, uint64_t model, const Matrix4& objectToWorld, float rounding,
+                       const AxisAlignedBoundingBox& bounds, const translator::CopyLook& look) {
+          // The scene has taken this frame's commands, and what the game draws from now on is not part of its picture.
+          if (batchTaken) {
+            return;
+          }
+          const translator::PlacedCopies::Found found = placedCopies.find(model, objectToWorld, rounding, frame, kHandleNamespace | nextHandle, look.key);
+          if (found.created) {
+            ++nextHandle;
+            ++placedSince;
+            batch->copies.push_back({ found.handle, mesh, objectToWorld, bounds, look });
+          } else if (found.first) {
+            batch->seen.push_back(found.handle);
+          }
+        }
+
+        // A result for a placed model.
+        void applyCopyResult(const translator::Channel::Result& result) {
+          const translator::PlacedCopies::Entry* pEntry = placedCopies.get(result.handle);
+          if (pEntry == nullptr || result.kind == translator::Channel::Kind::DecalParts) {
+            return;
+          }
+          if (result.kind == translator::Channel::Kind::Rejected) {
+            rejectedModels.insert(pEntry->model);
+          }
+          // The CS thread keeps the model until this destroy, and the copy's next draw places it again.
+          batch->destroys.push_back(result.handle);
+          placedCopies.erase(result.handle);
+        }
 
         // The draw's fog, once per frame, in draw order.
         void noteFog(const translator::FogRecord& fog) {
@@ -1885,6 +2440,7 @@ namespace dxvk {
           current.clear();
           totals = Totals();
           skinEventLines = 0;
+          newObjectLines = 0;
           frames = 0;
         }
 
@@ -1957,7 +2513,7 @@ namespace dxvk {
             " skinned=", perFrame(totals.skinned), " newObject=", perFrame(totals.newObject),
             " repeat=", perFrame(totals.repeat), " repeatNoVsConst=", perFrame(totals.repeatNoVsConst),
             " | direct: live=", byHandle.size(),
-            " skipped=", perFrame(totals.skipped), " moved=", perFrame(totals.moved),
+            " skipped=", perFrame(totals.skipped), " moved=", perFrame(totals.moved), " otherPlaces=", perFrame(totals.otherPlaces),
             " changed=", perFrame(totals.changed), " handovers=", perFrame(totals.handovers),
             " cameraFeeds=", perFrame(totals.cameraFeeds),
             " | early: hits=", perFrame(totals.preKeyHits), " moves=", perFrame(totals.preKeyMoves),
@@ -1988,8 +2544,10 @@ namespace dxvk {
           if (!notEligibleLine.empty()) {
             Logger::info(str::format("[D3D9v2] notEligible (per frame, a draw counts in each class it is in):", notEligibleLine));
           }
+          logChangedParts(frames);
           totals = Totals();
           skinEventLines = 0;
+          newObjectLines = 0;
           frames = 0;
         }
 
@@ -1999,6 +2557,8 @@ namespace dxvk {
           object.state = State::Legacy;
           object.sortOrder = -1;
           object.decalParts = 0;
+          object.layers = nullptr;
+          object.ownLayers = 0;
           object.rasterService = false;
         }
 
@@ -2018,6 +2578,32 @@ namespace dxvk {
           }
         }
 
+        // A scene-owned object's draw with a layered albedo, or whose scene copy has one. handsOver: the draw's state goes
+        // to the scene now, with the passes the scene has over it while the draw's own layers are the same.
+        static void noteLayers(Object& object, const PreparedState* prepared, bool handsOver, Decision& decision) {
+          if (prepared == nullptr || (prepared->layers == nullptr && object.layers == nullptr)) {
+            return;
+          }
+          const XXH64_hash_t own = layersHash(prepared->layers);
+          if (handsOver && own != object.ownLayers) {
+            object.layers = prepared->layers;
+          }
+          object.ownLayers = own;
+          decision.layersHandle = object.handle;
+          decision.layers = object.layers;
+        }
+
+        bool setLayers(uint64_t handle, const std::shared_ptr<const LayeredSurfaceDesc>& layers) {
+          const auto key = byHandle.find(handle);
+          const auto object = key != byHandle.end() ? objects.find(key->second) : objects.end();
+          if (object == objects.end() || layersHash(object->second.layers) == layersHash(layers)) {
+            return false;
+          }
+          object->second.layers = layers;
+          batch->layers.push_back({ handle, layers });
+          return true;
+        }
+
         using SlotQuery = translator::InstanceMatcher::Query;
 
         // The limits for a draw: a fixed-function skinned draw takes a stale slot or one of another material only within
@@ -2029,6 +2615,8 @@ namespace dxvk {
         static SlotQuery slotQuery(const translator::DrawInputs& in) {
           SlotQuery query;
           query.material = in.material;
+          query.uniqueDistanceSqr = RtxOptions::getUniqueObjectDistanceSqr();
+          query.reach = in.reach;
           const float tight = skinPairBound(in.skinRadius, 0.f);
           query.otherMaterialDistanceSqr = tight * tight;
           query.staleDistanceSqr = (in.flags & translator::DrawInputs::kSkinned) ? tight * tight : RtxOptions::getUniqueObjectDistanceSqr();
@@ -2362,10 +2950,19 @@ namespace dxvk {
           return texgenMode == uint32_t(TexGenMode::ViewPositions) || texgenMode == uint32_t(TexGenMode::ViewNormals);
         }
 
-        // A draw's inputs with the per-draw path's material identity, the legacy material hash and the categories.
-        static XXH64_hash_t passInputsOf(const translator::DrawInputs& in, const PreparedState& prepared) {
+        // The per-draw path's material identity: the legacy material hash and the categories.
+        static XXH64_hash_t passMaterialOf(const PreparedState& prepared) {
           const uint64_t passMaterial[2] = { prepared.legacyMaterialHash, prepared.categories };
-          return in.passKey(XXH3_64bits(passMaterial, sizeof(passMaterial)));
+          return XXH3_64bits(passMaterial, sizeof(passMaterial));
+        }
+
+        // A draw's inputs with that identity.
+        static XXH64_hash_t passInputsOf(const translator::DrawInputs& in, const PreparedState& prepared) {
+          return in.passKey(passMaterialOf(prepared));
+        }
+
+        static translator::DrawKeys keysOf(const translator::DrawInputs& in, const PreparedState* prepared) {
+          return translator::DrawKeys::of(in, prepared != nullptr ? std::make_optional(passMaterialOf(*prepared)) : std::nullopt);
         }
 
         // The key of one draw in this frame, from its object and inputs (decide) or its pre-key (earlyCheck), and the
@@ -2420,9 +3017,8 @@ namespace dxvk {
           }
           // A repeated draw is checked against the first draw's object without taking a slot of its own.
           const XXH64_hash_t drawKey = frameDrawKey(key.preKey, 0, camera);
-          const auto repeated = framePreKeys.find(drawKey);
-          if (repeated != framePreKeys.end()) {
-            const auto first = objects.find(repeated->second);
+          if (const XXH64_hash_t* pRepeated = framePreKeys.find(drawKey)) {
+            const auto first = objects.find(*pRepeated);
             if (first == objects.end() || first->second.state != State::Direct || !first->second.change.hasEarly ||
                 first->second.rasterService) {
               totals.preKeyMisses++;
@@ -2439,7 +3035,8 @@ namespace dxvk {
           pending.valid = true;
           pending.objectKey = identity.objectKey();
           SlotQuery query;
-          query.staleDistanceSqr = RtxOptions::getUniqueObjectDistanceSqr();
+          query.uniqueDistanceSqr = RtxOptions::getUniqueObjectDistanceSqr();
+          query.staleDistanceSqr = query.uniqueDistanceSqr;
           pending.key = lookupNearest(pending.objectKey, key.objectToWorld[3].xyz(), key.signature, query);
           pending.early = key;
           const auto found = objects.find(pending.key);
@@ -2558,7 +3155,8 @@ namespace dxvk {
           return rebased;
         }
 
-        Decision decide(const translator::DrawInputs& drawn, const translator::CameraInputs& camera, const PreparedState* prepared) {
+        Decision decide(const translator::DrawInputs& drawn, const translator::CameraInputs& camera, const PreparedState* prepared,
+                        const translator::PlaceList& places, const translator::DrawKeys* pKeys) {
           Decision decision;
           // The frontend's camera, sent at the first draw of each camera type in the frame.
           const translator::CameraClass cameraClass = classifyCamera(camera, decision);
@@ -2580,11 +3178,13 @@ namespace dxvk {
           const translator::DrawInputs& in = skinInFrameWorld(drawn, camera, skinningReference, rebased);
 
           // An early check looked this draw up already (the occurrence index is counted once).
-          const XXH64_hash_t objectKey = in.identityKey();
-          XXH64_hash_t inputs = in.inputsKey(true, true);
-          XXH64_hash_t inputsNoWorld = in.inputsKey(true, false);
-          XXH64_hash_t passInputs = prepared != nullptr ? passInputsOf(in, *prepared) : 0;
-          Vector3 position = in.usesCoarseKey() ? in.anchor : in.objectToWorld[3].xyz();
+          // A skinned draw's inputs hold its view relative to this frame's camera, so its keys are never known before.
+          const translator::DrawKeys keys = pKeys != nullptr && !skinned ? *pKeys : keysOf(in, prepared);
+          const XXH64_hash_t objectKey = keys.identity;
+          XXH64_hash_t inputs = keys.inputs;
+          XXH64_hash_t inputsNoWorld = keys.inputsNoWorld;
+          XXH64_hash_t passInputs = keys.pass;
+          Vector3 position = in.anchor;
           // A pre-combined draw's world matrix holds world-view, which the CS thread turns into a world matrix with the
           // reference camera. A view-locked object keeps its world-view while the camera moves, so the reference camera
           // is part of its inputs, and its position is looked up in world space. Before any camera there is no
@@ -2609,24 +3209,22 @@ namespace dxvk {
           // identity holds the legacy material hash, not that state (mergedPass).
           XXH64_hash_t drawKey = 0;
           XXH64_hash_t passKey = 0;
-          if (in.versioned()) {
+          if (keys.versioned) {
             // The content key holds no material, so a pass with other blend state, which has another coarse key, is found.
             const XXH64_hash_t content = in.usesCoarseKey() ? in.contentKey() : 0;
             const XXH64_hash_t rangeKey = !in.usesCoarseKey() ? objectKey
                                         : content != 0 ? XXH3_64bits_withSeed(&in.vsBytecode, sizeof(in.vsBytecode), content)
                                         : in.objectKey();
             drawKey = frameDrawKey(rangeKey, inputs, camera);
-            const auto first = frameDraws.find(drawKey);
-            if (first != frameDraws.end()) {
+            if (const XXH64_hash_t* pFirst = frameDraws.find(drawKey)) {
               pending = Pending();
-              return duplicate(first->second, decision);
+              return duplicate(*pFirst, decision);
             }
             if (prepared != nullptr) {
               passKey = frameDrawKey(rangeKey, passInputs, camera);
-              const auto firstPass = framePasses.find(passKey);
-              if (firstPass != framePasses.end()) {
+              if (FramePass* pFirstPass = framePasses.find(passKey)) {
                 pending = Pending();
-                return mergedPass(firstPass->second, decision);
+                return mergedPass(*pFirstPass, decision);
               }
             }
           }
@@ -2634,7 +3232,17 @@ namespace dxvk {
           XXH64_hash_t key = pending.key;
           SlotQuery slotMatch = slotQuery(in);
           if (!early) {
-            key = lookupNearest(objectKey, skinned ? in.skinPosition : position, in.contentSignature(), slotMatch);
+            slotMatch.explain = D3D9V2Options::log() && newObjectLines < kNewObjectLinesPerInterval;
+            key = lookupNearest(objectKey, skinned ? in.skinPosition : position, keys.signature, slotMatch);
+            if (slotMatch.explain && !slotMatch.reused) {
+              ++newObjectLines;
+              Logger::info(str::format("[D3D9v2] newObject: vs 0x", std::hex, in.vsBytecode, " ps 0x", in.psBytecode, " texture 0x",
+                                       prepared != nullptr ? prepared->colorTextureHash : 0, " key 0x", objectKey, std::dec,
+                                       in.usesCoarseKey() ? " (by content)" : "", " triangles ", in.primitiveCount, " at (", position.x, ", ",
+                                       position.y, ", ", position.z, "), reach ", slotMatch.reach, ": ", slotMatch.knownSlots,
+                                       " known, nearest ", slotMatch.nearestDistance, " away, drawn ", slotMatch.nearestAge,
+                                       " frames ago", slotMatch.nearestStill ? ", stood still" : ""));
+            }
           }
           if (drawKey != 0) {
             frameDraws.emplace(drawKey, key);
@@ -2650,7 +3258,7 @@ namespace dxvk {
             takeOverAfterReset(object, key, in);
           }
           if (!in.usesCoarseKey()) {
-            object.resetSignature = in.resetSignature();
+            object.resetSignature = keys.reset;
           }
           const bool fresh = !object.change.hasLast;
 
@@ -2683,11 +3291,12 @@ namespace dxvk {
           translator::ChangeInputs change;
           change.inputs = inputs;
           change.inputsNoWorld = inputsNoWorld;
-          change.comparable = in.versioned() && !(in.flags & translator::DrawInputs::kVertexTextures);
+          change.comparable = keys.versioned && !(in.flags & translator::DrawInputs::kVertexTextures);
           // A move would send a pre-combined draw's world-view to setTransform, so such a change is an Update.
           change.preCombined = camera.preCombined;
           change.skinned = skinned;
           change.viewSpaceTexgen = viewSpaceTexgen(in.texgenMode);
+          change.takeAgain = prepared != nullptr && prepared->takeAgain;
           translator::DerivedState derived;
           if (prepared != nullptr) {
             derived.categories = prepared->categories;
@@ -2696,6 +3305,12 @@ namespace dxvk {
             derived.terrainBaking = frontend::terrainBakeActive();
             derived.freeCamera = frontend::freeCameraEnabled();
             derived.fog = prepared->fog.mode != 0 ? prepared->fog.hash() : 0;
+          }
+          if (D3D9V2Options::log()) {
+            if (object.state == State::Direct && object.pLogged != nullptr) {
+              countChangedParts(*object.pLogged, in, object.change, prepared != nullptr ? &derived : nullptr, change.comparable);
+            }
+            object.pLogged = std::make_unique<translator::DrawInputs>(in);
           }
           const translator::ChangeVerdict verdict =
             translator::ChangeTest::test(object.change, change, prepared != nullptr ? &derived : nullptr, reprepareEpoch);
@@ -2707,6 +3322,11 @@ namespace dxvk {
           }
           const bool repeat = verdict.repeat;
           const bool moved = verdict.moved;
+          // A repeated draw has the same constants, so the same places.
+          if (!repeat && (places.count != 0 || !object.places.empty())) {
+            decision.otherPlaces = !object.places.follow(places) && !fresh;
+            totals.otherPlaces += decision.otherPlaces ? 1 : 0;
+          }
           object.lastFrame = frame;
           if (early && prepared != nullptr) {
             if (pending.wouldHit) {
@@ -2726,7 +3346,7 @@ namespace dxvk {
 
           // Changing draws (rewritten or dynamic buffers, fixed-function skinning, user-pointer data, vertex capture) are
           // handed over too and updated in place when they change.
-          const bool eligible = (in.versioned() || (in.flags & translator::DrawInputs::kUserPointer)) && !noReference;
+          const bool eligible = (keys.versioned || (in.flags & translator::DrawInputs::kUserPointer)) && !noReference;
 
           const bool logSkinned = (in.flags & translator::DrawInputs::kSkinned) && fresh && D3D9V2Options::log();
           std::string skinSearchDetail;
@@ -2788,6 +3408,7 @@ namespace dxvk {
               totals.skipped++;
               batch->seen.push_back(object.handle);
               noteSortOrder(object, categories, false);
+              noteLayers(object, prepared, true, decision);
               return decision;
             }
             if (eligible && (repeat || moved)) {
@@ -2799,6 +3420,7 @@ namespace dxvk {
               }
               batch->seen.push_back(object.handle);
               noteSortOrder(object, categories, false);
+              noteLayers(object, prepared, false, decision);
               if (object.rasterService) {
                 // The scene owns the object, and its draw still feeds the raster services.
                 decision.skip = false;
@@ -2821,6 +3443,7 @@ namespace dxvk {
               totals.updates++;
               batch->seen.push_back(object.handle);  // fed like a skipped draw at the flush (mesh-hash tracking)
               noteSortOrder(object, categories, true);
+              noteLayers(object, prepared, true, decision);
               return decision;
             }
             // No longer eligible: the scene's copy goes.
@@ -2852,6 +3475,7 @@ namespace dxvk {
               // Fed like a skipped draw at the flush (mesh-hash tracking).
               batch->seen.push_back(object.handle);
               noteSortOrder(object, categories, true);
+              noteLayers(object, prepared, true, decision);
             }
           }
           if (object.state != State::Direct) {
@@ -2871,6 +3495,9 @@ namespace dxvk {
           batchTaken = true;
           std::shared_ptr<translator::FrameBatch> taken = std::move(batch);
           batch = std::make_shared<translator::FrameBatch>();
+          // The next frame draws about as much as this one.
+          batch->seen.reserve(taken->seen.size() + taken->seen.size() / 8);
+          batch->moves.reserve(taken->moves.size() + taken->moves.size() / 8);
           return taken;
         }
 
@@ -2879,9 +3506,11 @@ namespace dxvk {
             return;
           }
           std::vector<translator::Channel::Result> results;
+          std::shared_ptr<const translator::CopyModels> sentCopyModels;
           {
             std::lock_guard<std::mutex> lock(channel->mutex);
             results.swap(channel->results);
+            sentCopyModels.swap(channel->copyModels);
             if (channel->reprepare) {
               channel->reprepare = false;
               ++reprepareEpoch;
@@ -2890,7 +3519,8 @@ namespace dxvk {
           for (const translator::Channel::Result& result : results) {
             const auto found = byHandle.find(result.handle);
             if (found == byHandle.end()) {
-              continue;  // dropped here already (changed)
+              applyCopyResult(result);
+              continue;  // a placed model's, or dropped here already (changed)
             }
             const auto object = objects.find(found->second);
             if (object == objects.end()) {
@@ -2927,6 +3557,12 @@ namespace dxvk {
             case translator::Channel::Kind::DecalParts:
               break;  // handled above
             }
+          }
+          if (sentCopyModels != nullptr) {
+            // The scene may be able to show them now.
+            rejectedModels.clear();
+            copyModelsVersion += copyModels == nullptr || copyModels->models != sentCopyModels->models ? 1 : 0;
+            copyModels = std::move(sentCopyModels);
           }
         }
 
@@ -2998,12 +3634,21 @@ namespace dxvk {
         m_impl->channel = cs.m_impl->channel;
       }
 
-      Decision D3D9FrontendApp::decide(const translator::DrawInputs& inputs, const translator::CameraInputs& camera, const PreparedState* prepared) {
+      Decision D3D9FrontendApp::decide(const translator::DrawInputs& inputs, const translator::CameraInputs& camera, const PreparedState* prepared,
+                                       const translator::PlaceList& places, const translator::DrawKeys* pKeys) {
         if (D3D9V2Options::log()) {
           m_impl->wasActive = true;
           m_impl->observe(inputs);
         }
-        return m_impl->decide(inputs, camera, prepared);
+        return m_impl->decide(inputs, camera, prepared, places, pKeys);
+      }
+
+      translator::DrawKeys D3D9FrontendApp::keysOf(const translator::DrawInputs& inputs, const PreparedState* prepared) {
+        return Impl::keysOf(inputs, prepared);
+      }
+
+      bool D3D9FrontendApp::setLayers(uint64_t handle, const std::shared_ptr<const LayeredSurfaceDesc>& layers) {
+        return m_impl->setLayers(handle, layers);
       }
 
       bool D3D9FrontendApp::statsActive() const {
@@ -3033,6 +3678,28 @@ namespace dxvk {
         decision.skip = false;
         decision.mode = CommitMode::PerDraw;
         return decision;
+      }
+
+      const translator::CopyModel& D3D9FrontendApp::copyModel(const translator::CopyMesh& mesh) {
+        return m_impl->copyModel(mesh);
+      }
+
+      uint32_t D3D9FrontendApp::copyModelsVersion() const {
+        return m_impl->copyModelsVersion;
+      }
+
+      bool D3D9FrontendApp::hasCopyModels() const {
+        return m_impl->copyModels != nullptr && !m_impl->copyModels->models.empty();
+      }
+
+      void D3D9FrontendApp::placeCopy(const translator::CopyMesh& mesh, uint64_t model, const Matrix4& objectToWorld, float rounding,
+                                      const AxisAlignedBoundingBox& bounds, const translator::CopyLook& look) {
+        m_impl->placeCopy(mesh, model, objectToWorld, rounding, bounds, look);
+      }
+
+      size_t D3D9FrontendApp::placedCopies(uint32_t& placedSince) {
+        placedSince = std::exchange(m_impl->placedSince, 0u);
+        return m_impl->placedCopies.size();
       }
 
       std::shared_ptr<translator::FrameBatch> D3D9FrontendApp::takeFrameBatch() {

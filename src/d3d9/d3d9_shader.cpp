@@ -17,7 +17,63 @@ namespace dxvk {
     : m_bytecodeHash(XXH3_64bits(nullptr, 0)) {}
 
 
-  const D3D9ShaderCaptureInfo& D3D9CommonShader::GetCaptureInfo() const {
+  DxsoCutout D3D9CommonShader::AnalyzeCutout(uint32_t sampler, const float* pConstants, uint32_t constantCount) const {
+    if (m_bytecode.empty() || m_vertexShader) {
+      return DxsoCutout {};
+    }
+    DxsoReader reader(reinterpret_cast<const char*>(m_bytecode.data()));
+    DxsoModule module(reader);
+    return module.analyzeCutout(sampler, pConstants, constantCount);
+  }
+
+  DxsoCutout D3D9CommonShader::AnalyzeFadeCut() const {
+    if (m_bytecode.empty() || m_vertexShader) {
+      return DxsoCutout {};
+    }
+    DxsoReader reader(reinterpret_cast<const char*>(m_bytecode.data()));
+    DxsoModule module(reader);
+    return module.analyzeFadeCut();
+  }
+
+  DxsoColourForm D3D9CommonShader::AnalyzeColourForm() const {
+    if (m_bytecode.empty() || m_vertexShader) {
+      return DxsoColourForm {};
+    }
+    DxsoReader reader(reinterpret_cast<const char*>(m_bytecode.data()));
+    DxsoModule module(reader);
+    return module.analyzeColourForm();
+  }
+
+  DxsoAlphaOutput D3D9CommonShader::AnalyzeAlphaOutput(const float* pConstants, uint32_t constantCount) const {
+    if (m_bytecode.empty() || m_vertexShader) {
+      return DxsoAlphaOutput {};
+    }
+    DxsoReader reader(reinterpret_cast<const char*>(m_bytecode.data()));
+    DxsoModule module(reader);
+    return module.analyzeAlphaOutput(pConstants, constantCount);
+  }
+
+  DxsoVertexProgram D3D9CommonShader::ExtractVertexProgram() const {
+    if (m_bytecode.empty() || !m_vertexShader) {
+      DxsoVertexProgram program;
+      program.blocker = "no vertex shader code";
+      return program;
+    }
+    DxsoReader reader(reinterpret_cast<const char*>(m_bytecode.data()));
+    DxsoModule module(reader);
+    return module.extractVertexProgram();
+  }
+
+  DxsoShaderMath D3D9CommonShader::AnalyzeFullMath() const {
+    if (m_bytecode.empty()) {
+      return {};
+    }
+    DxsoReader reader(reinterpret_cast<const char*>(m_bytecode.data()));
+    DxsoModule module(reader);
+    return module.analyzeFullMath();
+  }
+
+  const D3D9ShaderCaptureInfo& D3D9CommonShader::AnalyzeCaptureInfo() const {
     // A null shader has no bytecode to analyze.
     static const D3D9ShaderCaptureInfo s_empty;
     if (m_captureInfo == nullptr || m_bytecode.empty()) {
@@ -32,6 +88,7 @@ namespace dxvk {
       info.analysis = module.analyzeCapture();
       info.ctab = module.ctab().m_constantData;
       if (!m_vertexShader) {
+        m_captureInfo->ready.store(true, std::memory_order_release);
         return;
       }
 
@@ -39,7 +96,10 @@ namespace dxvk {
       // matrix the code reads only one way takes its layout from the code: registers read by dot products hold rows,
       // registers scaled component-wise hold columns. This covers matrices off the position's path too, such as a
       // world-to-view matrix a shader applies before a separate projection.
+      // A matrix the code reads both ways, as a water shader that projects the position with dp4 and also scales the
+      // same registers into a reflection coordinate, takes its layout from the reads on the position's path.
       const std::vector<uint8_t> reads = module.constantReadKinds();
+      const std::vector<DxsoCtab::Constant> positionMatrices = module.tracePositionMatrices();
       std::string readOriented;
       for (DxsoCtab::Constant& constant : info.ctab) {
         if (!constant.isMatrix() || constant.registerIndex + constant.registerCount > reads.size()) {
@@ -51,8 +111,18 @@ namespace dxvk {
           kinds |= reads[constant.registerIndex + row];
           allRead &= reads[constant.registerIndex + row] != 0;
         }
-        if (!allRead || (kinds != 1u && kinds != 2u)) {
+        if (!allRead || kinds == 0u) {
           continue;
+        }
+        if (kinds != 1u && kinds != 2u) {
+          const auto onPosition = std::find_if(positionMatrices.begin(), positionMatrices.end(), [&](const DxsoCtab::Constant& matrix) {
+            return matrix.registerSet == constant.registerSet && matrix.registerIndex == constant.registerIndex &&
+                   constant.registerCount <= matrix.registerCount;
+          });
+          if (onPosition == positionMatrices.end()) {
+            continue;
+          }
+          kinds = onPosition->transposed ? 1u : 2u;
         }
         const bool rows = kinds == 1u;
         if (constant.transposed != rows) {
@@ -64,7 +134,7 @@ namespace dxvk {
       // Matrices on the position's path that the constant table leaves unnamed, as in shaders whose table was
       // stripped, are named by their first register.
       std::string traced;
-      for (const DxsoCtab::Constant& matrix : module.tracePositionMatrices()) {
+      for (const DxsoCtab::Constant& matrix : positionMatrices) {
         // A named matrix that starts at the traced block's first register names it, also when the block runs on into the
         // next register, as a three-register affine matrix followed by another constant read the same way does.
         const auto namedMatrix = std::find_if(info.tracedCtab.begin(), info.tracedCtab.end(), [&](const DxsoCtab::Constant& constant) {
@@ -91,6 +161,7 @@ namespace dxvk {
                                  " (+ = named by register)",
                                  readOriented.empty() ? std::string() : str::format("; layout from the code's reads:", readOriented)));
       }
+      m_captureInfo->ready.store(true, std::memory_order_release);
     });
     return m_captureInfo->info;
   }

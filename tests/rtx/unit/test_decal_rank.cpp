@@ -4,6 +4,7 @@
 //   (rank + i in prim order, RetainedScene's decalPartOrder) never gives a part the next decal object's rank, also
 //   when the ranks wrap at 8 bits;
 // - a count of 0 still takes one rank (a decal draw whose replacement has no decal prims);
+// - pieces of paint on the ground among other decals keep their draw order;
 // - a rank is sent again after the object's last sent rank is reset (a changed decal-part count), even when the rank
 //   itself stays the same.
 
@@ -77,6 +78,23 @@ namespace {
     check(ranks.next() == 2, "the next decal comes after the wrapped block");
   }
 
+  // Blended pieces of layered ground (documentation/ShaderLayers.md, "Blended passes") are decals among the game's own. A
+  // pass that joined the surface below is no decal and asks for no rank.
+  void groundPaintKeepsDrawOrder() {
+    DecalRank ranks;
+    int32_t last = -1;
+    bool inDrawOrder = true;
+    for (uint32_t i = 0; i < 200; ++i) {
+      if (i % 5 == 0) {
+        continue;
+      }
+      const uint8_t rank = ranks.next(i % 7 == 0 ? 2 : 1);
+      inDrawOrder = inDrawOrder && int32_t(rank) > last;
+      last = rank;
+    }
+    check(inDrawOrder, "paint on the ground and other decals keep their draw order");
+  }
+
   void resendAfterReset() {
     int32_t lastSent = -1;
     check(DecalRank::needsSend(lastSent, 5, false), "a first rank is sent");
@@ -92,6 +110,7 @@ int main() {
   replacementReservesItsParts();
   zeroCountTakesOneRank();
   wrapsAt8Bits();
+  groundPaintKeepsDrawOrder();
   resendAfterReset();
   if (g_failures != 0) {
     std::printf("%d check(s) failed\n", g_failures);

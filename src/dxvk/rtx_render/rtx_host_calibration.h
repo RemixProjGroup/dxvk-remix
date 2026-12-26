@@ -42,16 +42,37 @@ namespace dxvk {
     RTX_OPTION("rtx.hostCalibration", float, emissiveBlendDisplayLevel, 0.5f,
                "With exposureRelativeEmissiveBlends: the exposed level, before tone mapping, that a blended emitter's "
                "brightest channel may reach. Range 0 to 16; around 1 is display white.");
+    RTX_OPTION("rtx.hostCalibration", bool, emissiveBlendsKeepShading, false,
+               "With exposureRelativeEmissiveBlends: emissiveBlendDisplayLevel is the level of a pure white, fully opaque "
+               "part of a blended emitter, and its darker and fainter parts stay below it in proportion. Without it every "
+               "part that would be brighter than that level is cut off there, so in a dark place a faint beam of light or a "
+               "glow turns into a flat patch.");
+    RTX_OPTION("rtx.hostCalibration", bool, emissiveBlendsFollowExposure, false,
+               "With emissiveBlendsKeepShading: blended emitters are also brightened to emissiveBlendDisplayLevel where the "
+               "exposure is low, so a fire looks the same in daylight as at night, as a game draws it over its finished "
+               "picture. Without it an effect emits a fixed amount of light, which is lost beside the sun. An effect with the "
+               "intensity of rtx.emissiveBlendOverrideEmissiveIntensity or more reaches the level, and a weaker one stays "
+               "below it in proportion.");
 
     RTX_OPTION("rtx.hostCalibration", bool, exposureRelativeViewModelEmissive, false,
                "View model surfaces that glow (a first-person weapon's lights, a wrist computer's screen and lamps) glow "
                "relative to the exposure: their emission is multiplied by viewModelEmissiveReferenceExposure / exposure, "
                "so they look the same on screen in a dark room as in daylight, as a game draws them. Without it, auto "
                "exposure lifting a dark scene lifts these too, and a lit screen turns into a flat, clipped colour. Applies "
-               "to every hit on a view model surface, so the light such a screen casts on the hands follows too.");
+               "to every hit on a view model surface, so the light such a screen casts on the hands follows too. Its blended "
+               "layers (a lamp's glow, a muzzle flash) follow this instead of exposureRelativeEmissiveBlends.");
     RTX_OPTION("rtx.hostCalibration", float, viewModelEmissiveReferenceExposure, 1.0f,
                "With exposureRelativeViewModelEmissive: the exposure (linear, rtx.tonemap.exposureBias included) at which "
-               "view model surfaces glow at their authored level. Higher values make them brighter. Range 0.01 to 64.");
+               "view model surfaces glow at their authored level. Higher values make them brighter. Range 0.01 to 1024.");
+
+    RTX_OPTION("rtx.hostCalibration", float, seenEmissiveDisplayLevel, 0.0f,
+               "The brightest a glowing surface looks when the camera sees it directly, through glass or in a mirror: the "
+               "exposed level, before tone mapping, of a solid white emitter with a material emissive intensity of 1. All "
+               "directly seen emitters are dimmed by the same factor, so they keep their colours and their brightness "
+               "relative to each other, and the light they cast on their surroundings stays the same. Use it when lit "
+               "signs, lamps and screens burn out to white in dark scenes. With a game whose emitters have an intensity "
+               "of 64, 1/64 shows white at about display white. Blended effects follow emissiveBlendDisplayLevel, and view "
+               "models follow viewModelEmissiveReferenceExposure where those are on. Range 0 to 16. 0 = off.");
 
     RTX_OPTION("rtx", bool, emissiveFollowsAlphaBlend, false,
                "A surface with standard (or reverse) alpha blending emits in proportion to its opacity, as the game's "

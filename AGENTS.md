@@ -174,7 +174,7 @@ Render subsystems (auto-exposure, particle system, volumetrics, etc.) are DXVK o
 - Add new options in the relevant feature class (e.g. `RtCamera`, `RtxGlobalVolumetrics`), not in `rtx_options.h`, and access them as `FeatureClass::option()`. Options self-register by their category string, so the C++ home does not affect config, UI or serialization.
 - Prefer `RTX_OPTION` / `RTX_OPTION_ENV` in the owning feature class or option struct.
 - Use categorized string names: `RTX_OPTION("rtx.category", type, name, default, "Description.")`.
-- Use `RTX_ENV_VAR` (not `DXVK_ENV_VAR`) for RTX-related environment variables.
+- Give an option that needs an environment variable one with `RTX_OPTION_ENV`, named `RTX_*` or `DXVK_*` like its neighbours.
 - Enumerate enum values in descriptions: `0: First, 1: Second, ...`.
 - Every new option defaults off and gets a control in the Remix ImGui menu.
 - Bind ImGui controls directly to the backing option via its `optionObject()` accessor (e.g. `RemixGui::DragFloat("…", &RtxAtmosphere::sunElevationObject(), …)`), rather than mutable `static` local UI state synced back on an "Apply" button.

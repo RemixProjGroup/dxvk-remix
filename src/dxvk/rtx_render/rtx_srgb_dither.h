@@ -25,6 +25,8 @@
 #include "dxvk_context.h"
 #include "rtx_resources.h"
 #include "rtx_options.h"
+#include "rtx_gamma_ramp.h"
+#include "../dxvk_swapchain_blitter.h"
 
 namespace dxvk {
 
@@ -42,6 +44,10 @@ namespace dxvk {
       const Resources::RaytracingOutput& rtOutput,
       bool performSRGBConversion);
 
+    // Takes the gamma ramp that the present blit applies to the whole back buffer, or none with a count of 0.
+    // Called from the game's thread.
+    void setGameGammaRamp(uint32_t cpCount, const DxvkGammaCp* cpData);
+
     void showImguiSettings();
 
   private:
@@ -54,6 +60,18 @@ namespace dxvk {
     RTX_OPTION("rtx.srgbDither", DitherMode, ditherMode, DitherMode::SpatialTemporal,
                "Final output dither mode selection. Dithering allows for reduction of banding artifacts in the final rendered output from quantization using a small amount of monochromatic noise.\n"
                "Supported enum values are 0 = None (Disabled), 1 = Spatial (Enabled, Spatial dithering only), 2 = SpatialTemporal (Enabled, Spatial and temporal dithering).\n");
+    RTX_OPTION("rtx", bool, undoGameGammaRamp, false,
+               "Keeps the game's own gamma ramp off the ray traced picture.\n"
+               "Some games brighten the whole screen with a gamma ramp, because they draw a darker picture than they mean to show. The ray traced picture is already made for the screen, so the ramp washes it out: shadows turn grey and colours pale.\n"
+               "With this on, the ray traced picture is stored so that it looks the same after the ramp. The game's own drawing on top, such as its UI, still gets the ramp.\n"
+               "A game's brightness slider that works through the gamma ramp then no longer changes the ray traced picture. Has no effect in a window, where the ramp is not applied.");
+
+    Rc<DxvkBuffer> m_inverseRampBuffer;
+    uint32_t m_uploadedRampVersion = 0;
+
+    dxvk::mutex m_rampMutex;
+    std::vector<InverseGammaRampEntry> m_inverseRamp;
+    uint32_t m_rampVersion = 0;
   };
 
 }

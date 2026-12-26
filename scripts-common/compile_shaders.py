@@ -632,7 +632,8 @@ def createSlangTask(inputFile, variantSpec):
 # the define does not change, whose twin would be a copy). All names go on the twin line, which takes no `//!>`
 # continuation. Every twin is listed in
 # `shader_twins.h` in the output directory as SHADER_TWIN(<suffix>, <name>, <twin name>), with the twins' header
-# includes, so the C++ side can swap a variant for its twin by name (ShaderManager::setTwinSuffix).
+# includes, so the C++ side can swap a variant for its twin by name (ShaderManager::setTwinsEnabled). Several twin lines apply
+# in order: a later line also matches the twins of the earlier ones, unless a `!` pattern leaves them out.
 #
 # Each generated variant receives all common defines plus the defines from one
 # value on each axis. If no axis suffix gives a shader extension, the input

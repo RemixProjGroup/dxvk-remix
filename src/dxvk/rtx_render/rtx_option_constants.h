@@ -56,6 +56,7 @@ namespace dxvk {
     NoReset = 0x2,      // Don't reset this option when layer is cleared via UI
     UserSetting = 0x4,  // End-user setting - belongs in User or Quality layers, not in mod configs
     InvalidatesDrawcallTranslation = 0x8, // Forces preserved draw calls to retranslate next frame when changed; see RtxOptionInvalidationScope.
+    SkyOnly = 0x10,     // Read only by the sky and the air - a change keeps everything derived from draw calls, see g_rtxSceneOptionResolveGeneration
   };
 
   // Mask of flags that determine which layer an option belongs in.

@@ -111,6 +111,11 @@ public:
     test_laggingConsumer();
     cout << "Begin stress slot reuse test" << endl;
     test_stressSlotReuse();
+    cout << "Begin sleeping worker test" << endl;
+    test_sleepingWorkersStartEveryTask<false>();
+    test_sleepingWorkersStartEveryTask<true>();
+    test_idleWorkersSleep();
+    test_sparseTasksDoNotSpin();
     cout << "WorkerThreadPool successfully smoke tested" << endl;
   }
 
@@ -477,6 +482,70 @@ private:
 
     runByCaller = threadPool.tasksRunByCaller();
     return mismatches.load();
+  }
+
+  // Workers that sleep between tasks must start a task even when no other one follows it.
+  // The gap before a task puts it before, at and after the moment the workers fall asleep.
+  template<bool LowLatency>
+  static void test_sleepingWorkersStartEveryTask() {
+    constexpr uint32_t numTasks = 20000;
+    WorkerThreadPool<64, true, LowLatency> threadPool(4, "sleeping-worker-test");
+    std::atomic<uint32_t> started = 0;
+
+    const auto begin = steady_clock::now();
+    for (uint32_t i = 0; i < numTasks && steady_clock::now() - begin < seconds(5); i++) {
+      if constexpr (LowLatency) {
+        const auto gapEnd = steady_clock::now() + microseconds(i % 200);
+        while (steady_clock::now() < gapEnd) { }
+      }
+      auto future = threadPool.Schedule([&started]() { ++started; });
+      check(future.valid(), "a pool with one task at a time has a free slot");
+      const auto scheduled = steady_clock::now();
+      while (started.load() <= i) {
+        check(steady_clock::now() - scheduled < seconds(10), "a sleeping worker starts the only task in the queue");
+        std::this_thread::yield();
+      }
+      future.get();
+    }
+  }
+
+  // Workers of a pool without tasks must not keep the processor busy.
+  static void test_idleWorkersSleep() {
+    WorkerThreadPool<64> threadPool(2, "idle-worker-test");
+    threadPool.Schedule([]() { }).get();
+    std::this_thread::sleep_for(milliseconds(50));
+
+    const uint64_t before = processCpuTime();
+    std::this_thread::sleep_for(milliseconds(500));
+    const uint64_t used = processCpuTime() - before;
+    // In units of 100 ns. Two spinning workers would use about a second.
+    check(used < 1000000, "idle workers use less than 100 ms of processor time in 500 ms");
+  }
+
+  // Workers must not spin before every task when the tasks come too far apart for that.
+  static void test_sparseTasksDoNotSpin() {
+    constexpr uint32_t numTasks = 400;
+    WorkerThreadPool<64> threadPool(2, "sparse-task-test");
+    std::atomic<uint32_t> started = 0;
+
+    const uint64_t before = processCpuTime();
+    for (uint32_t i = 0; i < numTasks; i++) {
+      auto future = threadPool.Schedule([&started]() { ++started; });
+      check(future.valid(), "a pool with one task at a time has a free slot");
+      std::this_thread::sleep_for(milliseconds(1));
+      future.get();
+    }
+    const uint64_t used = processCpuTime() - before;
+    check(started.load() == numTasks, "every task runs");
+    // In units of 100 ns. One spin of 100 us per task and worker would use 80 ms.
+    check(used < 500000, "400 tasks of no length use less than 50 ms of processor time");
+  }
+
+  static uint64_t processCpuTime() {
+    FILETIME created, exited, kernel, user;
+    GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user);
+    const auto ticks = [](const FILETIME& time) { return (uint64_t(time.dwHighDateTime) << 32) | time.dwLowDateTime; };
+    return ticks(kernel) + ticks(user);
   }
 };
 

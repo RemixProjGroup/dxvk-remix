@@ -1466,6 +1466,24 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_dxvk_RegisterD3D9Device(IDirect3DDevic
   return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
 }
 
+// Asks the server whether the runtime initialized its API.
+// Returns success when the server has not started yet, which it does in the game's first Direct3DCreate9.
+static remixapi_ErrorCode getServerInitializationStatus() {
+  if (BridgeState::getServerState() != BridgeState::ProcessState::Running) {
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+  DeviceBridge::ResponseTransaction responseTransaction;
+  UID currentUID = 0;
+  {
+    ClientMessage c(Commands::RemixApi_GetInitializationStatus);
+    currentUID = c.get_uid();
+  }
+  WAIT_FOR_SERVER_RESPONSE("remixapi_InitializeLibrary", REMIXAPI_ERROR_CODE_GENERAL_FAILURE, currentUID);
+  const auto status = static_cast<remixapi_ErrorCode>(DeviceBridge::get_data());
+  DeviceBridge::pop_front();
+  return status;
+}
+
 // https://stackoverflow.com/a/27490954
 constexpr bool strings_equal(char const * a, char const * b) {
   return *a == *b && (*a == '\0' || strings_equal(a + 1, b + 1));
@@ -1497,6 +1515,12 @@ extern "C" {
       Logger::err("[remixapi_InitializeLibrary] " + caller + " asked for Remix API version " +
                   remixapi::versionText(info->version) + ", which this bridge does not serve. It runs without the API.");
       return REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION;
+    }
+    const remixapi_ErrorCode serverStatus = getServerInitializationStatus();
+    if (serverStatus != REMIXAPI_ERROR_CODE_SUCCESS) {
+      Logger::err("[remixapi_InitializeLibrary] The runtime did not initialize its API (error " +
+                  std::to_string(static_cast<uint32_t>(serverStatus)) + "). " + caller + " runs without it.");
+      return serverStatus;
     }
 
     auto interf = remixapi_Interface {};

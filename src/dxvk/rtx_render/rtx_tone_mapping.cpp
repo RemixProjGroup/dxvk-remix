@@ -30,6 +30,7 @@
 #include "rtx_fork_hooks.h"
 #include "rtx_color_grade.h"
 #include "rtx_fork_game_state.h"
+#include "rtx_game_sky_light.h"
 #include "rtx_numos_weather.h"
 #include "../../util/util_global_time.h"
 
@@ -698,7 +699,7 @@ namespace dxvk {
   }
 
   float DxvkToneMapping::effectiveExposureBias() {
-    float bias = exposureBias();
+    float bias = exposureBias() + originalSkyExposureBias();
     std::string text;
     if (NumosWeather::gameSky() && fork_game_state::GameStateStore::get().tryGet("__sky.exposureBias", text)) {
       char* end = nullptr;

@@ -26,15 +26,20 @@
 #include "../../../src/util/config/config.h"
 #include "../../../src/util/util_hash_set_layer.h"
 #include "../../../src/util/util_env.h"
+#include "../../../src/util/thread.h"
 
 #include "../../test_utils.h"
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <iostream>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <filesystem>
+#include <thread>
 
 namespace dxvk {
   // Logger needed by some shared code used in this Unit Test.
@@ -120,7 +125,15 @@ namespace rtx_option_test {
     
     // Hash collection options
     RTX_OPTION("rtx.test", fast_unordered_set, testHashSet, {}, "Test hash set option");
+
+    // Written before the option layers exist
+    RTX_OPTION("rtx.test", int32_t, testIntEarly, 1, "Test int written before start-up");
+    RTX_OPTION_ARGS("rtx.test", int32_t, testIntEarlyNoSave, 1, "Test NoSave int written before start-up",
+      args.flags = RtxOptionFlags::NoSave);
     
+    RTX_OPTION_ARGS("rtx.test", float, testFloatSkyOnly, 1.0f, "Test float only the sky reads",
+      args.flags = RtxOptionFlags::SkyOnly);
+
     // Options with RTX_OPTION_ARGS - testing optional arguments
     RTX_OPTION_ARGS("rtx.test", int32_t, testIntWithMin, 50, "Test int with min value",
       args.minValue = 0);
@@ -1496,6 +1509,31 @@ namespace rtx_option_test {
   // Tests that non-float values only apply when blend strength >= threshold
   // ============================================================================
   
+  void test_skyOnlyKeepsSceneGeneration() {
+    std::cout << "  Running test_skyOnlyKeepsSceneGeneration..." << std::endl;
+
+    Config emptyConfig;
+    const RtxOptionLayer* testLayer = RtxOptionManager::acquireLayer("", kTestLayerMidKey, 1.0f, 0.1f, false, &emptyConfig);
+    TEST_ASSERT(testLayer != nullptr, "Failed to create test layer");
+    RtxOptionManager::applyPendingValues(nullptr, false);
+
+    const uint64_t all = g_rtxOptionResolveGeneration.load();
+    const uint64_t scene = g_rtxSceneOptionResolveGeneration.load();
+    TestOptions::testFloatSkyOnly.setDeferred(2.0f, testLayer);
+    RtxOptionManager::applyPendingValues(nullptr, false);
+    TEST_ASSERT(TestOptions::testFloatSkyOnly() == 2.0f, "The sky's option should be set");
+    TEST_ASSERT(g_rtxOptionResolveGeneration.load() == all + 1, "Every change should count");
+    TEST_ASSERT(g_rtxSceneOptionResolveGeneration.load() == scene, "The sky's option should not count for the scene");
+
+    TestOptions::testInt.setDeferred(TestOptions::testInt() + 1, testLayer);
+    RtxOptionManager::applyPendingValues(nullptr, false);
+    TEST_ASSERT(g_rtxOptionResolveGeneration.load() == all + 2, "Every change should count");
+    TEST_ASSERT(g_rtxSceneOptionResolveGeneration.load() == scene + 1, "Another option should count for the scene");
+
+    RtxOptionManager::releaseLayer(testLayer);
+    RtxOptionManager::applyPendingValues(nullptr, false);
+  }
+
   void test_blendThreshold() {
     std::cout << "  Running test_blendThreshold..." << std::endl;
     
@@ -1773,6 +1811,279 @@ namespace rtx_option_test {
   }
 
   // ============================================================================
+  // Test: Updating the text of a config file
+  // Only the lines of managed options may change.
+  // ============================================================================
+
+  void test_updateConfigText() {
+    std::cout << "  Running test_updateConfigText..." << std::endl;
+
+    const auto isManaged = [](const std::string& key) { return key.rfind("rtx.test.", 0) == 0; };
+    const auto update = [&isManaged](const std::string& text, const Config& values) {
+      return Config::updateConfigText(text, values, isManaged);
+    };
+
+    Config values;
+    values.setOption("rtx.test.a", 1);
+    values.setOption("rtx.test.b", std::string("two words"));
+
+    const std::string exeSection = "[" + env::getExeName() + "]\n";
+    TEST_ASSERT(update("", values) == "rtx.test.a = 1\r\nrtx.test.b = two words\r\n", "A new file should hold the values in order");
+
+    // The same values in other spacing and quoting leave the text as it is, also without a last line end.
+    const std::string sameValues = "# My notes\n  rtx.test.b=\"two words\"\n\nrtx.test.a = 1";
+    TEST_ASSERT(update(sameValues, values) == sameValues, "Text should not change when no value changes");
+
+    const std::string mixed =
+      "# My notes, rtx.test.a = 5\n"
+      "d3d9.maxFrameRate = 60\n"
+      "rtx.test.a = 5\n"
+      "\n"
+      "rtx.unknownOption = 3\n"
+      "rtx.test.gone = 4\n"
+      "this line is not an option\n"
+      "rtx.test.a = 6\n"
+      "[SomeOtherGame.exe]\n"
+      "rtx.test.a = 7\n";
+    TEST_ASSERT(update(mixed, values) ==
+      "# My notes, rtx.test.a = 5\n"
+      "d3d9.maxFrameRate = 60\n"
+      "rtx.test.a = 1\n"
+      "\n"
+      "rtx.unknownOption = 3\n"
+      "this line is not an option\n"
+      "rtx.test.b = two words\n"
+      "[SomeOtherGame.exe]\n"
+      "rtx.test.a = 7\n", "Only managed lines that apply to this executable should change");
+
+    TEST_ASSERT(update("[SomeOtherGame.exe]\nrtx.test.a = 7\n" + exeSection + "rtx.test.a = 7\n", values) ==
+      "[SomeOtherGame.exe]\nrtx.test.a = 7\n" + exeSection + "rtx.test.a = 1\nrtx.test.b = two words\n",
+      "Lines in the section of this executable should be updated");
+
+    TEST_ASSERT(update("# Notes\r\nrtx.test.a = 5\r\n", values) == "# Notes\r\nrtx.test.a = 1\r\nrtx.test.b = two words\r\n",
+                "Line ends should stay the same");
+
+    std::cout << "    PASSED" << std::endl;
+  }
+
+  // ============================================================================
+  // Test: Saving a layer keeps what the user wrote into its file
+  // ============================================================================
+
+  std::string readTextFile(const std::string& path) {
+    std::ifstream file(path, std::ios::binary);
+    std::stringstream content;
+    content << file.rdbuf();
+    return content.str();
+  }
+
+  void test_saveKeepsHandWrittenText() {
+    std::cout << "  Running test_saveKeepsHandWrittenText..." << std::endl;
+
+    const std::string path = "test_rtx_option_save.conf";
+    const std::string text =
+      "# Hand-written notes\n"
+      "d3d9.maxFrameRate = 60\n"
+      "rtx.test.testIntNoSave = 7\n"
+      "rtx.test.testFloat = 2.50\n"
+      "rtx.test.testHashSet = 0x2, 0x1\n"
+      "rtx.test.testInt = 555\n"
+      "rtx.optionOfAnotherVersion = True\n";
+    std::ofstream(path, std::ios::binary | std::ios::trunc) << text;
+
+    RtxOptionLayer* layer = RtxOptionManager::acquireLayer(path, RtxOptionLayerKey{28000, "SaveTestLayer"}, 1.0f, 0.1f, false, nullptr);
+    TEST_ASSERT(layer != nullptr, "Failed to create the save test layer");
+    RtxOptionManager::applyPendingValues(nullptr, false);
+    TEST_ASSERT(TestOptions::testIntNoSave() == 7, "A hand-written NoSave value should be applied");
+    TEST_ASSERT(!layer->hasUnsavedChanges(), "A layer that was just loaded should have no unsaved changes");
+    TEST_ASSERT(layer->save(), "Saving should succeed");
+    TEST_ASSERT(readTextFile(path) == text, "Saving without changes should leave the file as it is");
+
+    // The NoSave edit goes to the Derived layer.
+    RtxOptionImpl& noSaveOption = TestOptions::testIntNoSaveObject();
+    TestOptions::testIntNoSave.setDeferred(9, layer);
+    TestOptions::testInt.setDeferred(556, layer);
+    RtxOptionManager::applyPendingValues(nullptr, false);
+    layer->onLayerValueChanged();
+    TEST_ASSERT(layer->hasUnsavedChanges(), "A changed value should be an unsaved change");
+    // Typed into the file while the layer is loaded.
+    std::ofstream(path, std::ios::binary | std::ios::app) << "rtx.test.testBool = True\n";
+    TEST_ASSERT(layer->save(), "Saving should succeed");
+    std::string expected = text + "rtx.test.testBool = True\n";
+    expected.replace(expected.find("555"), 3, "556");
+    TEST_ASSERT(readTextFile(path) == expected, "Saving should only change the line of the changed option");
+    layer->onLayerValueChanged();
+    TEST_ASSERT(!layer->hasUnsavedChanges(), "A saved layer should have no unsaved changes");
+    TEST_ASSERT(layer->save() && readTextFile(path) == expected, "Another save should keep the line typed into the file");
+
+    // The new line is read, and a second save changes nothing.
+    TEST_ASSERT(layer->reload(), "Reloading should succeed");
+    RtxOptionManager::applyPendingValues(nullptr, false);
+    TEST_ASSERT(TestOptions::testBool(), "A line typed into the file should be applied by a reload");
+    TEST_ASSERT(noSaveOption.hasValueInLayer(layer) && noSaveOption.getGenericValue(layer)->i == 7, "The NoSave value should be read back");
+    TEST_ASSERT(layer->save() && readTextFile(path) == expected, "A second save should leave the file as it is");
+
+    // Removing a value removes its line, also for a NoSave option.
+    noSaveOption.disableLayerValue(layer);
+    TestOptions::testFloatObject().disableLayerValue(layer);
+    layer->onLayerValueChanged();
+    TEST_ASSERT(layer->hasUnsavedChanges(), "A removed value should be an unsaved change");
+    TEST_ASSERT(layer->save(), "Saving should succeed");
+    const std::string saved = readTextFile(path);
+    TEST_ASSERT(saved.find("testIntNoSave") == std::string::npos, "A removed NoSave value should leave the file");
+    TEST_ASSERT(saved.find("testFloat") == std::string::npos, "A removed value should leave the file");
+    TEST_ASSERT(saved.find("# Hand-written notes\nd3d9.maxFrameRate = 60\n") == 0, "The rest should stay");
+
+    noSaveOption.disableLayerValue(RtxOptionLayer::getDerivedLayer());
+    RtxOptionManager::releaseLayer(layer);
+    RtxOptionManager::applyPendingValues(nullptr, false);
+    std::filesystem::remove(path);
+
+    // A file that cannot be written is reported.
+    RtxOptionLayer* unwritable = RtxOptionManager::acquireLayer("no_such_folder/test.conf", RtxOptionLayerKey{28000, "UnwritableTestLayer"}, 1.0f, 0.1f, false, nullptr);
+    TestOptions::testInt.setDeferred(5, unwritable);
+    TEST_ASSERT(!unwritable->save(), "Saving to a folder that does not exist should fail");
+    RtxOptionManager::releaseLayer(unwritable);
+    RtxOptionManager::applyPendingValues(nullptr, false);
+    verifyOptionsAtDefaults();
+
+    std::cout << "    PASSED" << std::endl;
+  }
+
+  // ============================================================================
+  // Test: Values that cannot be read
+  // ============================================================================
+
+  void test_unreadableValues() {
+    std::cout << "  Running test_unreadableValues..." << std::endl;
+
+    RtxOptionImpl& hashSet = TestOptions::testHashSetObject();
+    TEST_ASSERT(hashSet.canReadConfigValue("0x1, -0x2 , ABCDEF"), "A list of hashes should be readable");
+    TEST_ASSERT(hashSet.canReadConfigValue("0x1, , 0x2,"), "Blank entries should be skipped");
+    TEST_ASSERT(!hashSet.canReadConfigValue("0x1, wall_texture"), "Text should not be readable as a hash");
+    TEST_ASSERT(!hashSet.canReadConfigValue("0x12345678123456789"), "A hash of more than 64 bits should not be readable");
+    TEST_ASSERT(TestOptions::testIntObject().canReadConfigValue("5"), "An integer should be readable");
+    TEST_ASSERT(TestOptions::testFloatObject().canReadConfigValue("1.5f"), "A number followed by text should be readable");
+    TEST_ASSERT(!TestOptions::testFloatObject().isValidConfigValue("1.5f"), "A number followed by text should not be valid");
+    TEST_ASSERT(!TestOptions::testIntObject().canReadConfigValue("five"), "Text should not be readable as an integer");
+    TEST_ASSERT(!TestOptions::testBoolObject().canReadConfigValue("maybe"), "Text should not be readable as a boolean");
+    TEST_ASSERT(!TestOptions::testVector3Object().canReadConfigValue("1, 2"), "Two numbers should not be readable as three");
+
+    // A config file with a bad entry keeps the good ones.
+    Config config;
+    config.setOption("rtx.test.testHashSet", std::string("0x11, not a hash, 0x22"));
+    const RtxOptionLayer* layer = RtxOptionManager::acquireLayer("", RtxOptionLayerKey{28000, "BadHashTestLayer"}, 1.0f, 0.1f, false, &config);
+    RtxOptionManager::applyPendingValues(nullptr, false);
+    TEST_ASSERT(TestOptions::testHashSet().size() == 2 && TestOptions::testHashSet().count(0x11) && TestOptions::testHashSet().count(0x22),
+                "The hashes around a bad entry should be read");
+    RtxOptionManager::releaseLayer(layer);
+    RtxOptionManager::applyPendingValues(nullptr, false);
+    verifyOptionsAtDefaults();
+
+    std::cout << "    PASSED" << std::endl;
+  }
+
+  // ============================================================================
+  // Test: Values that a host writes, before start-up and from its own thread
+  // ============================================================================
+
+  // Called before the layers exist.
+  void writeEarlyValues() {
+    TEST_ASSERT(RtxOptionLayer::getUserLayer() == nullptr, "The layers should not exist yet");
+    RtxOptionManager::writeUserValue(TestOptions::testIntEarlyObject(), "5");
+    RtxOptionManager::writeUserValue(TestOptions::testIntEarlyObject(), "6");
+    RtxOptionManager::writeUserValue(TestOptions::testIntEarlyNoSaveObject(), "7");
+  }
+
+  void test_earlyUserValues() {
+    std::cout << "  Running test_earlyUserValues..." << std::endl;
+
+    TEST_ASSERT(TestOptions::testIntEarly() == 6, "The last value written before start-up should be applied");
+    TEST_ASSERT(TestOptions::testIntEarlyObject().hasValueInLayer(RtxOptionLayer::getUserLayer()), "The value should be in the User layer");
+    TEST_ASSERT(TestOptions::testIntEarlyNoSave() == 7, "A NoSave value written before start-up should be applied");
+    TEST_ASSERT(TestOptions::testIntEarlyNoSaveObject().hasValueInLayer(RtxOptionLayer::getDerivedLayer()), "The NoSave value should be in the Derived layer");
+
+    TestOptions::testIntEarlyObject().disableLayerValue(RtxOptionLayer::getUserLayer());
+    TestOptions::testIntEarlyNoSaveObject().disableLayerValue(RtxOptionLayer::getDerivedLayer());
+    RtxOptionManager::applyPendingValues(nullptr, false);
+
+    std::cout << "    PASSED" << std::endl;
+  }
+
+  void test_userValuesFromAnotherThread() {
+    std::cout << "  Running test_userValuesFromAnotherThread..." << std::endl;
+
+    // Each round writes one value while this thread applies values, which must not lose it.
+    constexpr int kRounds = 3000;
+    std::atomic<int> requested { 0 };
+    std::atomic<int> written { 0 };
+    std::thread writer([&] {
+      for (int round = 1; round <= kRounds; ++round) {
+        while (requested.load() != round) {
+          std::this_thread::yield();
+        }
+        RtxOptionManager::writeUserValue(TestOptions::testIntObject(), std::to_string(round));
+        written.store(round);
+      }
+    });
+
+    int lostRounds = 0;
+    for (int round = 1; round <= kRounds; ++round) {
+      requested.store(round);
+      while (written.load() != round) {
+        RtxOptionManager::applyPendingValues(nullptr, false);
+      }
+      RtxOptionManager::applyPendingValues(nullptr, false);
+      lostRounds += TestOptions::testInt() == round ? 0 : 1;
+    }
+    writer.join();
+    TestOptions::testIntObject().disableLayerValue(RtxOptionLayer::getUserLayer());
+    RtxOptionManager::applyPendingValues(nullptr, false);
+    TEST_ASSERT(lostRounds == 0, "Values were lost: " << lostRounds);
+    verifyOptionsAtDefaults();
+
+    std::cout << "    PASSED" << std::endl;
+  }
+
+  void test_changedOptionNamesFromAnotherThread() {
+    std::cout << "  Running test_changedOptionNamesFromAnotherThread..." << std::endl;
+
+    // One thread takes the names while this one changes the option, as the presenting thread does.
+    Config emptyConfig;
+    const RtxOptionLayer* testLayer = RtxOptionManager::acquireLayer("", kTestLayerMidKey, 1.0f, 0.1f, false, &emptyConfig);
+    TEST_ASSERT(testLayer != nullptr, "Failed to create test layer");
+    RtxOptionManager::applyPendingValues(nullptr, false);
+    RtxOptionManager::takeChangedOptionNames();
+
+    constexpr int kRounds = 20000;
+    const std::string name = TestOptions::testIntObject().getFullName();
+    std::atomic<bool> done { false };
+    int wrongNames = 0;
+    std::thread reader([&] {
+      while (!done.load()) {
+        const std::string names = RtxOptionManager::takeChangedOptionNames();
+        wrongNames += names.empty() || names == name ? 0 : 1;
+      }
+    });
+
+    const uint32_t firstGeneration = RtxOptionManager::valueChangeGeneration();
+    for (int round = 1; round <= kRounds; ++round) {
+      TestOptions::testInt.setDeferred(1000 + round, testLayer);
+      RtxOptionManager::applyPendingValues(nullptr, false);
+    }
+    const uint32_t generations = RtxOptionManager::valueChangeGeneration() - firstGeneration;
+    done.store(true);
+    reader.join();
+    RtxOptionManager::releaseLayer(testLayer);
+    RtxOptionManager::applyPendingValues(nullptr, false);
+    TEST_ASSERT(wrongNames == 0, "Damaged names were read: " << wrongNames);
+    TEST_ASSERT(generations == kRounds, "Value changes were not counted: " << generations);
+    verifyOptionsAtDefaults();
+
+    std::cout << "    PASSED" << std::endl;
+  }
+
+  // ============================================================================
   // Test: HashSetLayer Direct Operations
   // Tests HashSetLayer class operations directly
   // ============================================================================
@@ -2008,7 +2319,7 @@ namespace rtx_option_test {
     // -------------------------------------------------------------------------
     {
       RTX_OPTION_INVALIDATION_SCOPE(kTestFlagB);
-      std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+      std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
       TestOptions::testScopeRead.getValueNoLock();
     }
     TEST_ASSERT((TestOptions::testScopeReadObject().getFlags() & kTestFlagB) != 0,
@@ -2718,6 +3029,106 @@ namespace rtx_option_test {
   }
 
   // ============================================================================
+  // Test: Thread Exception Report
+  // An exception that ends a thread is logged with the thread's name and the place it was thrown at.
+  // ============================================================================
+
+  void test_threadExceptionReport() {
+    std::cout << "  Running test_threadExceptionReport..." << std::endl;
+    dxvk::thread([]() {
+      env::setThreadName("test-thrower");
+      (void) std::vector<int>().at(size_t(TestOptions::testInt()));
+    }).join();
+    std::ifstream log("test_rtx_option.log");
+    const std::string text((std::istreambuf_iterator<char>(log)), std::istreambuf_iterator<char>());
+    const size_t line = text.find("Thread test-thrower (");
+    TEST_ASSERT(line != std::string::npos, "The thread's name should be in the log");
+    const std::string report = text.substr(line, text.find('\n', line) - line);
+    std::cout << "    " << report << std::endl;
+    TEST_ASSERT(report.find("test_rtx_option.exe+0x") != std::string::npos, "The place of the throw should be in the log");
+    std::cout << "    PASSED" << std::endl;
+  }
+
+  // ============================================================================
+  // Test: Reload While Reading
+  // One thread reloads a layer, as "Discard Changes" does, one applies the pending values, as the end of a frame does,
+  // and one reads a texture list and a string, as every draw call does.
+  // ============================================================================
+
+  void test_reloadWhileReading() {
+    std::cout << "  Running test_reloadWhileReading..." << std::endl;
+
+    constexpr size_t kHashes = 400;
+    const std::string path = "test_rtx_option_reload.conf";
+    const std::string longText(200, 'x');
+    {
+      std::ofstream file(path);
+      file << "rtx.test.testHashSet = ";
+      for (size_t i = 0; i < kHashes; ++i) {
+        file << (i != 0 ? ", " : "") << "0x" << std::hex << (0x9e3779b97f4a7c15ull * (i + 1));
+      }
+      file << "\nrtx.test.testString = " << longText << "\n";
+    }
+    RtxOptionLayer* layer = RtxOptionManager::acquireLayer(path, RtxOptionLayerKey{28000, "ReloadTestLayer"}, 1.0f, 0.1f, false, nullptr);
+    TEST_ASSERT(layer != nullptr, "Failed to create the reload test layer");
+    RtxOptionManager::applyPendingValues(nullptr, false);
+    TEST_ASSERT(TestOptions::testHashSet().size() == kHashes, "The reload test layer should hold the texture list");
+
+    std::atomic<bool> stop { false };
+    std::atomic<uint32_t> reloads { 0 };
+    std::atomic<uint32_t> reads { 0 };
+    std::atomic<uint32_t> exceptions { 0 };
+    std::atomic<uint32_t> halfValues { 0 };
+    std::mutex textMutex;
+    std::string firstException;
+    const auto guarded = [&](auto&& body) {
+      return std::thread([&, body]() {
+        while (!stop.load()) {
+          try {
+            body();
+          } catch (const std::exception& e) {
+            ++exceptions;
+            std::lock_guard<std::mutex> lock(textMutex);
+            firstException = firstException.empty() ? e.what() : firstException;
+          }
+        }
+      });
+    };
+    std::thread reloader = guarded([&]() { layer->reload(); ++reloads; });
+    std::thread applier = guarded([&]() { RtxOptionManager::applyPendingValues(nullptr, false); });
+    std::thread reader = guarded([&]() {
+      const fast_unordered_set list = TestOptions::testHashSet();
+      const std::string text = TestOptions::testString();
+      size_t found = 0;
+      for (const XXH64_hash_t hash : list) {
+        found += TestOptions::testHashSet.containsHash(hash) ? 1 : 0;
+      }
+      // A reload takes the values out and puts them back. Nobody may see the moment between.
+      if (list.size() != kHashes || found != kHashes || text != longText) {
+        ++halfValues;
+      }
+      ++reads;
+    });
+    std::this_thread::sleep_for(std::chrono::seconds(3));
+    stop = true;
+    reloader.join();
+    applier.join();
+    reader.join();
+    std::cout << "    " << reloads << " reloads, " << reads << " reads, " << exceptions << " exceptions"
+              << (firstException.empty() ? "" : " (first: " + firstException + ")") << ", " << halfValues << " half reloaded values" << std::endl;
+
+    RtxOptionManager::releaseLayer(layer);
+    RtxOptionManager::applyPendingValues(nullptr, false);
+    std::filesystem::remove(path);
+    TEST_ASSERT(reloads > 0 && reads > 0, "The threads should have run");
+    TEST_ASSERT(exceptions == 0, "Reading an option during a reload threw: " << firstException);
+    TEST_ASSERT(halfValues == 0, "An option was read in the middle of a reload");
+    verifyOptionsAtDefaults();
+
+    std::cout << "    PASSED" << std::endl;
+  }
+
+  // ============================================================================
   // Test: Migration of Miscategorized Options
   // Tests that options in wrong layers can be detected and migrated
   // ============================================================================
@@ -2939,7 +3350,9 @@ namespace rtx_option_test {
     std::cout << "Running RTX Option Unit Tests" << std::endl;
     std::cout << "============================================" << std::endl;
     
+    writeEarlyValues();
     initializeTestEnvironment();
+    test_earlyUserValues();
     
     // Basic functionality tests
     test_basicTypes();
@@ -2973,10 +3386,13 @@ namespace rtx_option_test {
     test_hasValueInLayer();
     test_multipleLayersComplex();
     test_migrateMiscategorizedOptions();
+    test_reloadWhileReading();
+    test_threadExceptionReport();
     
     // Blending tests
     test_floatBlending();
     test_vectorBlending();
+    test_skyOnlyKeepsSceneGeneration();
     test_blendThreshold();
     test_blendStrengthRequest();
     test_blendThresholdRequest();
@@ -2990,6 +3406,11 @@ namespace rtx_option_test {
     // Serialization tests
     test_configSerialization();
     test_configFileIO();
+    test_updateConfigText();
+    test_saveKeepsHandWrittenText();
+    test_unreadableValues();
+    test_userValuesFromAnotherThread();
+    test_changedOptionNamesFromAnotherThread();
     test_configParsing();
     test_configScalarToVectorPromotion();
     

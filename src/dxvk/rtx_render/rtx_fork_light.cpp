@@ -106,10 +106,9 @@ namespace fork_hooks {
 
   // Called at the top of LightManager::prepareSceneData, before linearization. Drains the deferred
   // queues in order:
-  //   1. Erase: clears replacement links, then removes the handle from all external maps.
-  //   2. Update/create: erase-then-emplace (safe for union-type changes), stamping frameLastTouched.
-  //   3. Activate: moves pending-active handles into the active set or the active dome slot.
-  //   4. Auto-instance: re-activates all persistent lights (idempotent per frame).
+  //   1. Erase: clears replacement links, then removes the analytical light. Dome lights are removed right away.
+  //   2. Activate: moves pending-active handles into the active set or the active dome slot.
+  //   3. Auto-instance: re-activates all persistent lights (idempotent per frame).
   void flushPendingLightMutations(LightManager& mgr) {
     // Erase first
     for (auto h : mgr.m_pendingExternalLightErases) {
@@ -121,30 +120,10 @@ namespace fork_hooks {
           &it->second, PrimInstance::Type::Light);
         mgr.m_externalLights.erase(it);
       }
-      mgr.m_externalDomeLights.erase(h);
       mgr.m_externalActiveLightList.erase(h);
       mgr.forgetExternalLight(h);
-      if (mgr.m_externalActiveDomeLight == h) {
-        mgr.m_externalActiveDomeLight = nullptr;
-      }
     }
     mgr.m_pendingExternalLightErases.clear();
-
-    // Apply updates/creates; erase then emplace to safely handle union types
-    for (auto& upd : mgr.m_pendingExternalLightUpdates) {
-      auto it = mgr.m_externalLights.find(upd.first);
-      if (it != mgr.m_externalLights.end()) {
-        // Clear replacement links on the old light before replacing
-        it->second.getPrimInstanceOwner().setReplacementInstance(
-          nullptr, ReplacementInstance::kInvalidReplacementIndex,
-          &it->second, PrimInstance::Type::Light);
-        mgr.m_externalLights.erase(it);
-      }
-      auto [it_new, success] = mgr.m_externalLights.emplace(upd.first, upd.second);
-      it_new->second.setFrameLastTouched(mgr.device()->getCurrentFrameId());
-      mgr.markExternalLightChanged(upd.first);
-    }
-    mgr.m_pendingExternalLightUpdates.clear();
 
     // Apply active instances registration
     for (auto h : mgr.m_pendingExternalActiveLights) {
@@ -231,7 +210,7 @@ namespace fork_hooks {
   // Called from removeExternalLight. Queues the handle for erase in the next flushPendingLightMutations,
   // so no iterator is invalidated mid-frame.
   void disableExternalLightQueue(LightManager& mgr, remixapi_LightHandle handle) {
-    mgr.m_pendingExternalLightErases.push_back(handle);
+    mgr.m_pendingExternalLightErases.insert(handle);
   }
 
   // Called from LightManager::registerPersistentExternalLight.
