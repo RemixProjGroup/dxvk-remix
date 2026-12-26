@@ -23,6 +23,9 @@
 
 #include "rtx_options.h"
 
+#include <chrono>
+#include <deque>
+
 namespace dxvk {
   bool fillHashVector(const std::vector<std::string>& rawInput, std::vector<XXH64_hash_t>& hashVectorOutput) {
     bool areAllValid = true;
@@ -713,7 +716,7 @@ namespace dxvk {
       return LayerWriteResult::Blocked;
     }
 
-    std::lock_guard<std::mutex> lock(getUpdateMutex());
+    std::lock_guard<RtxOptionMutex> lock(getUpdateMutex());
     clampValue(value);
 
     auto it = m_optionLayerValueQueue.find(layer->getLayerKey());
@@ -750,7 +753,7 @@ namespace dxvk {
     if (layer == nullptr) {
       return false;
     }
-    std::lock_guard<std::mutex> lock(getUpdateMutex());
+    std::lock_guard<RtxOptionMutex> lock(getUpdateMutex());
     auto it = m_optionLayerValueQueue.find(layer->getLayerKey());
     if (it == m_optionLayerValueQueue.end() || !isEqual(it->second.value, expected) ||
         it->second.blendStrength != expectedStrength) {
@@ -765,7 +768,7 @@ namespace dxvk {
   void RtxOptionImpl::forEachLayerValue(std::function<bool(const RtxOptionLayer*, const GenericValue&)> callback,
                                          std::optional<XXH64_hash_t> hash,
                                          bool includeInactiveLayers) const {
-    std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+    std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
     
     const bool isFloatType = (m_type == OptionType::Float || m_type == OptionType::Vector2 ||
                               m_type == OptionType::Vector3 || m_type == OptionType::Vector4);
@@ -911,7 +914,7 @@ namespace dxvk {
   }
 
   bool RtxOptionImpl::migrateValuesTo(RtxOptionImpl* destOption, std::function<bool(const GenericValue& src, GenericValue& dest, bool destHasExistingValue)> transform) {
-    std::lock_guard<std::mutex> lock(getUpdateMutex());
+    std::lock_guard<RtxOptionMutex> lock(getUpdateMutex());
 
     bool migrated = false;
 
@@ -1139,6 +1142,38 @@ namespace dxvk {
     }
   }
 
+  namespace {
+    struct ReplacedValue {
+      GenericValue value;
+      OptionType type;
+      std::chrono::steady_clock::time_point time;
+    };
+    // Guarded by RtxOptionImpl::getUpdateMutex(). Oldest first. Never destroyed, as options outlive static destructors.
+    std::deque<ReplacedValue>& replacedValues() {
+      static auto* values = new std::deque<ReplacedValue>();
+      return *values;
+    }
+  }
+
+  void RtxOptionImpl::publishValue(const GenericValue& value) {
+    GenericValue fresh = createGenericValue(m_type);
+    copyValue(value, fresh);
+    GenericValue old;
+    old.pointer = reinterpret_cast<std::atomic<void*>&>(m_resolvedValue.pointer).exchange(fresh.pointer, std::memory_order_acq_rel);
+    replacedValues().push_back({ old, m_type, std::chrono::steady_clock::now() });
+  }
+
+  void RtxOptionImpl::releaseReplacedValues() {
+    // A reader holds a value for one draw call or one frame. Ten seconds also covers a frame that compiles shaders.
+    constexpr std::chrono::seconds kKeep { 10 };
+    std::deque<ReplacedValue>& values = replacedValues();
+    const auto now = std::chrono::steady_clock::now();
+    while (!values.empty() && now - values.front().time > kKeep) {
+      releaseGenericValue(values.front().value, values.front().type);
+      values.pop_front();
+    }
+  }
+
   void RtxOptionImpl::addWeightedValue(const GenericValue& source, const float weight, GenericValue& target) {
     switch (m_type) {
     case OptionType::Float:
@@ -1242,10 +1277,17 @@ namespace dxvk {
     const bool valueHasChanged = !isEqual(optionValue.data, value);
     if (valueHasChanged) {
       // Copy to m_resolvedValue
-      copyValue(optionValue.data, value);
+      if (&value == &m_resolvedValue && isPublishedType(m_type)) {
+        publishValue(optionValue.data);
+      } else {
+        copyValue(optionValue.data, value);
+      }
       if (&value == &m_resolvedValue) {
         // rtx.textureCategoryCache: derived caches rebuild on the next lookup.
         g_rtxOptionResolveGeneration.fetch_add(1, std::memory_order_release);
+        if ((getFlags() & RtxOptionFlags::SkyOnly) == 0) {
+          g_rtxSceneOptionResolveGeneration.fetch_add(1, std::memory_order_release);
+        }
       }
     }
     return valueHasChanged;

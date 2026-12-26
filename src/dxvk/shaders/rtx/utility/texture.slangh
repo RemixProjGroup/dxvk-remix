@@ -38,3 +38,10 @@ vec4 textureRead(uint16_t textureIndex, uint16_t samplerIndex, SurfaceInteractio
     surfaceInteraction.textureGradientY * gradBias
   );
 }
+
+// Reads a texture at given coordinates with given gradients, for reads that do not use the surface's own coordinates.
+vec4 textureRead(uint16_t textureIndex, uint16_t samplerIndex, vec2 coordinates, vec2 gradientX, vec2 gradientY)
+{
+  return textures[nonuniformEXT(uint(textureIndex))].SampleGrad(samplers[nonuniformEXT(uint(samplerIndex))],
+    coordinates, gradientX, gradientY);
+}

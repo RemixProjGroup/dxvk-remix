@@ -46,6 +46,10 @@ namespace dxvk {
       const AxisAlignedBoundingBox* geometryBounds = nullptr;  // object space, or null / invalid
       const AxisAlignedBoundingBox* lightBounds = nullptr;     // object space, or null / invalid
       const Matrix4* objectToWorld = nullptr;
+      // Where the vertex shader puts geometryBounds in that space. Null when objectToWorld alone places them.
+      const Matrix4* vertexPlacement = nullptr;
+      // The vertex shader draws the mesh at several places, as with bones or a batch, so geometryBounds is at none of them.
+      bool severalPlaces = false;
     };
 
     // Per-collection inputs, read once.
@@ -108,9 +112,11 @@ namespace dxvk {
 
         // Skinned and player model objects are always collected when stale (anti-culling them freezes poses), as are
         // objects tagged IgnoreAntiCulling and objects that were moving when last seen (they would freeze mid-motion).
+        // The bones of a mesh posed by its vertex shader count as several places.
         const CategoryFlags categories(object.categories);
         const bool exempt =
           object.skinned ||
+          object.severalPlaces ||
           categories.test(InstanceCategories::ThirdPersonPlayerModel) ||
           categories.test(InstanceCategories::IgnoreAntiCulling) ||
           object.wasMovingWhenLastSeen;
@@ -120,9 +126,13 @@ namespace dxvk {
 
         // Object anti-culling: keep objects outside the camera frustum (the game's own culling may differ from ours);
         // an object clearly in view that the game stopped drawing had a reason (destruction, LOD swap).
-        if (frame.objectAntiCulling && hasMeshes &&
-            !frame.inFrustum(*object.geometryBounds, *object.objectToWorld)) {
-          return true;
+        if (frame.objectAntiCulling && hasMeshes) {
+          const Matrix4 boundsToWorld = object.vertexPlacement != nullptr
+            ? *object.objectToWorld * *object.vertexPlacement
+            : *object.objectToWorld;
+          if (!frame.inFrustum(*object.geometryBounds, boundsToWorld)) {
+            return true;
+          }
         }
 
         // Light anti-culling for mesh replacement lights: outside the frustum, within the extended lifetime.

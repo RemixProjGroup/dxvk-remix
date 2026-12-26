@@ -145,6 +145,7 @@ namespace dxvk {
     const Clock::time_point now = Clock::now();
 
     Logger::setWriteAllRepeats(writeAllRepeats() || RtxPerfLog::detailedLogging());
+    Logger::setMaxSizeMB(maxSizeMB());
 
     if (!s.started) {
       s.started = true;
@@ -231,7 +232,7 @@ namespace dxvk {
 
     // The game sets the request in the user layer and the menu sets it in the derived layer, so both are cleared.
     {
-      std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+      std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
       screenshotRequestObject().disableLayerValue(RtxOptionLayer::getUserLayer());
       screenshotRequestObject().disableLayerValue(RtxOptionLayer::getDerivedLayer());
     }

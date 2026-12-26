@@ -9,6 +9,12 @@
 #include <chrono>
 #include <cstdint>
 
+#if defined(_MSC_VER)
+#include <intrin.h>
+#else
+#include <x86intrin.h>
+#endif
+
 namespace dxvk::perf {
 
   // Mirrors rtx.profile.detailedLogging (set by RtxPerfLog every frame).
@@ -24,6 +30,12 @@ namespace dxvk::perf {
   inline uint64_t nowNs() {
     return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
       std::chrono::steady_clock::now().time_since_epoch()).count());
+  }
+
+  // The processor's time stamp counter, for steps timed thousands of times a frame. nowNs goes through the system's
+  // clock functions and costs several times as much. WorkSnapshot turns its ticks into time.
+  inline uint64_t timeStamp() {
+    return __rdtsc();
   }
 
   inline void atomicMax(std::atomic<uint64_t>& a, uint64_t v) {
@@ -92,6 +104,22 @@ namespace dxvk::perf {
     D3D9VertexCapture,  // prepareVertexCapture
     D3D9Commit,         // CommitGeometryToRT (queue push + EmitCs)
     D3D9PreKey,         // Pre-key + early change test (nested in D3D9PrepareRT)
+    D3D9WorldSpace,     // resolveWorldSpaceCapture (nested in D3D9Textures)
+    D3D9TextureState,   // processTextures (nested in D3D9Textures)
+    D3D9CaptureReuse,   // decideCaptureReuse (nested in D3D9HashSchedule)
+    D3D9ReuseCheck,     // a kept capture's self-check over all its vertices (nested in D3D9CaptureReuse)
+    D3D9HashSubmit,     // computeHash on the D3D9 thread (nested in D3D9HashSchedule)
+    D3D9CaptureInputs,  // capture inputs key and slot bookkeeping after the hashes (nested in D3D9PrepareRT)
+    D3D9ReuseSnapshot,  // a capture's snapshot of its inputs and its slot (nested in D3D9CaptureReuse)
+    D3D9ReuseTest,      // the sampled run of a kept capture's vertex shader (nested in D3D9CaptureReuse)
+    D3D9RelativeFit,    // resolveRelativeClip, the camera-relative fit of a clip matrix (nested in D3D9WorldSpace)
+    D3D9EyeRegisters,   // ShaderEyeRegisters::stabilize, world values of camera-relative registers (nested in D3D9RelativeFit)
+    D3D9HashKey,        // geometry hash memoization key and capture streams key (nested in D3D9HashSchedule)
+    D3D9Bounds,         // bounding box and skinning scheduling (nested in D3D9HashSchedule)
+    D3D9NormalMaps,     // followNormalMapDirection: measured or looked up direction of the normal map (nested in D3D9HashSchedule)
+    D3D9MaterialHash,   // the material's cached hash (nested in D3D9HashSchedule)
+    D3D9TableCopies,    // replaceTableCopies, the models of copies placed from a table (nested in D3D9PrepareRT)
+    D3D9MeshPlace,      // findDrawnMeshPlace and replaceInstances, the places of replaced meshes (nested in D3D9PrepareRT)
     Count
   };
 
@@ -101,7 +129,10 @@ namespace dxvk::perf {
     "DrawLightInstance", "CreateRetained", "UpdateRetained", "UpdateRetainedBatch", "DestroyRetained",
     "DrawRetained", "SetupCamera", "SetConfigVariable", "Present", "RenderD3D11", "ConfigLayer", "UpdateMaterial", "UpdateTexture",
     "D3D9Draw", "D3D9PrepareRT", "D3D9Index", "D3D9Textures", "D3D9Vertices", "D3D9HashSchedule",
-    "D3D9VertexCapture", "D3D9Commit", "D3D9PreKey"
+    "D3D9VertexCapture", "D3D9Commit", "D3D9PreKey", "D3D9WorldSpace", "D3D9TextureState", "D3D9CaptureReuse",
+    "D3D9ReuseCheck", "D3D9HashSubmit", "D3D9CaptureInputs", "D3D9ReuseSnapshot", "D3D9ReuseTest", "D3D9RelativeFit",
+    "D3D9EyeRegisters", "D3D9HashKey", "D3D9Bounds", "D3D9NormalMaps", "D3D9MaterialHash", "D3D9TableCopies",
+    "D3D9MeshPlace"
   };
 
   struct ApiStat {
@@ -198,5 +229,155 @@ namespace dxvk::perf {
   // D3D9 thread CPU time (GetThreadTimes deltas taken at D3D9Rtx::EndFrame) and the frames they cover.
   inline std::atomic<uint64_t> g_d3d9ThreadCpuNs { 0 };
   inline std::atomic<uint64_t> g_d3d9ThreadFrames { 0 };
+
+  // CPU time of the scene update of changed draws, always on (two timeStamp reads per timed step), for the always-on [Perf]
+  // line and, with rtx.profile.detailedLogging, [PerfCpu] and [Spike]. Some steps run inside others (see kWorkNames);
+  // a nested step's time is also part of the step around it.
+  enum class Work : uint32_t {
+    Commit,           // CS thread: one D3D9 frontend commit of a ray traced draw (any mode)
+    Handover,         // CS thread: a changed draw described and built again (in Commit)
+    HandoverPrepare,  // CS thread: its draw state finalized, hashes and bounds waited for (in Handover)
+    CreateMesh,       // CS thread: the scene's copy of the draw's geometry (in Handover)
+    BuildNow,         // CS thread: the scene entry built from the description (in Handover)
+    GeometryBuild,    // CS thread: geometry built or rebuilt for a new topology (in BuildNow)
+    GeometryRefit,    // CS thread: geometry updated in place for a refit (in BuildNow)
+    NormalsSkinning,  // CS thread: smooth normal and skinning work recorded after a build or update (in the two above)
+    CaptureReplay,    // CS thread: a world-space capture replay recorded
+    CaptureBuffer,    // D3D9 thread: a vertex capture buffer created
+    LockWaitManaged,  // D3D9 thread: a lock of a buffer with system memory of its own that may have to wait
+    LockWaitDirect,   // D3D9 thread: the same for a buffer whose GPU memory the game writes directly
+    GroundBake,       // CS thread: a terrain or ground draw baked into the cascades
+    Count
+  };
+
+  inline constexpr const char* kWorkNames[uint32_t(Work::Count)] = {
+    "commit", "handover", "handover.prepare", "handover.createMesh", "handover.buildNow", "buildNow.geometryBuild",
+    "buildNow.geometryRefit", "geometry.normalsSkinning", "captureReplay", "captureBuffer", "lockWait.managed",
+    "lockWait.direct", "groundBake"
+  };
+
+  struct WorkStat {
+    std::atomic<uint64_t> calls { 0 };
+    std::atomic<uint64_t> ticks { 0 }; // timeStamp
+  };
+  inline WorkStat g_work[uint32_t(Work::Count)];
+
+  // The kinds the GPU work of a frame before injectRTX is split into, with rtx.profile.detailedLogging
+  // (RtxContext::setGpuWork). Each sampled frame stamps a GPU timestamp where the kind changes, so the kinds add up
+  // to the BeforeInject stage. Without rtx.profile.serializeGpuStageTimestamps work that overlaps a change is charged
+  // to the kind that finishes it.
+  enum class GpuWork : uint8_t {
+    Other,            // not tagged: clears, copies, texture and buffer uploads, render state
+    RasterOffscreen,  // the game's own draws into render targets of another size than the back buffer
+    RasterScreen,     // the game's own draws into back-buffer-sized targets before injectRTX
+    SceneUpdate,      // a ray traced draw handed to the scene: its mesh copy and buffer uploads
+    CaptureReplay,    // world-space capture replays
+    BlasBuild,        // geometry built for changed draws before injectRTX
+    BlasRefit,        // geometry refit for changed draws before injectRTX
+    NormalsSkinning,  // smooth normals and skinning of changed draws
+    GroundBake,       // ground and terrain draws baked into the cascades
+    MaterialProbe,    // material probe renders and reductions
+    WaitForCpu,       // between two command lists of the frame: the GPU waits for the next one
+    ListInit,         // the start of a command list: barriers, query resets
+    InitFill,         // the start of a command list: new buffers filled
+    InitCopy,         // the start of a command list: small buffers replaced by a copy
+    InitUpdate,       // the start of a command list: small buffers replaced by data in the command list
+    Present,          // between the two command lists around the present: the wait for a swap chain image, the copy and the menu
+    Untracked,        // after the per-frame limit of changes: everything else
+    Count
+  };
+
+  inline constexpr const char* kGpuWorkLabels[uint32_t(GpuWork::Count)] = {
+    "BeforeInject.Other", "BeforeInject.RasterOffscreen", "BeforeInject.RasterScreen", "BeforeInject.SceneUpdate",
+    "BeforeInject.CaptureReplay", "BeforeInject.BlasBuild", "BeforeInject.BlasRefit", "BeforeInject.NormalsSkinning",
+    "BeforeInject.GroundBake", "BeforeInject.MaterialProbe", "BeforeInject.WaitForCpu", "BeforeInject.ListInit",
+    "BeforeInject.InitFill", "BeforeInject.InitCopy", "BeforeInject.InitUpdate", "BeforeInject.Present", "BeforeInject.Untracked"
+  };
+
+  // The init commands of one kind in a sampled frame.
+  struct InitWorkCount {
+    uint32_t calls = 0;
+    uint64_t bytes = 0;
+  };
+
+  // The GPU work kind of a timed CPU step, or Count for steps that leave the kind as it is.
+  constexpr GpuWork gpuWorkOf(Work work) {
+    switch (work) {
+    case Work::Commit:
+    case Work::Handover:
+    case Work::HandoverPrepare:
+    case Work::CreateMesh:
+    case Work::BuildNow:        return GpuWork::SceneUpdate;
+    case Work::GeometryBuild:   return GpuWork::BlasBuild;
+    case Work::GeometryRefit:   return GpuWork::BlasRefit;
+    case Work::NormalsSkinning: return GpuWork::NormalsSkinning;
+    case Work::CaptureReplay:   return GpuWork::CaptureReplay;
+    case Work::GroundBake:      return GpuWork::GroundBake;
+    default:                    return GpuWork::Count;
+    }
+  }
+
+  // Told about every WorkScope of the thread it is installed on. RtxContext installs one on the thread that records
+  // its GPU commands, to split the GPU work before injectRTX by the CPU step that recorded it.
+  class GpuWorkSink {
+  public:
+    virtual void enterWork(Work work) = 0;
+    virtual void leaveWork(Work work) = 0;
+  protected:
+    ~GpuWorkSink() = default;
+  };
+  inline thread_local GpuWorkSink* t_gpuWorkSink = nullptr;
+
+  class WorkScope {
+  public:
+    explicit WorkScope(Work work) : m_work(work), m_start(timeStamp()) {
+      if (GpuWorkSink* sink = t_gpuWorkSink) {
+        sink->enterWork(work);
+      }
+    }
+    ~WorkScope() {
+      if (GpuWorkSink* sink = t_gpuWorkSink) {
+        sink->leaveWork(m_work);
+      }
+      WorkStat& s = g_work[uint32_t(m_work)];
+      s.calls.fetch_add(1, std::memory_order_relaxed);
+      // The counters of two processors can differ slightly, so a thread that moved between them could read an earlier value.
+      const uint64_t end = timeStamp();
+      s.ticks.fetch_add(end > m_start ? end - m_start : 0, std::memory_order_relaxed);
+    }
+    WorkScope(const WorkScope&) = delete;
+    WorkScope& operator=(const WorkScope&) = delete;
+  private:
+    Work m_work;
+    uint64_t m_start;
+  };
+
+  // The work counters at one point, to take per-frame or per-window differences.
+  struct WorkSnapshot {
+    uint64_t calls[uint32_t(Work::Count)] = {};
+    uint64_t ticks[uint32_t(Work::Count)] = {};
+    // When it was taken, on both clocks. Two snapshots give the length of a tick.
+    uint64_t takenTicks = 0;
+    uint64_t takenNs = 0;
+    static WorkSnapshot take() {
+      WorkSnapshot s;
+      for (uint32_t i = 0; i < uint32_t(Work::Count); ++i) {
+        s.calls[i] = g_work[i].calls.load(std::memory_order_relaxed);
+        s.ticks[i] = g_work[i].ticks.load(std::memory_order_relaxed);
+      }
+      s.takenTicks = timeStamp();
+      s.takenNs = nowNs();
+      return s;
+    }
+    // The time spent in a step since an earlier snapshot, in milliseconds.
+    double msSince(const WorkSnapshot& earlier, Work work) const {
+      const uint32_t i = uint32_t(work);
+      if (takenTicks <= earlier.takenTicks || takenNs <= earlier.takenNs || ticks[i] <= earlier.ticks[i]) {
+        return 0.0;
+      }
+      const double msPerTick = double(takenNs - earlier.takenNs) / 1e6 / double(takenTicks - earlier.takenTicks);
+      return double(ticks[i] - earlier.ticks[i]) * msPerTick;
+    }
+  };
 
 }

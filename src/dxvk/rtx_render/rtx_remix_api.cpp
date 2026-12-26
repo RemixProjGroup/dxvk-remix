@@ -3278,14 +3278,14 @@ namespace {
   // CS thread. Takes the option update mutex, because adding or removing a layer writes the options' layer queues and
   // the dirty-option map that remixapi_SetConfigVariable writes from other threads.
   void applyHostConfigBlend(const std::string& path, uint32_t priority, const dxvk::RtxOptionLayerHostBlend& blend) {
-    std::lock_guard<std::mutex> optionLock(dxvk::RtxOptionImpl::getUpdateMutex());
+    std::lock_guard<dxvk::RtxOptionMutex> optionLock(dxvk::RtxOptionImpl::getUpdateMutex());
     if (dxvk::RtxOptionLayer* layer = dxvk::RtxOptionManager::getLayer({ priority, path })) {
       layer->setHostBlend(blend);
     }
   }
 
   void releaseHostConfigLayer(const std::string& path, uint32_t priority, const std::optional<dxvk::RtxOptionLayerHostBlend>& remaining) {
-    std::lock_guard<std::mutex> optionLock(dxvk::RtxOptionImpl::getUpdateMutex());
+    std::lock_guard<dxvk::RtxOptionMutex> optionLock(dxvk::RtxOptionImpl::getUpdateMutex());
     dxvk::RtxOptionLayer* layer = dxvk::RtxOptionManager::getLayer({ priority, path });
     if (layer == nullptr) {
       return;
@@ -5317,7 +5317,7 @@ extern "C"
     s_hostConfigLayers.emplace(handle, HostConfigLayer { path, priority, { strength, threshold }, inMemory, std::move(values) });
     remixDevice->EmitCs([cPath = path, cPriority = priority, cConfig = std::move(config), cInMemory = inMemory,
                          cBlend = *combinedHostBlend(path, priority), cStrength = strength, cThreshold = threshold](dxvk::DxvkContext*) {
-      std::lock_guard<std::mutex> optionLock(dxvk::RtxOptionImpl::getUpdateMutex());
+      std::lock_guard<dxvk::RtxOptionMutex> optionLock(dxvk::RtxOptionImpl::getUpdateMutex());
       // An empty file path makes the layer one that no save reaches.
       const std::string filePath = cInMemory ? std::string() : cPath;
       if (dxvk::RtxOptionLayer* layer = dxvk::RtxOptionManager::acquireLayer(filePath, { cPriority, cPath }, cStrength, cThreshold, false, &cConfig)) {
@@ -5413,7 +5413,7 @@ extern "C"
     }
     std::string text;
     {
-      std::lock_guard<std::mutex> optionLock(dxvk::RtxOptionImpl::getUpdateMutex());
+      std::lock_guard<dxvk::RtxOptionMutex> optionLock(dxvk::RtxOptionImpl::getUpdateMutex());
       text = option->getResolvedValueAsString();
     }
     const uint32_t needed = uint32_t(text.size()) + 1;

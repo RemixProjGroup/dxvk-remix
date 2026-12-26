@@ -167,7 +167,7 @@ namespace dxvk {
     constexpr uint32_t kDirKeyRequired = kDirKeyNotValidating;
     constexpr uint32_t kDirKeyCore = kDirKeyRequired | kDirKeyCoreTable | kDirKeyNoDebugView;
     constexpr uint32_t kDirRemovesLean =
-      RtFrameFeatures::kSceneSssTlas | RtFrameFeatures::kSceneTranslucentDynamic | RtFrameFeatures::kSceneThinOpaque;
+      RtFrameFeatures::kSceneSssTlas | RtFrameFeatures::kSceneTranslucentDynamic | RtFrameFeatures::kSceneThinOpaqueShadows;
     // VISIBILITY_CORE_MATERIAL: no POM code, no eye override, and the legacy record's ray portal / raytraced-render-target
     // materials are not decoded.
     constexpr uint32_t kDirRemovesCoreExclusions = RtFrameFeatures::kScenePom | RtFrameFeatures::kSceneEye |
@@ -186,7 +186,7 @@ namespace dxvk {
       { "LeanLegacy", kDirKeyCore | kDirKeyLegacyTable | kDirKeyTranslucentShadows, kDirKeyCore | kDirKeyLegacyTable,
         kDirRemovesLean | kDirRemovesCoreExclusions, (int32_t) DirectSlimLevel::LeanLegacy },
       // INTEGRATE_DIRECT_SSS_PROFILE=0 + INTEGRATE_DIRECT_LEAN_VISIBILITY=1: no diffusion-profile instance, no translucent
-      // or thin-opaque shadow-ray hit.
+      // shadow-ray hit, and thin-opaque hits only where they are cutouts.
       { "Lean", kDirKeyRequired | kDirKeyTranslucentShadows, kDirKeyRequired, kDirRemovesLean, (int32_t) DirectSlimLevel::Lean },
       // INTEGRATE_DIRECT_SSS_PROFILE=0: every diffusion-profile instance is in the SSS TLAS.
       { "NoSss", kDirKeyRequired, kDirKeyRequired, RtFrameFeatures::kSceneSssTlas, (int32_t) DirectSlimLevel::NoSss },
@@ -459,11 +459,10 @@ namespace dxvk {
     }
 
     // Translucent hits on the NEE ray: through OBJECT_MASK_TRANSLUCENT (the option) or a translucent view-model /
-    // player-model instance (dynamic mask bits). Thin-opaque hits: only while such a material exists (sticky) or is bound
-    // to a live instance (rtx.frameFeatures.liveMaterialCounts).
+    // player-model instance (dynamic mask bits). Thin-opaque hits: only while a material exists that is not thin-walled.
     const bool translucentHitPossible = features.hasMode(RtFrameFeatures::kModeDirectTranslucentShadows) ||
       features.has(RtFrameFeatures::kSceneTranslucentDynamic);
-    if (translucentHitPossible || features.has(RtFrameFeatures::kSceneThinOpaque)) {
+    if (translucentHitPossible || features.has(RtFrameFeatures::kSceneThinOpaqueShadows)) {
       return SlimLevel::NoSss;
     }
 
@@ -553,7 +552,7 @@ namespace dxvk {
     // 2^11 x 2^4 masks.
     const uint32_t sceneBits[] = {
       RtFrameFeatures::kSceneThinFilm, RtFrameFeatures::kScenePortalsActive, RtFrameFeatures::kScenePortalMaterial,
-      RtFrameFeatures::kSceneThinOpaque, RtFrameFeatures::kSceneSssTlas, RtFrameFeatures::kScenePom,
+      RtFrameFeatures::kSceneThinOpaqueShadows, RtFrameFeatures::kSceneSssTlas, RtFrameFeatures::kScenePom,
       RtFrameFeatures::kSceneTranslucentDynamic,
       RtFrameFeatures::kSceneRaytracedRenderTarget, RtFrameFeatures::kSceneLegacySurface, RtFrameFeatures::kSceneEye,
       RtFrameFeatures::kSceneTextureOps,

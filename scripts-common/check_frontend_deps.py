@@ -59,7 +59,8 @@ SCOPED_DOOR = {
     "src/dxvk/rtx_render/rtx_fork_api_recorder.h": (
         ["src/frontends/api/"], "the recording of the API's dxvk_ calls and of RenderD3D11"),
     "src/dxvk/dxvk_perf_counters.h": (
-        ["src/frontends/api/"], "the timing scopes of the API entry points"),
+        ["src/frontends/api/", "src/frontends/d3d9/"],
+        "the timing scopes of the API entry points and of the D3D9 frontend's commits and handovers"),
     "src/dxvk/rtx_render/rtx_color_grade.h": (
         ["src/frontends/api/"], "the color grading exports"),
 }

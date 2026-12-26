@@ -668,7 +668,7 @@ namespace dxvk {
                                   overrides.empty() ? std::string("no overrides") : overrides));
 
       try {
-        std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+        std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
 
         for (auto& [hash, option] : RtxOptionImpl::getGlobalOptionMap()) {
           option->disableLayerValue(m_layer);
@@ -762,7 +762,7 @@ namespace dxvk {
   }
 
   void RtxSettingsSweep::logResolvedOverrides() {
-    std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+    std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
 
     for (const auto& [name, value] : m_plan[m_stepIndex].overrides) {
       const RtxOptionImpl* option = RtxOptionImpl::getOptionByFullName(name);
@@ -905,7 +905,7 @@ namespace dxvk {
       return snapshot;
     }
 
-    std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+    std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
     RtxOptionManager::writeOptions(snapshot.config, layer, false);
     for (const auto& [hash, option] : RtxOptionImpl::getGlobalOptionMap()) {
       if (isSweepOption(*option)) {
@@ -925,7 +925,7 @@ namespace dxvk {
     }
 
     uint32_t changed = 0;
-    std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+    std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
 
     // Only values that differ are rewritten, so untouched values keep their exact bits.
     for (const auto& [hash, option] : RtxOptionImpl::getGlobalOptionMap()) {
@@ -959,7 +959,7 @@ namespace dxvk {
       return;
     }
     // Releasing the last reference removes the layer's values from every option, which needs the update lock.
-    std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+    std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
     RtxOptionManager::releaseLayer(m_layer);
     m_layer = nullptr;
   }

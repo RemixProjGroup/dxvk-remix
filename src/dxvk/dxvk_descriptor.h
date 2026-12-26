@@ -21,6 +21,8 @@
 */
 #pragma once
 
+#include <atomic>
+#include <unordered_map>
 #include <vector>
 
 #include "dxvk_include.h"
@@ -75,6 +77,8 @@ namespace dxvk {
     /**
      * \brief Allocates a descriptor set
      * 
+     * Takes a set of the same layout that was allocated
+     * before the last reset, or a new one from the driver.
      * \param [in] layout Descriptor set layout
      * \param [out] result The driver's result, when not null
      * \returns The descriptor set, or VK_NULL_HANDLE when the driver refused it
@@ -85,17 +89,54 @@ namespace dxvk {
     /**
      * \brief Resets descriptor set allocator
      * 
-     * Destroys all descriptor sets and
-     * resets the Vulkan descriptor pools.
+     * Makes all descriptor sets available again. The
+     * Vulkan descriptor pool is reset only when its
+     * sets no longer fit what is allocated from it.
      */
     void reset();
+
+    /**
+     * \brief Announces that a set layout goes away
+     *
+     * Called before a descriptor set layout is destroyed
+     * whose sets come from the pools of a context. A new
+     * layout can get the same handle, so no pool hands out
+     * a set it allocated before this call again. Layouts
+     * that live as long as the device need no call.
+     */
+    static void noteSetLayoutDestroyed() {
+      s_destroyedSetLayouts.fetch_add(1, std::memory_order_acq_rel);
+    }
     
   private:
+    // The sets of one layout. The first used ones were handed out since the last reset.
+    struct SetList {
+      std::vector<VkDescriptorSet> sets;
+      size_t used = 0;
+    };
+
+    inline static std::atomic<uint32_t> s_destroyedSetLayouts { 0 };
+
+    void dropSetsOfDestroyedLayouts();
+    void freeSets();
+
     // NV-DXVK start: use EXT_debug_utils
     Rc<vk::InstanceFn> m_vki;
     // NV-DXVK end
     Rc<vk::DeviceFn> m_vkd;
     VkDescriptorPool m_pool;
+
+    std::unordered_map<VkDescriptorSetLayout, SetList> m_setLists;
+    // The list of the last allocation, since passes allocate many sets of one layout in a row.
+    VkDescriptorSetLayout m_lastLayout = VK_NULL_HANDLE;
+    SetList* m_lastList = nullptr;
+    // s_destroyedSetLayouts when m_setLists was last known to match its layouts.
+    uint32_t m_layoutEpoch = s_destroyedSetLayouts.load(std::memory_order_acquire);
+    // The driver's pool holds sets that m_setLists dropped, so the next reset frees them.
+    bool m_droppedSets = false;
+    // The sets the driver's pool holds, and those handed out since the last reset.
+    size_t m_setsHeld = 0;
+    size_t m_setsUsed = 0;
     
   };
 

@@ -23,19 +23,28 @@
 // The sky provider variant composites NUMOS's clouds, aerial perspective and sky disks,
 // and writes the cloud motion vectors and the upscaler's bias mask.
 // The base variant leaves that code out, because it raises the register count of the whole pass.
+// The two hazes of rtx.atmosphere.hazeMode, Legacy and v3 (with Reference), have a variant each for the same reason.
 // The haze check variant adds the haze check debug views (applyHazeCheckViews), which evaluate the haze
 // several more times. Only those views use it, so the startup prewarm does not compile it.
 
 //!variant composite.comp
 //!>       COMPOSITE_SKY_PROVIDER=0
+//!>       COMPOSITE_HAZE_V3=0
 //!>       COMPOSITE_HAZE_CHECK_VIEWS=0
 
 //!variant composite_sky_provider.comp
 //!>       COMPOSITE_SKY_PROVIDER=1
+//!>       COMPOSITE_HAZE_V3=0
+//!>       COMPOSITE_HAZE_CHECK_VIEWS=0
+
+//!variant composite_sky_provider_haze_v3.comp
+//!>       COMPOSITE_SKY_PROVIDER=1
+//!>       COMPOSITE_HAZE_V3=1
 //!>       COMPOSITE_HAZE_CHECK_VIEWS=0
 
 //!variant composite_sky_provider_haze_check.comp
 //!>       COMPOSITE_SKY_PROVIDER=1
+//!>       COMPOSITE_HAZE_V3=1
 //!>       COMPOSITE_HAZE_CHECK_VIEWS=1
 
 //!end-variants
@@ -61,9 +70,11 @@
 #include "rtx/algorithm/accumulate.slangh"
 #include "rtx/pass/sparse_rendering/sparse_rendering.slangh"
 #include "rtx/pass/sparse_rendering/compact_active_pixels.slangh"
+#define NUMOS_HAZE_V3 COMPOSITE_HAZE_V3
 #include "numos/host/numos_host.slangh"
 
 static const bool kSkyProvider = COMPOSITE_SKY_PROVIDER != 0;
+static const bool kHazeV3 = COMPOSITE_HAZE_V3 != 0;
 
 float3 sampleDomeLightTexture(Sampler2D<float3> DomeLight, float3 worldDirection, float4x4 worldToDomeLightTransform)
 {
@@ -604,7 +615,7 @@ void applyVolumetricLighting(
       else
       {
         const vec4 fogColor = calculateFog(surface.hitT);
-        alphaBlendOutput = alphaBlendOutput * (1.0f - fogColor.a) + fogColor.rgb * fogColor.a;
+        alphaBlendOutput = blendFog(alphaBlendOutput, fogColor);
         alphaBlendOutput *= (1 - backgroundAlpha);
       }
 
@@ -682,6 +693,18 @@ struct HazeCheckInputs
 static HazeCheckInputs gHazeCheck = {};
 
 #if COMPOSITE_SKY_PROVIDER
+// The pixel's air as last evaluated, under rtx.atmosphere.hazeMode legacy. A layer's radiance and its sky layer
+// part lie behind the same air, so the second one takes this instead of walking every lamp near the ray again.
+struct EvaluatedAir
+{
+  bool valid;
+  bool primaryMiss;
+  float viewDistance;
+  NumosAirComposite air;
+};
+
+static EvaluatedAir gEvaluatedAir = {};
+
 // The haze debug views (DEBUG_VIEW_HAZE_*), written to the debug view so exposure and the tonemapper do not
 // touch them. Every view has a mid-grey patch (0.18) in its top left corner, as a check that the display
 // shows the written values unchanged. In NUMOS's pre-exposed scale, as the composite works.
@@ -752,13 +775,13 @@ void applyAerialPerspective(
   inout vec3 radianceOutput)
 {
 #if COMPOSITE_SKY_PROVIDER
-  if (cb.skyProviderActive == 0 || cb.skyCameraInMedium != 0)
+  if (cb.skyProviderActive == 0 || cb.skyCameraInMedium != 0 || (primaryMiss && cb.skyIsBackdrop))
   {
     return;
   }
   const float scale = cb.skyRadianceScale;
   radianceOutput *= scale;
-  if (skyArgs.apHazeMode != kHazeModeLegacy)
+#if COMPOSITE_HAZE_V3
   {
     const vec3 skyInput = radianceOutput;
     vec3 inScatter;
@@ -783,32 +806,41 @@ void applyAerialPerspective(
       gHazeCheck.cloudOverPixel = cloudOverPixel;
       gHazeCheck.skyInput = skyInput;
     }
-    radianceOutput /= scale;
-    return;
   }
-  numosApplyAerialPerspective(cb.camera, skyArgs, cb.skyHostSkyOverride != 0,
-    SkyApNearScatter, SkyApTileDepth, SkyApFarScatter, SkyApFarTransmittance, SkyApFroxelAux, SkyApLights, SkyApLightClusters,
-    SkyApSampler, pixelCoordinate, primaryMiss, viewDistance, volumeAttenuation, radianceThroughput,
-    cloudOverPixel, radianceOutput);
+#else
+  if (skyArgs.apFroxelSizeX != 0u && cb.skyHostSkyOverride == 0)
+  {
+    if (!gEvaluatedAir.valid || gEvaluatedAir.primaryMiss != primaryMiss || gEvaluatedAir.viewDistance != viewDistance)
+    {
+      gEvaluatedAir.air = numosEvaluateAir(cb.camera, skyArgs, SkyApNearScatter, SkyApTileDepth, SkyApFarScatter,
+        SkyApFarTransmittance, SkyApFroxelAux, SkyApLights, SkyApLightClusters, SkyApSampler, pixelCoordinate,
+        primaryMiss, viewDistance);
+      gEvaluatedAir.valid = true;
+      gEvaluatedAir.primaryMiss = primaryMiss;
+      gEvaluatedAir.viewDistance = viewDistance;
+    }
+    numosApplyEvaluatedAir(gEvaluatedAir.air, cb.camera, skyArgs, SkyApFroxelAux, SkyApSampler, pixelCoordinate,
+      primaryMiss, viewDistance, volumeAttenuation, radianceThroughput, cloudOverPixel, radianceOutput);
+  }
+#endif
   radianceOutput /= scale;
 #endif
 }
 
 // The layers that take an aerial perspective in compositeResult's haze job loop, in the order they run.
 // The main layer is the pixel's own surface or sky, or at a PSR pixel the air in front of the PSR surface.
-// The primary and secondary layers are a PSR pixel's replaced paths. A layer's job is the bit of its kind,
-// and its sky layer part's job the bit kHazeLayerCount higher.
+// The primary and secondary layers are a PSR pixel's replaced paths. Each kind has two bits:
+// its radiance's job, then its sky layer part's, which follows at once because it lies behind the same air
+// (gEvaluatedAir).
 static const uint kHazeLayerPrimary = 0u;
 static const uint kHazeLayerSecondary = 1u;
 static const uint kHazeLayerMain = 2u;
 static const uint kHazeLayerAlphaBlend = 3u;
-static const uint kHazeLayerCount = 4u;
 
 // Returns the job bits of a layer's aerial perspective, and of its sky layer part when trackSkyLayer is set.
 uint hazeJobBits(uint kind, bool trackSkyLayer)
 {
-  const uint bit = 1u << kind;
-  return trackSkyLayer ? bit | (bit << kHazeLayerCount) : bit;
+  return (trackSkyLayer ? 3u : 1u) << (2u * kind);
 }
 
 // The haze check views (DEBUG_VIEW_HAZE_GATE to DEBUG_VIEW_HAZE_FULL_IDENTITY) for the primary layer. Each check
@@ -889,7 +921,7 @@ PsrReflectedHaze psrReflectedHaze(vec3 surfacePosition, vec3 reflectedDirection,
                                   vec2 surfaceVisibility)
 {
   PsrReflectedHaze r = psrReflectedHazeNone();
-#if COMPOSITE_SKY_PROVIDER
+#if COMPOSITE_HAZE_V3
   r.inScatter = numosHazeSegment(skyArgs, surfacePosition, reflectedDirection, max(segmentLength, 0.0f), 2u,
                                  /*includeAir=*/ true, surfaceVisibility, r.transmittance)
               * weight / cb.skyRadianceScale;
@@ -906,7 +938,7 @@ void applySkyDisks(bool primaryMiss, bool performedPSR, vec3 directionWorld, vec
                    inout vec3 radianceOutput)
 {
 #if COMPOSITE_SKY_PROVIDER
-  if (cb.skyProviderActive == 0 || cb.skyHostSkyOverride != 0 || !primaryMiss || performedPSR)
+  if (cb.skyProviderActive == 0 || cb.skyHostSkyOverride != 0 || cb.skyIsBackdrop || !primaryMiss || performedPSR)
   {
     return;
   }
@@ -937,7 +969,7 @@ void applyCloudComposite(
 {
   cloudOverPixel = vec4(0.0f);
 #if COMPOSITE_SKY_PROVIDER
-  if (cb.skyProviderActive == 0 || cb.skyCloudsValid == 0)
+  if (cb.skyProviderActive == 0 || cb.skyCloudsValid == 0 || (primaryMiss && cb.skyIsBackdrop))
   {
     return;
   }
@@ -1057,7 +1089,7 @@ float applyFog(
   }
 
   // Blend fog over output
-  radianceOutput = lerp(radianceOutput, fogColor.rgb, fogColor.a);
+  radianceOutput = blendFog(radianceOutput, fogColor);
 
   return 1.0f - fogColor.a;
 }
@@ -1309,7 +1341,7 @@ vec4 compositeResult(
       secondaryWeight = secondaryHit ? saturate(secondaryAttenuation) : vec3(0.0f);
 
       // With both reflection and transmission the transmission is the primary path and the reflection the secondary.
-      const bool v3Reflection = skyArgs.apHazeMode != kHazeModeLegacy && cb.skyCameraInMedium == 0 &&
+      const bool v3Reflection = kHazeV3 && cb.skyCameraInMedium == 0 &&
                                 geometryFlags.performPSRR && dot(foreground.rgb, foreground.rgb) > 0.25f;
       const bool primaryReflected = v3Reflection && primaryHit && !geometryFlags.performPSTR;
       const bool secondaryReflected = v3Reflection && secondaryHit && geometryFlags.performPSTR;
@@ -1317,7 +1349,7 @@ vec4 compositeResult(
         const vec3 reflectedDirection = normalize(foreground.rgb);
         const vec3 surfacePosition = cameraGetWorldPosition(cb.camera) + primaryRayDirections.worldDirection * psrSurfaceDistance;
 
-#if COMPOSITE_SKY_PROVIDER
+#if COMPOSITE_HAZE_V3
         const vec2 surfaceVisibility = numosHazeSurfaceVisibility(cb.camera, skyArgs, SkyApFroxelAux, SkyApSampler,
                                                                   pixelCoordinate, psrSurfaceDistance);
 #else
@@ -1370,8 +1402,8 @@ vec4 compositeResult(
     hazeJobs &= hazeJobs - 1u;
 
     // One layer's aerial perspective.
-    const uint kind = job % kHazeLayerCount;
-    const bool layer = job >= kHazeLayerCount;
+    const uint kind = job >> 1u;
+    const bool layer = (job & 1u) != 0u;
 
     bool miss = false;
     float distance = mainDistance;
@@ -1462,6 +1494,58 @@ vec4 compositeResult(
   return vec4(radianceOutput * backgroundAlpha + alphaBlendOutput, 1.f);
 }
 
+// The number of frames for which a sky pixel drops its history after something see-through has moved off it.
+static const float kSkyHistoryClearFrames = 8.0f;
+
+// Returns true when a blended layer lies over the sky at this pixel.
+bool isSkyCovered(uint2 pixelCoordinate)
+{
+  if (any(r11g11b10ToColor(PrimaryAttenuation[pixelCoordinate]) < 1.0f))
+  {
+    return true;
+  }
+  if (cb.enableStochasticAlphaBlend)
+  {
+    const AlphaBlendSurface surface = AlphaBlendSurface.createFromPacked(AlphaBlendGBuffer[pixelCoordinate], cb.alphaBlendSurfacePackMult);
+    return surface.isValid() && surface.backgroundTransparency < 1.0f;
+  }
+  return false;
+}
+
+// Makes Ray Reconstruction drop the history of sky pixels that something see-through has just moved off.
+// A smooth sky gives it nothing to reject old colour by, so faint smoke or dust would stay visible for seconds.
+// The cover is 1 where a layer lies over the sky and fades out over kSkyHistoryClearFrames.
+// Taking the largest value around the pixel lets it grow outwards, which covers the reach of the upscaler's filter.
+void clearSkyHistoryBehindLayers(uint2 pixelCoordinate, bool primaryMiss)
+{
+  float cover = 0.0f;
+  if (primaryMiss)
+  {
+    if (isSkyCovered(pixelCoordinate))
+    {
+      cover = 1.0f;
+    }
+    else
+    {
+      const int2 previousPixel = int2(round(vec2(pixelCoordinate) + PrimaryScreenSpaceMotionVectorDLSSRR[pixelCoordinate]));
+      for (int y = -1; y <= 1; ++y)
+      {
+        for (int x = -1; x <= 1; ++x)
+        {
+          // Reads outside of the image return 0.
+          cover = max(cover, PreviousSkyCover[previousPixel + int2(x, y)]);
+        }
+      }
+      cover = max(cover - rcp(kSkyHistoryClearFrames), 0.0f);
+      if (cover > 0.0f)
+      {
+        PrimaryDisocclusionMask[pixelCoordinate] = cb.skyHistoryClearValue;
+      }
+    }
+  }
+  SkyCoverOutput[pixelCoordinate] = cover;
+}
+
 [shader("compute")]
 [numthreads(COMPOSITE_THREAD_GROUP_WIDTH, COMPOSITE_THREAD_GROUP_HEIGHT, 1)]
 void main(uint2 threadIndex : SV_DispatchThreadID, uint2 localIndex : SV_GroupThreadID)
@@ -1525,6 +1609,11 @@ void main(uint2 threadIndex : SV_DispatchThreadID, uint2 localIndex : SV_GroupTh
     const float layerShare = total > 0.0f ? saturate(calcBt709Luminance(max(skyLayer, vec3(0.0f))) / total) : 0.0f;
     const float unorderedEmissive = cb.skyBiasMaskKeepUnorderedEmissive != 0 ? BiasCurrentColorMask[pixelCoordinate] : 0.0f;
     BiasCurrentColorMask[pixelCoordinate] = max(unorderedEmissive, layerShare);
+  }
+
+  if (cb.skyHistoryClearValue > 0.0f)
+  {
+    clearSkyHistoryBehindLayers(pixelCoordinate, primaryMiss);
   }
 
   if (cb.enableDlssNrVolumetricControlMask)

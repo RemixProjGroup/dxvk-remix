@@ -37,6 +37,7 @@
 #include "rtx_render/rtx_nsight_capture.h"
 // NV-DXVK end
 #include "rtx_render/rtx_gpu_breadcrumbs.h"
+#include "rtx_render/rtx_perf_log.h"
 
 #include "NvLowLatencyVk.h"
 #include "GFSDK_Aftermath_GpuCrashDump.h"
@@ -82,8 +83,12 @@ namespace dxvk {
     ScopedCpuProfileZone();
     std::unique_lock<dxvk::mutex> lock(m_mutex);
 
-    m_finishCond.wait(lock, [this] {
-      return m_submitQueue.size() + m_finishQueue.size() <= MaxNumQueuedCommandBuffers;
+    // rtx.present.maxQueuedCommandLists: 0 keeps the built-in limit.
+    const uint32_t configured = RtxPerfLog::maxQueuedCommandLists();
+    const size_t maxQueued = configured == 0 ? size_t(MaxNumQueuedCommandBuffers)
+                                             : size_t(std::clamp<uint32_t>(configured, MaxNumQueuedCommandBuffers, 256u));
+    m_finishCond.wait(lock, [this, maxQueued] {
+      return m_submitQueue.size() + m_finishQueue.size() <= maxQueued;
     });
 
     DxvkSubmitEntry entry = { };

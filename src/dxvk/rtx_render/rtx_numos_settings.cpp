@@ -64,6 +64,7 @@ namespace dxvk {
       template <typename T>
       RtxOptionArgs<T> optionArgs(const numos::SettingInfo& info) {
         RtxOptionArgs<T> args;
+        args.flags |= RtxOptionFlags::SkyOnly;
         if (info.flags & numos::NUMOS_SETTING_NO_SAVE) {
           args.flags |= RtxOptionFlags::NoSave;
         }
@@ -288,7 +289,7 @@ namespace dxvk {
           RtxOptionImpl* option = c.entry->option();
           for (const RtxOptionLayer* layer : c.layers) {
             {
-              std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+              std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
               option->disableLayerValue(layer);
             }
             layer->onLayerValueChanged();

@@ -235,6 +235,13 @@ public:
   void trackGoboTextures();
 
   void addGameLight(frontend::FixedFunctionLight::Type type, const RtLight& light);
+  // Removes the kept game point lights at the given positions, whose light the game ended rather than stopped sending.
+  // Lights of a replacement are not changed.
+  void releaseGamePointLights(const std::vector<Vector3>& positions);
+  // How many of the positions hold a point light in the lights of the last prepareSceneData. Valid until a light is added.
+  uint32_t countTracedPointLights(const std::vector<Vector3>& positions) const;
+  // Counts the calls of prepareSceneData.
+  uint32_t getLightPrepSerial() const { return m_lightPrepSerial; }
   RtLight* addLight(const RtLight& light, const RtLightAntiCullingType antiCullingType);
   RtLight* addLight(const RtLight& light, const SceneDraw& drawCallState, const RtLightAntiCullingType antiCullingType);
 

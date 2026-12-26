@@ -32,7 +32,7 @@
 
 /* rtx.integrateIndirect.slimAssembly. Slim variants compile out POM, and are bound while the frame's POM mode is off
    or POM does not affect NEE-cache shadows. Lean variants also set INDIRECT_SLIM_LEAN_VISIBILITY, for frames where
-   the NEE ray cannot hit a translucent or thin-opaque surface. The host binds them only while the compiled-out
+   the NEE ray cannot hit a translucent surface and every thin-opaque surface is a cutout to it. The host binds them only while the compiled-out
    branches cannot run. */
 
 //!variant integrate_nee_plain_slim.comp

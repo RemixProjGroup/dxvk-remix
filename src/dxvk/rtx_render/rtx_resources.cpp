@@ -447,7 +447,7 @@ namespace dxvk {
     }
 
     const bool restirGIValidatesLighting = RtxOptions::useReSTIRGI() && DxvkReSTIRGIRayQuery::validateLightingChange();
-    return needsNrdDenoisingGuideResources() || restirGIValidatesLighting;
+    return (needsNrdDenoisingGuideResources() && DxvkRtxdiRayQuery::isDenoiserConfidenceRequested()) || restirGIValidatesLighting;
   }
 
   // Best-light sampling ranks lights by the current illuminance, so it needs the pair even without gradients.
@@ -840,7 +840,8 @@ namespace dxvk {
     const VkSamplerAddressMode addressModeW,
     const VkClearColorValue borderColor/* = VkClearColorValue()*/,
     const float mipBias/* = 0*/,
-    const bool useAnisotropy/* = false*/) {
+    const bool useAnisotropy/* = false*/,
+    const float lodMax/* = VK_LOD_CLAMP_NONE*/) {
     const VkPhysicalDeviceLimits& limits = m_device->properties().core.properties.limits;
     const float maxAniso = std::min(limits.maxSamplerAnisotropy, RtxOptions::maxAnisotropySamples());
 
@@ -851,7 +852,7 @@ namespace dxvk {
     samplerInfo.mipmapMode = mipFilter;
     samplerInfo.mipmapLodBias = mipBias;
     samplerInfo.mipmapLodMin = 0.0f;
-    samplerInfo.mipmapLodMax = VK_LOD_CLAMP_NONE;
+    samplerInfo.mipmapLodMax = lodMax;
     samplerInfo.useAnisotropy = useAnisotropy;
     samplerInfo.maxAnisotropy = maxAniso;
     samplerInfo.addressModeU = addressModeU;
@@ -966,6 +967,14 @@ namespace dxvk {
     return m_valueNoiseLutView;
   }
 
+  namespace {
+    // RtxContext::decodeSkyPictures writes the floating-point sky pictures from a compute shader. An sRGB format has no
+    // storage access, and its reads are linear already.
+    VkImageUsageFlags skyPictureUsage(VkFormat format) {
+      return VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (TextureUtils::isLDR(format) ? 0 : VK_IMAGE_USAGE_STORAGE_BIT);
+    }
+  }
+
   Resources::Resource Resources::getSkyMatte(Rc<DxvkContext> ctx, VkFormat format) {
     if (format == VK_FORMAT_UNDEFINED) {
       return m_skyMatte;
@@ -975,7 +984,7 @@ namespace dxvk {
         m_skyMatte.image->info().format != format) {
       m_skyMatte = createImageResource(ctx, "sky matte", m_targetExtent, format,
                                        1, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D,
-                                       VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+                                       VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT, skyPictureUsage(format));
     }
 
     assert(m_skyMatte.isValid());
@@ -996,7 +1005,7 @@ namespace dxvk {
 
       m_skyProbe = createImageResource(ctx, "sky probe", skyProbeExt, format,
                                        6, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_CUBE,
-                                       VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+                                       VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT, skyPictureUsage(format));
     }
 
     assert(m_skyProbe.isValid());

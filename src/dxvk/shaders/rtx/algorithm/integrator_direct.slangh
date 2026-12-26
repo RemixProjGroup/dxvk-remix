@@ -103,7 +103,7 @@ bool directIsDiffusionProfileSss(OpaqueSurfaceMaterialInteraction opaqueSurfaceM
 // thin-opaque subsurface handling from the NEE visibility ray. Those two modes make the alpha test build normals and
 // tangents for every candidate hit, which costs registers.
 // The host binds them only when rtx.enableDirectTranslucentShadows is off, which keeps translucent instances out of the
-// ray mask, and no thin-opaque material was ever created, so neither branch could run.
+// ray mask, and every thin-opaque material is thin-walled, so that shadow rays take it as a cutout in both forms.
 #ifndef INTEGRATE_DIRECT_LEAN_VISIBILITY
 #define INTEGRATE_DIRECT_LEAN_VISIBILITY 0
 #endif
@@ -113,15 +113,6 @@ bool directIsDiffusionProfileSss(OpaqueSurfaceMaterialInteraction opaqueSurfaceM
 #else
 #define DIRECT_NEE_VISIBILITY_MODE visibilityModeEnablePom | visibilityModeAccurateHitDistance | visibilityModeAccurateHitDistanceOptional | visibilityModeEnableTranslucentMaterials | visibilityModeEnableSubsurfaceMaterials
 #endif
-
-bool directIsThinOpaqueSubsurface(OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction)
-{
-#if INTEGRATE_DIRECT_LEAN_VISIBILITY
-  return false;
-#else
-  return isThinOpaqueSubsurfaceMaterial(opaqueSurfaceMaterialInteraction);
-#endif
-}
 
 void evalNEEPrimary(
   vec3 throughput,
@@ -151,7 +142,7 @@ void evalNEEPrimary(
   rayMask |= (cb.enableDirectTranslucentShadows) ? OBJECT_MASK_TRANSLUCENT : 0;
   rayMask |= (cb.enableDirectAlphaBlendShadows) ? OBJECT_MASK_ALPHA_BLEND : 0;
 
-  const bool isThinOpaqueSubsurface = directIsThinOpaqueSubsurface(opaqueSurfaceMaterialInteraction);
+  const bool isThinOpaqueSubsurface = isThinOpaqueSubsurfaceMaterial(opaqueSurfaceMaterialInteraction);
   const bool isDiffusionProfileSss = directIsDiffusionProfileSss(opaqueSurfaceMaterialInteraction);
 
   // We can encounter a POM surface during resolving (as it's a shared function) but if direct lighting for POM
@@ -348,7 +339,7 @@ void evalDedicatedSunPrimary(
   rayMask |= (cb.enableDirectTranslucentShadows) ? OBJECT_MASK_TRANSLUCENT : 0;
   rayMask |= (cb.enableDirectAlphaBlendShadows) ? OBJECT_MASK_ALPHA_BLEND : 0;
 
-  const bool isThinOpaqueSubsurface = directIsThinOpaqueSubsurface(opaqueSurfaceMaterialInteraction);
+  const bool isThinOpaqueSubsurface = isThinOpaqueSubsurfaceMaterial(opaqueSurfaceMaterialInteraction);
   const bool isDiffusionProfileSss = directIsDiffusionProfileSss(opaqueSurfaceMaterialInteraction);
   const bool pomOpaqueSurfaceEncountered = geometryFlags.pomOpaqueSurfaceEncountered && cb.pomEnableDirectLighting;
   const uint sharedSurfaceIndex = (pomOpaqueSurfaceEncountered || isDiffusionProfileSss) ? uint(SharedSurfaceIndex[pixelCoordinate]) : SURFACE_INDEX_INVALID;
@@ -429,7 +420,7 @@ bool sampleDedicatedSunPrimary(
   LightSample sunSample;
   float sunInvPmf;
   if (!lightBvhSampleDistant(randomState, primarySurfaceInteraction,
-                             directIsThinOpaqueSubsurface(opaqueSurfaceMaterialInteraction), customIndex,
+                             isThinOpaqueSubsurfaceMaterial(opaqueSurfaceMaterialInteraction), customIndex,
                              sunLightIdx, sunSample, sunInvPmf))
   {
     return false;
@@ -663,14 +654,18 @@ void integrateDirectPathStoreOutputs(
   // permission. It applies to primary surfaces only, and cb.underwaterEnable is tested first so nothing runs while it is off.
   // It is gated per surface: SharedMediumMaterialIndex is the medium the primary ray was in when it reached this surface,
   // so a floor seen through the water surface from the air gets it, and a surface behind a thin pane does not.
+  // While the game reports that the camera is under water, every surface below the water's surface gets it.
   // It dims direct light, adds a two-octave scrolling caustic pattern in world space,
   // and darkens by the surface's depth below rtx.underwater.surfaceHeight, warm wavelengths first.
-  if (cb.underwaterEnable != 0 && geometryFlags.primarySelectedIntegrationSurface)
+  if (cb.underwaterEnable != UNDERWATER_OFF && geometryFlags.primarySelectedIntegrationSurface)
   {
-    const uint surfaceMediumIndex = SharedMediumMaterialIndex[pixelCoordinate];
-    if (surfaceMediumIndex != SURFACE_INDEX_INVALID)
+    const float3 p = surfacePosition;
+    const float upSurf = (cb.isZUp != 0) ? p.z : p.y;
+    const bool isUnderwater = cb.underwaterEnable == UNDERWATER_CAMERA
+      ? upSurf < cb.underwaterSurfaceHeight
+      : SharedMediumMaterialIndex[pixelCoordinate] != SURFACE_INDEX_INVALID;
+    if (isUnderwater)
     {
-      const float3 p = surfacePosition;
       const float2 wp0 = (cb.isZUp != 0 ? p.xy : p.xz) * (cb.underwaterMetersPerUnit * cb.underwaterCausticScale);
       const float t = cb.timeSinceStartSeconds * cb.underwaterCausticSpeed;
       float caustic = 0.0f;
@@ -684,7 +679,6 @@ void integrateDirectPathStoreOutputs(
         caustic += pow(saturate(1.0f - v * 0.25f), 5.0f) * ((oct == 0) ? 0.7f : 0.5f);
       }
 
-      const float upSurf = (cb.isZUp != 0) ? p.z : p.y;
       const float depthMeters = max(0.0f, (cb.underwaterSurfaceHeight - upSurf) * cb.underwaterMetersPerUnit);
       const float3 transmit = exp(-depthMeters * float3(cb.underwaterMurkAbsorbR, cb.underwaterMurkAbsorbG,
                                                         cb.underwaterMurkAbsorbB));
@@ -1084,6 +1078,14 @@ float directSplitUnpackIlluminance(uint packed, vec3 visibilityAttenuation)
 #error "The split direct kernels exist for the Lean levels only."
 #endif
 
+// Returns whether a shadow ray leaves through a thin surface, the test of rayCreatePositionSubsurface. The trace kernel
+// has no material, so the header carries the answer.
+bool directShadowRayPenetrates(OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction, vec3 direction)
+{
+  return isThinOpaqueSubsurfaceMaterial(opaqueSurfaceMaterialInteraction) &&
+    dot(vec3(opaqueSurfaceMaterialInteraction.shadingNormal), direction) <= 0.0f;
+}
+
 // The shade half of integrateDirectPath: the same light selection and cloud shadow fold, then the BSDF terms of
 // evalNEEPrimary's NoSss branch (and of evalDedicatedSunPrimary, evaluated with the direction traceVisibilityRay will use,
 // which is the one the NoSss branch already relies on), written to the record instead of carried across the ray.
@@ -1166,6 +1168,7 @@ void integrateDirectShadePath(
       const vec3 weightedSpecularRadiance = throughput * (weightedLightRadiance * splitWeight.specularReflectionWeight);
 
       header |= INTEGRATE_DIRECT_SPLIT_FLAG_LOCAL;
+      header |= directShadowRayPenetrates(opaqueSurfaceMaterialInteraction, lightDirection) ? INTEGRATE_DIRECT_SPLIT_FLAG_LOCAL_BEHIND : 0u;
       header |= rtxdiLightSampleValid ? INTEGRATE_DIRECT_SPLIT_FLAG_RTXDI : 0u;
       header |= uint(sampledTransportPortalIndex) << 8;
       header |= uint(lightIdx) << 16;
@@ -1189,7 +1192,7 @@ void integrateDirectShadePath(
       LightSample sunSample;
       float sunInvPmf;
       if (lightBvhSampleDistant(randomState, primarySurfaceInteraction,
-                                directIsThinOpaqueSubsurface(opaqueSurfaceMaterialInteraction), customIndex,
+                                isThinOpaqueSubsurfaceMaterial(opaqueSurfaceMaterialInteraction), customIndex,
                                 sunLightIdx, sunSample, sunInvPmf))
       {
         if (skyProviderActive())
@@ -1219,6 +1222,7 @@ void integrateDirectShadePath(
         // The sample's weight and the path throughput are folded in here, so the trace kernel only applies the visibility.
         const vec3 sunScale = throughput * (sunInvPmf / sunSample.solidAnglePdf);
         header |= INTEGRATE_DIRECT_SPLIT_FLAG_SUN;
+        header |= directShadowRayPenetrates(opaqueSurfaceMaterialInteraction, sunDirection) ? INTEGRATE_DIRECT_SPLIT_FLAG_SUN_BEHIND : 0u;
         headerWritten = false;
         DirectSplitRecords[directSplitAddress(pixelCoordinate, INTEGRATE_DIRECT_SPLIT_PLANE_SUN)] = uint4(
           directSplitPackRadiance(
@@ -1291,8 +1295,8 @@ void integrateDirectTracePath(
         invalidRayPortalIndex, geometryFlags.portalSpace, pomOpaqueSurfaceEncountered,
         primaryMinimalRayInteraction.coneRadius, primaryRay.spreadAngle, 1.0, geometryFlags.isViewModel, false,
         sharedSurfaceIndex, SharedTextureCoord[pixelCoordinate],
-        false,
-        vec3(0.0f));
+        (header & INTEGRATE_DIRECT_SPLIT_FLAG_SUN_BEHIND) != 0u,
+        -sunDirection);
 
     sunHitDistance = sunVisibility.hitDistance;
 
@@ -1347,8 +1351,8 @@ void integrateDirectTracePath(
           sampledTransportPortalIndex, geometryFlags.portalSpace, pomOpaqueSurfaceEncountered,
           primaryMinimalRayInteraction.coneRadius, primaryRay.spreadAngle, 1.0, geometryFlags.isViewModel, false,
           sharedSurfaceIndex, SharedTextureCoord[pixelCoordinate],
-          false,
-          vec3(0.0f));
+          (header & INTEGRATE_DIRECT_SPLIT_FLAG_LOCAL_BEHIND) != 0u,
+          primarySurfaceInteraction.position - lightPosition);
     }
 
     lightHitDistance = visibility.hitDistance;

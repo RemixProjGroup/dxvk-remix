@@ -25,6 +25,7 @@
 
 #define SRGB_DITHER_BLUE_NOISE_TEXTURE_INPUT 0
 #define SRGB_DITHER_COLOR_INPUT_OUTPUT       1
+#define SRGB_DITHER_INVERSE_RAMP_INPUT       2
 
 struct SRGBDitherArgs {
   uint performSRGBConversion;
@@ -33,7 +34,11 @@ struct SRGBDitherArgs {
   uint hdrOutput;  // 1 = HDR10 output: gamma encode without the 0..1 clamp or 8-bit dither (the present blit encodes PQ).
 
   float hdrSceneScale;  // HDR: paper white nits / UI nits, so back buffer 1.0 = UI white and the scene stays at paper white.
-  uint pad0;
+  uint undoGammaRamp;   // 1 = store the picture through the inverse of the game's gamma ramp, which the present blit applies.
   uint pad1;
   uint pad2;
+};
+
+struct SRGBDitherInverseRamp {
+  vec4 entries[256];  // rgb: the value that the gamma ramp turns into index / 255.
 };

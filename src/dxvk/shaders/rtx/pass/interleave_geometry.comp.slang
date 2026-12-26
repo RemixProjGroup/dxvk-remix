@@ -33,6 +33,10 @@ layout(binding = INTERLEAVE_GEOMETRY_BINDING_TEXCOORD_INPUT)
 StructuredBuffer<float> srcTexcoord;
 layout(binding = INTERLEAVE_GEOMETRY_BINDING_COLOR0_INPUT) 
 StructuredBuffer<uint32_t> srcColor0;
+layout(binding = INTERLEAVE_GEOMETRY_BINDING_TEXCOORD1_INPUT)
+StructuredBuffer<float> srcTexcoord1;
+layout(binding = INTERLEAVE_GEOMETRY_BINDING_CUTOUT_INPUT)
+StructuredBuffer<uint32_t> srcCutoutTerms;
 
 layout(push_constant)
 ConstantBuffer<InterleaveGeometryArgs> cb;
@@ -47,4 +51,5 @@ void main(uint idx : SV_DispatchThreadID)
   }
   
   interleaver::interleave(idx, dst, srcPosition, srcNormal, srcTexcoord, srcColor0, cb);
+  interleaver::interleaveCutout(idx, dst, srcTexcoord1, srcCutoutTerms, cb);
 }

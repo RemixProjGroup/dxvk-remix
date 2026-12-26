@@ -1,9 +1,13 @@
 #include "rtx_numos_gpu.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstring>
+#include <iterator>
 
 #include "../dxvk_device.h"
+#include "rtx_context.h"
+#include "rtx_perf_log.h"
 #include "../dxvk_shader.h"
 #include "../../util/log/log.h"
 
@@ -598,10 +602,25 @@ namespace dxvk {
   }
 
   void NumosGpu::endZone() {
-    if (!m_zones.empty()) {
-      m_zones.pop_back();
-      m_ctx->endDebugLabel();
+    if (m_zones.empty()) {
+      return;
     }
+    if (RtxPerfLog::splitSkyStages()) {
+      const auto [stage, isNew] = m_zoneStages.try_emplace(m_zones.back());
+      if (isNew) {
+        // The log separates its stages with spaces.
+        std::string name = stage->first;
+        constexpr char kPrefix[] = "Atmosphere ";
+        if (name.rfind(kPrefix, 0) == 0) {
+          name.erase(0, sizeof(kPrefix) - 1);
+        }
+        stage->second = "Sky.";
+        std::copy_if(name.begin(), name.end(), std::back_inserter(stage->second), [](unsigned char c) { return std::isalnum(c) != 0; });
+      }
+      static_cast<RtxContext*>(m_ctx.ptr())->recordGpuStageTiming(stage->second.c_str());
+    }
+    m_zones.pop_back();
+    m_ctx->endDebugLabel();
   }
 
 }

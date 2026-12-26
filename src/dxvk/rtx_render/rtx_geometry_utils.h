@@ -27,6 +27,7 @@
 
 #include "../util/util_matrix.h"
 #include "rtx/pass/gen_tri_list_index_buffer_indices.h"
+#include "rtx/pass/smooth_normals_binding_indices.h"
 #include "rtx/pass/terrain_baking/decode_and_add_opacity_binding_indices.h"
 #include "rtx_types.h"
 #include "rtx_common_object.h"
@@ -60,7 +61,8 @@ namespace dxvk {
   */
   class RtxGeometryUtils : public CommonDeviceObject {
     std::unique_ptr<RtxStagingDataAlloc> m_pCbData;
-    std::unique_ptr<RtxStagingDataAlloc> m_pSmoothNormalsHashData;
+    // Every batch of smooth normals starts it over. The barriers between command lists keep the batches apart.
+    Rc<DxvkBuffer> m_smoothNormalsScratch;
     Rc<DxvkContext> m_skinningContext;
     // Commands recorded into the skinning context since its last flush.
     uint32_t m_skinningCommands = 0;
@@ -79,13 +81,33 @@ namespace dxvk {
       bool forceNormals;
     };
     std::vector<PendingVertexUpload> m_pendingVertexUploads;
+    // A copy of a geometry's current buffer to its previous one that waits for the upload of the current one.
+    struct PendingHistoryCopy {
+      Rc<DxvkBuffer> source;
+      Rc<DxvkBuffer> target;
+    };
+    std::vector<PendingHistoryCopy> m_pendingHistoryCopies;
+    // Smooth normals that dispatchSmoothNormals queued. They read the positions the uploads write.
+    struct PendingSmoothNormals {
+      DxvkBufferSlice positions;
+      DxvkBufferSlice normals;
+      DxvkBufferSlice indices;
+      SmoothNormalsArgs args;
+      VkDeviceSize scratchBytes;
+    };
+    std::vector<PendingSmoothNormals> m_pendingSmoothNormals;
+
+    // Clears the scratch of the entries, then sums the faces of all of them, then writes all normals. The meshes do not
+    // depend on each other, so one barrier between these steps covers the whole list.
+    void recordSmoothNormals(const Rc<DxvkContext>& ctx, const std::vector<PendingSmoothNormals>& meshes);
 
   public:
     RTX_OPTION("rtx", bool, deferVertexUploads, false,
                "Records the vertex uploads of updated deforming geometry, such as vertex-captured or rewritten meshes, "
-               "together before the scene is built instead of between the game's draws. Each upload recorded between "
-               "draws ends the current render pass, so this reduces both render-thread CPU time and GPU time in "
-               "scenes with many animated meshes. The traced result is the same.");
+               "and their smooth normals together before the scene is built instead of between the game's draws. Each "
+               "upload recorded between draws ends the current render pass, and the smooth normals of each mesh wait for "
+               "its upload, so this reduces both render-thread CPU time and GPU time in scenes with many animated "
+               "meshes. The traced result is the same.");
     explicit RtxGeometryUtils(DxvkDevice* pDevice);
     ~RtxGeometryUtils();
 
@@ -223,6 +245,10 @@ namespace dxvk {
       uint32_t texcoordOffset = 0;
       bool hasColor0 = false;
       uint32_t color0Offset = 0;
+      // A texture cutout's mask coordinates, followed by its terms.
+      bool hasCutout = false;
+      uint32_t texcoord1Offset = 0;
+      uint32_t cutoutTermsOffset = 0;
     };
 
     // Helpers for promoting Geometry Snapshots from raster pipeline to Geometry Data for RT pipeline
@@ -244,6 +270,19 @@ namespace dxvk {
      * The write is recorded by flushVertexDataUploads, which must run before anything reads the buffer on the GPU.
      */
     void queueVertexDataUpload(const RasterGeometry& input, RaytraceGeometry& output, bool forceNormals);
+
+    /**
+     * \brief Copies a geometry's whole current buffer to its previous one.
+     * The copy waits for flushVertexDataUploads when a queued write touches either buffer.
+     */
+    void copyVertexHistory(const Rc<DxvkContext>& ctx, const Rc<DxvkBuffer>& source, const Rc<DxvkBuffer>& target);
+
+    // Whether flushVertexDataUploads still has to write this buffer.
+    bool isVertexWritePending(const Rc<DxvkBuffer>& buffer) const;
+
+    /**
+     * \brief Records the queued uploads, history copies and smooth normals, in this order.
+     */
     void flushVertexDataUploads(const Rc<DxvkContext>& ctx);
 
     // Calculate the maximum UV tile size (i.e. minimum UV density) of a draw call.
@@ -329,6 +368,7 @@ namespace dxvk {
       * the geometry's normal buffer.
       *
       * Requires valid position, index, and normal buffers in the geometry.
+      * With rtx.deferVertexUploads the GPU work waits for flushVertexDataUploads, except with gpuOnly.
       * The CPU path of small meshes reads the input's positions. Set gpuOnly when the geometry's
       * positions differ from them, such as after skinning.
       */

@@ -147,6 +147,7 @@ namespace dxvk {
   }
 
   void RtxOptionLayer::applyToAllOptions() {
+    std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
     if (!isValid()) {
       return;
     }
@@ -159,6 +160,7 @@ namespace dxvk {
   }
 
   void RtxOptionLayer::removeFromAllOptions() const {
+    std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
     auto& globalRtxOptions = RtxOptionImpl::getGlobalOptionMap();
     for (auto& [hash, optionPtr] : globalRtxOptions) {
       if (optionPtr->getFlags() & (uint32_t) RtxOptionFlags::NoReset) {
@@ -422,11 +424,15 @@ namespace dxvk {
       return false;
     }
 
-    // Remove current layer values from all options (NoReset options are preserved)
-    removeFromAllOptions();
-
     // Reload the config from disk using the layer's stored file path
     Config reloadedConfig = Config::getOptionLayerConfig(getFilePath());
+
+    // Taking the values out and putting them back is one change for every other thread, or a frame that ends in between
+    // would run with the values of the layers below.
+    std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
+
+    // Remove current layer values from all options (NoReset options are preserved)
+    removeFromAllOptions();
     setConfig(reloadedConfig);
 
     // Re-apply the layer values to all options

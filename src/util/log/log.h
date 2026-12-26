@@ -68,6 +68,14 @@ namespace dxvk {
     // An info line the repeat limit never holds back, for lines that are already rate limited by their caller.
     // Like errors, status lines are still written after the log reaches its size cap.
     static void status(const std::string& message);
+    // An info line the repeat limit never holds back, for reports a caller writes once per interval. Unlike status
+    // lines, they stop at the log's size cap.
+    static void report(const std::string& message);
+    // An info line a diagnostic run exists for, such as a pick or a light found: past the log's size cap it is still
+    // written, into a reserve of its own (kKeptReserveBytes) that errors and status lines do not use. The repeat limit
+    // holds it back only with limitRepeats, for periodic summaries. Callers keep such lines few (once per item or rate
+    // limited).
+    static void kept(const std::string& message, bool limitRepeats = false);
     
     static LogLevel logLevel() {
       return s_instance.m_minLevel;
@@ -82,6 +90,10 @@ namespace dxvk {
     // Off (the default): a line kind ("[Tag] word") is written freely for its first lines, then at most once
     // every few minutes with a count of the lines held back. On: every line is written.
     static void setWriteAllRepeats(bool enable);
+
+    // The size in MB past which the log takes only errors and status lines; 0 removes the limit. A log that
+    // reached its limit stays limited until the limit is raised past its size or removed.
+    static void setMaxSizeMB(uint32_t megabytes);
 
     // Returns the full path the log file really has on disk.
     // A virtual file system, such as a mod manager's, can redirect the file away from the game folder.
@@ -116,8 +128,17 @@ namespace dxvk {
     std::unordered_map<std::string, RepeatState> m_repeats;
     uint64_t m_bytesWritten = 0;
     bool m_capReached = false;
+    // The size at which the cap was reached; errors and status lines stop kErrorReserveBytes past it.
+    uint64_t m_capBytes = 0;
 
-    void emitMsg(LogLevel level, const std::string& message, bool limitRepeats = true);
+    // Bytes of kept lines written since the cap was reached, and whether their reserve ran out.
+    uint64_t m_keptPastCapBytes = 0;
+    bool m_keptReserveFull = false;
+
+    // writePastCap: the line is still written after the log reaches its size cap, as errors are. keptPastCap: the
+    // line goes to the kept lines' reserve past the cap.
+    void emitMsg(LogLevel level, const std::string& message, bool limitRepeats = true, bool writePastCap = false,
+                 bool keptPastCap = false);
     bool admitRepeat(LogLevel level, const std::string& message, std::string& note);
     void writeLines(LogLevel level, const std::string& message);
     

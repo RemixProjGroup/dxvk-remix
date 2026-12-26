@@ -101,6 +101,8 @@ namespace dxvk {
     void requestMips(uint32_t requiredMips);
     std::pair<uint16_t, uint16_t> calcRequiredMips_BeginEnd() const;
 
+    // The format of the image, known from the file before any of it is loaded.
+    VkFormat imageFormat() const;
     DxvkImageCreateInfo imageCreateInfo() const;
   };
 
@@ -154,6 +156,15 @@ namespace dxvk {
         return m_managedTexture->m_currentMipView.ptr();
 
       return nullptr;
+    }
+
+    // The format the texture is read with. A replacement texture that is not loaded yet already has the one its image will
+    // get, so what follows from the format (TextureUtils::isSRGB) holds for a material built before the image arrives.
+    VkFormat getFormat() const {
+      if (const DxvkImageView* view = getImageView()) {
+        return view->info().format;
+      }
+      return m_managedTexture.ptr() != nullptr ? m_managedTexture->imageFormat() : VK_FORMAT_UNDEFINED;
     }
 
     XXH64_hash_t getImageHash() const {
@@ -265,6 +276,39 @@ namespace dxvk {
         return VK_FORMAT_BC3_SRGB_BLOCK;
       case VK_FORMAT_BC7_UNORM_BLOCK:
         return VK_FORMAT_BC7_SRGB_BLOCK;
+      default:
+        return format;
+      }
+    }
+
+    // The format whose view reads the same image without the sampler's sRGB decode. The inverse of toSRGB().
+    static VkFormat toUNORM(const VkFormat format) {
+      switch (format) {
+      case VK_FORMAT_R8_SRGB:
+        return VK_FORMAT_R8_UNORM;
+      case VK_FORMAT_R8G8_SRGB:
+        return VK_FORMAT_R8G8_UNORM;
+      case VK_FORMAT_R8G8B8_SRGB:
+        return VK_FORMAT_R8G8B8_UNORM;
+      case VK_FORMAT_B8G8R8_SRGB:
+        return VK_FORMAT_B8G8R8_UNORM;
+      case VK_FORMAT_R8G8B8A8_SRGB:
+        return VK_FORMAT_R8G8B8A8_UNORM;
+      case VK_FORMAT_B8G8R8A8_SRGB:
+        return VK_FORMAT_B8G8R8A8_UNORM;
+      case VK_FORMAT_A8B8G8R8_SRGB_PACK32:
+        return VK_FORMAT_A8B8G8R8_UNORM_PACK32;
+
+      case VK_FORMAT_BC1_RGB_SRGB_BLOCK:
+        return VK_FORMAT_BC1_RGB_UNORM_BLOCK;
+      case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:
+        return VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
+      case VK_FORMAT_BC2_SRGB_BLOCK:
+        return VK_FORMAT_BC2_UNORM_BLOCK;
+      case VK_FORMAT_BC3_SRGB_BLOCK:
+        return VK_FORMAT_BC3_UNORM_BLOCK;
+      case VK_FORMAT_BC7_SRGB_BLOCK:
+        return VK_FORMAT_BC7_UNORM_BLOCK;
       default:
         return format;
       }

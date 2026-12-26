@@ -188,19 +188,21 @@ bool initPixelCoordinateOnLaunch(inout uvec2 gbufferPixelCoordinate, out bool is
   gbufferPixelCoordinate = min(tile * tileSize + tileOffset,
                                cb.camera.resolution - 1u);
 
-  // A pixel sparse rendering did not shade this frame holds an older frame's continuation, so the update takes one
-  // of the tile's shaded pixels where it has any, and keeps its own choice otherwise.
+  // A pixel sparse rendering did not shade this frame holds an older frame's continuation, and its direct light may
+  // already be scaled by the sampling rate and joined with indirect light. In a cell that light would feed itself.
+  // The update takes one of the tile's shaded pixels instead, and a tile without any adds nothing this frame.
   // The rotating slot also picks among the shaded pixels, so the tile still varies its source pixel every frame.
-  if (cb.sharcArgs.updatePicksActivePixel && cb.sparseRenderingArgs.mode != SparseRenderingMode::Off &&
+  if (cb.sparseRenderingArgs.mode != SparseRenderingMode::Off &&
       !isActivePixelFromMask(SparseRenderingActivePixelMask, gbufferPixelCoordinate))
   {
     const uvec2 tileMin = tile * tileSize;
     const uvec2 tileEnd = min(tileMin + tileSize, cb.camera.resolution);
     uvec2 activePixel;
-    if (sharcTileActivePixel(tileMin, tileEnd, tileOffset.y * tileSize + tileOffset.x, activePixel))
+    if (!sharcTileActivePixel(tileMin, tileEnd, tileOffset.y * tileSize + tileOffset.x, activePixel))
     {
-      gbufferPixelCoordinate = activePixel;
+      return false;
     }
+    gbufferPixelCoordinate = activePixel;
   }
 
   // Performance mode's update schedule skips the tiles of unscheduled blocks, except where the source pixel shows a moving surface.
@@ -224,6 +226,22 @@ bool initPixelCoordinateOnLaunch(inout uvec2 gbufferPixelCoordinate, out bool is
   {
     return true;
   }
+
+#if SHARC_QUERY && !defined(RAY_PIPELINE) && !INDIRECT_SHARC_CACHE_PASS
+  // The split query's cache pass already picked the pixels.
+  if (indirectSplitArgs.launchOverList != 0u)
+  {
+    const uint entryIndex = indirectSplitEntryIndex(gbufferPixelCoordinate.x, gbufferPixelCoordinate.y);
+    if (entryIndex >= IndirectSplitList[INDIRECT_SPLIT_LIST_COUNT])
+    {
+      return false;
+    }
+
+    const uint entry = IndirectSplitList[INDIRECT_SPLIT_LIST_HEADER_SIZE + entryIndex];
+    gbufferPixelCoordinate = uvec2(indirectSplitPixelX(entry), indirectSplitPixelY(entry));
+    return true;
+  }
+#endif
 
   // Bounds-check before any per-pixel texture reads
   if (any(gbufferPixelCoordinate >= cb.camera.resolution))

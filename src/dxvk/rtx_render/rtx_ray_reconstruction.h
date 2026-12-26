@@ -86,6 +86,9 @@ namespace dxvk {
                  "Adds animated water surfaces to the disocclusion mask, making DLSS Ray Reconstruction discard their temporal history every frame.\n"
                  "This suppresses ghosting from the water's per-frame normal variation, but can introduce shimmering on objects seen through or near the water, so it is disabled by default.\n"
                  "Enable it for content whose animated water ghosts noticeably.");
+    RTX_OPTION("rtx.rayreconstruction", bool, clearSkyHistoryBehindParticles, false,
+               "Makes DLSS Ray Reconstruction discard the temporal history of a sky pixel for a few frames after smoke, dust or another see-through layer has moved off it.\n"
+               "Enable it when faint smoke or dust leaves a smudge in a smooth sky that stays for seconds. Sky that nothing has passed before keeps its history, so stars stay steady.");
     RTX_OPTION_ARGS("rtx.rayreconstruction", RayReconstructionPreset, preset, RayReconstructionPreset::Default,
                     "Render preset for Ray Reconstruction. Default = 0 (DLSS picks the best preset), A = 1, B = 2, C = 3, D = 4, E = 5, F = 6.\n"
                     "A, B and C are the CNN models, which cost less than the transformer models on older and mobile GPUs.\n"

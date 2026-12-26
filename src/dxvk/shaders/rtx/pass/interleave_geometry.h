@@ -471,11 +471,32 @@ namespace interleaver {
       dst[idx * cb.outputStride + writeOffset++] = texcoords.y;
     }
 
+    // interleaveCutout fills the cutout's words.
+    if (cb.hasCutout) {
+      writeOffset += 3;
+    }
+
     if (cb.hasColor0) {
       uint3 color0 = convert(cb.color0Format, srcColor0, srcVertexIndex * cb.color0Stride + cb.color0Offset);
       dst[idx * cb.outputStride + writeOffset++] = asfloat(color0.x);
     }
   }
+
+#ifndef __cplusplus
+  // Writes a texture cutout's mask coordinates and terms after the texcoord, where describeInterleavedLayout puts them.
+  // Only the GPU interleaves a cutout.
+  void interleaveCutout(const uint32_t idx, WriteBuffer(float) dst, ReadBuffer(float) srcTexcoord1, ReadBuffer(uint32_t) srcCutoutTerms, const InterleaveGeometryArgs cb) {
+    if (!cb.hasCutout || cb.decodeFlags != 0) {
+      return;
+    }
+    const uint32_t srcVertexIndex = idx + cb.minVertexIndex;
+    const uint32_t base = idx * cb.outputStride + 3u + (cb.hasNormals || cb.forceNormals ? 3u : 0u) + 2u;
+    const uint32_t texcoord1 = srcVertexIndex * cb.texcoord1Stride + cb.texcoord1Offset;
+    dst[base + 0u] = srcTexcoord1[texcoord1 + 0u];
+    dst[base + 1u] = srcTexcoord1[texcoord1 + 1u];
+    dst[base + 2u] = asfloat(srcCutoutTerms[srcVertexIndex * cb.cutoutTermsStride + cb.cutoutTermsOffset]);
+  }
+#endif
 }
 
 #ifdef __cplusplus

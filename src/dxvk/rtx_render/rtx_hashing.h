@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "rtx_constants.h"
+#include "rtx_vertex_color_tint.h"
 
 #include "../util/xxHash/xxhash.h"
 #include "../util/rc/util_rc_ptr.h"
@@ -80,6 +81,9 @@ namespace dxvk {
     GeometryHashes() {
       memset(&fields[0], kEmptyHash, sizeof(fields));
     }
+
+    // The mean of the mesh's vertex colors (vertex_color_tint::mean), read along with the hashes and part of none of them.
+    uint32_t meanVertexColor = vertex_color_tint::kUnknown;
 
     // Simple getters for hash components
     const XXH64_hash_t& operator[](const HashComponents& field) const { return fields[(uint32_t) field]; }

@@ -21,12 +21,14 @@
 */
 #pragma once
 #include <chrono>
+#include <memory>
 
 #include "../../util/rc/util_rc_ptr.h"
 #include "../../util/thread.h"
 #include "../dxvk_pipecache.h"
 #include "rtx_option.h"
 #include "rtx_common_object.h"
+#include "rtx_shader_status.h"
 
 namespace dxvk {
   class DxvkDevice;
@@ -101,6 +103,9 @@ namespace dxvk {
     void registerPrewarmShaders();
 
     dxvk::thread m_asyncAssetLoadThread;
+
+    // rtx.automation.writeShaderStatus
+    std::unique_ptr<ShaderStatusFile> m_shaderStatusFile;
 
     RTX_OPTION_ENV("rtx.initializer", bool, asyncShaderPrewarming, true, "RTX_ASYNC_SHADER_PREWARMING",
                    "When set to true, shader prewarming will be enabled, allowing for Remix to start compiling shaders before their first use.\n"

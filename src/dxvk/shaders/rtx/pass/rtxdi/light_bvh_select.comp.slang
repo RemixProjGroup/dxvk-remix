@@ -95,7 +95,7 @@ void main(int2 threadIndex : SV_DispatchThreadID)
     // rtx.lightSampling.bvhSunOcclusionHint. Last frame's reservoir at this pixel holds the distant light with
     // weight 0 when the direct integrator found it occluded. The distant-light probability then drops to its minimum,
     // so shadowed pixels stop spending most of their shadow rays on long sun rays that the unshadowed BVH importance
-    // cannot know are blocked. RTXDI gets the same effect from visibility reuse.
+    // cannot know are blocked. RTXDI does this with rtx.di.distantLightVisibility.
     float pInfiniteCap = 1.0f;
     // With the dedicated sun sample the integrator samples distant lights itself, so this reservoir covers
     // local lights only, and the host clears the sun hint.

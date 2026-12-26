@@ -29,6 +29,7 @@
 #include "rtx_light_manager.h"
 #include "rtx_asset_replacer.h"
 #include "rtx_context.h"
+#include "rtx_game_sky_light.h"
 #include "rtx_light_utils.h"
 #include "rtx_lights_data.h"
 #include "rtx_scene_manager.h"
@@ -44,6 +45,11 @@
 #include "rtx_resources.h"
 #include "rtx_sparse_rendering.h"
 #include "rtx_texture_manager.h"
+
+namespace {
+  // Half of the sun's angular diameter, in radians. The moon's is about the same.
+  constexpr float kOriginalSkyLightHalfAngle = 0.00465f;
+}
 
 /*  Light Manager (blurb)
 * 
@@ -255,7 +261,23 @@ namespace dxvk {
 
     const bool noLightsPresent = m_lights.empty() && m_externallyTrackedLights.empty() && m_externalActiveLightList.empty();
 
-    if (
+    if (const std::optional<GameSkyLight> skyLight = originalSkyLight(); skyLight.has_value()) {
+      // The game's original sky has no light of its own in the scene, so its sun or moon takes the place of the fallback light.
+      const bool hadLight = m_fallbackLight.has_value();
+      const uint32_t bufferIndex = hadLight ? m_fallbackLight->getBufferIdx() : 0;
+      const uint32_t identity = hadLight ? m_fallbackLight->getStableIdentity() : kInvalidLightIdentity;
+      // The strength of a distant light is what a white surface that faces it reflects, whatever its angle is.
+      m_fallbackLight.emplace(RtDistantLight(-skyLight->toward, kOriginalSkyLightHalfAngle,
+                                             skyLight->color * originalSkyBrightness(), 1.0f));
+      m_fallbackLight->isDynamic = true;
+      m_fallbackLight->isSkyProviderLight = true;
+      if (hadLight) {
+        m_fallbackLight->setBufferIdx(bufferIndex);
+        m_fallbackLight->setStableIdentity(identity);
+      }
+      // The fallback light of the options is made anew when the game's light goes.
+      s_fallbackLightDirty = true;
+    } else if (
       mode == FallbackLightMode::Always ||
       (mode == FallbackLightMode::NoLightsPresent && noLightsPresent)
     ) {
@@ -813,6 +835,33 @@ namespace dxvk {
     } else {
       addLight(rtLight, RtLightAntiCullingType::Ignore);
     }
+  }
+
+  void LightManager::releaseGamePointLights(const std::vector<Vector3>& positions) {
+    // The distance within which addLight takes two lights for the same one.
+    const float tolerance = 0.02f * RtxOptions::getMeterToWorldUnitScale();
+    for (auto& [hash, light] : m_lights) {
+      if (light.getType() != RtLightType::Sphere || light.getPrimInstanceOwner().getReplacementInstance() != nullptr) {
+        continue;
+      }
+      for (const Vector3& position : positions) {
+        if (lengthSqr(light.getPosition() - position) <= tolerance * tolerance) {
+          light.markForGarbageCollection();
+          break;
+        }
+      }
+    }
+  }
+
+  uint32_t LightManager::countTracedPointLights(const std::vector<Vector3>& positions) const {
+    const float tolerance = 0.02f * RtxOptions::getMeterToWorldUnitScale();
+    uint32_t found = 0;
+    for (const Vector3& position : positions) {
+      found += std::any_of(m_linearizedLights.begin(), m_linearizedLights.end(), [&](const RtLight* pLight) {
+        return pLight->getType() == RtLightType::Sphere && lengthSqr(pLight->getPosition() - position) <= tolerance * tolerance;
+      }) ? 1 : 0;
+    }
+    return found;
   }
 
   RtLight* LightManager::addLight(const RtLight& rtLight, const RtLightAntiCullingType antiCullingType) {

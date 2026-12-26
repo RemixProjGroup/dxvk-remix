@@ -30,8 +30,21 @@ Texture2DArray BlueNoise;
 [[vk::binding(SRGB_DITHER_COLOR_INPUT_OUTPUT)]]
 RWTexture2D<float4> InOutColorBuffer;
 
+[[vk::binding(SRGB_DITHER_INVERSE_RAMP_INPUT)]]
+ConstantBuffer<SRGBDitherInverseRamp> InverseRamp;
+
 layout(push_constant)
 ConstantBuffer<SRGBDitherArgs> cb;
+
+// Undoes the game's gamma ramp on a display-encoded colour.
+float3 undoGammaRamp(float3 color)
+{
+  const float3 position = saturate(color) * 255.0f;
+  const uint3 low = min(uint3(position), uint3(254u));
+  const float3 a = float3(InverseRamp.entries[low.r].r, InverseRamp.entries[low.g].g, InverseRamp.entries[low.b].b);
+  const float3 b = float3(InverseRamp.entries[low.r + 1u].r, InverseRamp.entries[low.g + 1u].g, InverseRamp.entries[low.b + 1u].b);
+  return lerp(a, b, position - float3(low));
+}
 
 [shader("compute")]
 [numthreads(16, 16, 1)]
@@ -57,7 +70,11 @@ void main(uint2 threadId : SV_DispatchThreadID)
     return;
   }
 
-  const float3 gammaColor = (cb.performSRGBConversion > 0) ? linearToGamma(inputColor) : inputColor;
+  float3 gammaColor = (cb.performSRGBConversion > 0) ? linearToGamma(inputColor) : inputColor;
+  if (cb.undoGammaRamp != 0)
+  {
+    gammaColor = undoGammaRamp(gammaColor);
+  }
 
   // Apply dithering as the last step before output to break up banding artifacts.
   // Dithering is performed in gamma space (when SRGB conversion is enabled) so the

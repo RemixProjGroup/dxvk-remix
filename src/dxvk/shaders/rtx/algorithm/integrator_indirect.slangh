@@ -37,6 +37,7 @@
 #include "rtx/pass/sharc/sharc_integrator_hooks.slangh"
 #include "rtx/pass/sparse_rendering/sparse_rendering.slangh"
 #include "rtx/algorithm/sky_provider.slangh"
+#include "rtx/pass/integrate/integrate_indirect_split.h"
 
 // The [SoftOmm] resolve counter slot of the resolve loop below.
 #undef SOFT_OMM_RESOLVE_PASS_ID
@@ -253,10 +254,68 @@ NrcProgressState updateNrcOnHit(
   return nrcProgressState;
 }
 
+// Returns the ray along which the unordered surfaces of the segment in flight are resolved.
+Ray createIndirectUnorderedResolveRay(PathState pathState, RayHitInfo rayHitInfo)
+{
+  Ray ray;
+  ray.origin = pathState.origin;
+  ray.coneRadius = pathState.coneRadius;
+  ray.spreadAngle = cb.screenSpacePixelSpreadHalfAngle;
+  ray.direction = pathState.direction;
+  ray.tMax = rayHitInfo.hasHit ? rayHitInfo.hitDistance * kUnorderedResolveRayLengthening : floatMax;
+  return ray;
+}
+
+// Returns the objects of the unordered TLAS that the segment in flight can meet.
+uint8_t calculateIndirectUnorderedRayMask(PathState pathState)
+{
+  const uint8_t unorderedRayMask = OBJECT_MASK_UNORDERED_ALL_BLENDED
+    | (cb.enableUnorderedEmissiveParticlesInIndirectRays ? OBJECT_MASK_UNORDERED_ALL_EMISSIVE : 0);
+  return convertPrimaryRayMaskToUnordered(pathState.rayMask, unorderedRayMask);
+}
+
+// Returns the radiance of the sky in the direction of a path that left the scene.
+float3 evalIndirectSkyRadiance(PathState pathState)
+{
+  float3 skyRadiance;
+  if (cb.domeLightArgs.active)
+  {
+    skyRadiance = cb.domeLightArgs.radiance * sampleDomeLightTexture(LinearWrapSampler, pathState.direction, cb.domeLightArgs.textureIndex, cb.domeLightArgs.worldToLightTransform);
+  }
+  else if (skyProviderActive())
+  {
+    // The sky's indirect scale applies only when the ray that missed was a diffuse sky gather,
+    // as set at the previous bounce. Reflections, refractions and cutouts keep the physical sky brightness.
+    // No indirect ray gets the disks (sky_provider.slangh), because its path starts at a light-sampled
+    // surface whose sun and moon samples already pass the glass and cutouts it may cross.
+    skyRadiance = skyProviderRadiance(pathState.direction, pathState.pixelCoordinate,
+                                      /*isPrimaryRay=*/ false,
+                                      /*applySkyIndirectScale=*/ pathState.skyGatherEligible,
+                                      NUMOS_SKY_DISKS_NONE);
+    skyRadiance = skyProviderHazeSky(skyRadiance, pathState.origin, pathState.direction, 1u);
+  }
+  else
+  {
+    // Skybox rasterization mode
+    skyRadiance = cb.skyBrightness * SkyProbe.SampleLevel(pathState.direction, 0);
+  }
+  return skyRadiance;
+}
+
 // Integrate Path Vertex Functions
 
 #ifndef INDIRECT_SLIM_NEE_CACHE_ONLY
 #define INDIRECT_SLIM_NEE_CACHE_ONLY 0
+#endif
+
+// The cache pass of the split SHaRC query (integrator_indirect_cache_pass.slangh) handles the end of a segment itself.
+#ifndef INDIRECT_SHARC_CACHE_PASS
+#define INDIRECT_SHARC_CACHE_PASS 0
+#endif
+#if INDIRECT_SHARC_CACHE_PASS
+#define INTEGRATE_INDIRECT_VERTEX_FUNCTION indirectCachePassPathVertex
+#else
+#define INTEGRATE_INDIRECT_VERTEX_FUNCTION integratePathVertex
 #endif
 
 void integratePathVertex( 
@@ -292,18 +351,12 @@ void integratePathVertex(
   bool isNeeEnabledOnBounce = useNeeCacheOnThisBounce(pathState.bounceIteration, pathState.enableNeeCacheAfterFirstBounce);
   if (separateUnorderedApproximations)
   {
-    Ray unorderedResolveRay;
-    unorderedResolveRay.origin = pathState.origin;
-    unorderedResolveRay.coneRadius = pathState.coneRadius;
-    unorderedResolveRay.spreadAngle = cb.screenSpacePixelSpreadHalfAngle;
-    unorderedResolveRay.direction = pathState.direction;
-    unorderedResolveRay.tMax = rayHitInfo.hasHit ? rayHitInfo.hitDistance * kUnorderedResolveRayLengthening : floatMax;
+    const Ray unorderedResolveRay = createIndirectUnorderedResolveRay(pathState, rayHitInfo);
+    const uint8_t unorderedRayMask = calculateIndirectUnorderedRayMask(pathState);
 
     uint numUnorderedInteractions = 0;
-    uint8_t unorderedRayMask = OBJECT_MASK_UNORDERED_ALL_BLENDED
-      | (cb.enableUnorderedEmissiveParticlesInIndirectRays ? OBJECT_MASK_UNORDERED_ALL_EMISSIVE : 0);
-    unorderedRayMask = convertPrimaryRayMaskToUnordered(pathState.rayMask, unorderedRayMask);
     
+    float nearestContributorDistance = floatMax;
     resolveVertexUnordered<RAY_FLAG_CULL_OPAQUE, true, true>(
       resolveMode, unorderedResolveRay,
       unorderedRayMask, pathState.portalSpace,
@@ -312,7 +365,7 @@ void integratePathVertex(
       pathState.accumulatedHitDistance, pathState.getUnorderedApproximationSelectionProbability(),
       radianceAttenuation, emissiveRadiance,
       numUnorderedInteractions, 
-      pathState.decalEncountered, decalMemory, decalEmissiveRadiance, unorderedSurfaceIndex);
+      pathState.decalEncountered, decalMemory, decalEmissiveRadiance, unorderedSurfaceIndex, nearestContributorDistance);
 
     if ((cb.debugView == DEBUG_VIEW_SECONDARY_UNORDERED_INTERACTIONS 
          || cb.debugView == DEBUG_VIEW_SECONDARY_RAY_AND_UNORDERED_INTERACTIONS)
@@ -428,29 +481,8 @@ void integratePathVertex(
       pathState.firstBounceHitDistance = float16_t(float16Max);
     }
 
-    float3 skyRadiance;
-    if (cb.domeLightArgs.active)
-    {
-      skyRadiance = cb.domeLightArgs.radiance * sampleDomeLightTexture(LinearWrapSampler, pathState.direction, cb.domeLightArgs.textureIndex, cb.domeLightArgs.worldToLightTransform);
-    }
-    else if (skyProviderActive())
-    {
-      // The sky's indirect scale applies only when the ray that missed was a diffuse sky gather,
-      // as set at the previous bounce. Reflections, refractions and cutouts keep the physical sky brightness.
-      // No indirect ray gets the disks (sky_provider.slangh), because its path starts at a light-sampled
-      // surface whose sun and moon samples already pass the glass and cutouts it may cross.
-      skyRadiance = skyProviderRadiance(pathState.direction, pathState.pixelCoordinate,
-                                        /*isPrimaryRay=*/ false,
-                                        /*applySkyIndirectScale=*/ pathState.skyGatherEligible,
-                                        NUMOS_SKY_DISKS_NONE);
-      skyRadiance = skyProviderHazeSky(skyRadiance, pathState.origin, pathState.direction, 1u);
-    }
-    else
-    {
-      // Skybox rasterization mode
-      skyRadiance = cb.skyBrightness * SkyProbe.SampleLevel(pathState.direction, 0);
-    }
-    
+    const float3 skyRadiance = evalIndirectSkyRadiance(pathState);
+
     emissiveRadiance += skyRadiance * radianceAttenuation;
     
 #if ENABLE_NRC
@@ -1558,6 +1590,14 @@ void integrateIndirectPath(
 #endif
   }
 
+#if INDIRECT_SHARC_CACHE_PASS
+  if (cb.enableSecondaryBounces && pathState.continuePath && indirectCachePassLeavesLaunch(pathState, geometryFlags))
+  {
+    indirectCachePassListPixel(gbufferPixelCoordinate);
+    return;
+  }
+#endif
+
   // Integrate Secondary Vertices
 #if SHARC_UPDATE
   // The primary deposit needs the launch throughput final, so it follows the POM attenuation
@@ -1629,7 +1669,7 @@ void integrateIndirectPath(
 
     RESOLVE_RAY_TRACE(
       indirectPathTextures, secondaryRay, flags, indirectSbtOffset,
-      integratePathVertex,
+      INTEGRATE_INDIRECT_VERTEX_FUNCTION,
       cb.secondaryRayMaxInteractions, pathState,
       SEGMENT_HIT_DISTANCE_UNUSED,
       DEBUG_VIEW_SECONDARY_RAY_INTERACTIONS, 
@@ -1643,6 +1683,14 @@ void integrateIndirectPath(
 #if SHARC_UPDATE
   // Flushes inline, or with rtx.sharc.deferredFlush hands off to sharc_update_flush.comp.
   sharcEndPath(pathState.sharcState, uvec2(gbufferPixelCoordinate));
+#endif
+
+#if INDIRECT_SHARC_CACHE_PASS
+  if (indirectCachePassLeavesPath)
+  {
+    indirectCachePassListPixel(gbufferPixelCoordinate);
+    return;
+  }
 #endif
 
 #if !SHARC_UPDATE
@@ -1698,3 +1746,5 @@ void integratorIndirectPathOutputDebugView(
     break;
   }
 }
+
+#include "rtx/algorithm/integrator_indirect_cache_pass.slangh"

@@ -39,9 +39,17 @@ XXH64_hash_t LegacyMaterialData::computeIdentityHash() const {
     XXH64_hash_t normalTextureHash;
     XXH64_hash_t roughnessTextureHash;
     XXH64_hash_t emissiveTextureHash;
+    XXH64_hash_t translucentLayerHash;
     float emissiveIntensity;
+    float translucentOpacity;
+    std::array<float,3> translucentTint;
+    float translucentMediumDistance;
+    float translucentRefractiveIndex;
+    float cutoutTransmission;
     std::array<float,3> shaderEmissionColor;
     uint32_t hasShaderEmission;
+    uint16_t mirror;
+    uint16_t unlit;
     uint32_t alphaTestCompareOp;
     uint32_t tFactor;
     uint32_t blendEnableBlending;
@@ -63,7 +71,7 @@ XXH64_hash_t LegacyMaterialData::computeIdentityHash() const {
     uint8_t isVertexColorBakedLighting;
     uint8_t roughnessEncoding;
     uint8_t specularMetalStrength;
-    uint8_t padding[1];
+    uint8_t skyLitParticle;
   };
 
   LegacyMaterialIdentityHashData data{};
@@ -74,9 +82,17 @@ XXH64_hash_t LegacyMaterialData::computeIdentityHash() const {
   data.normalTextureHash = normalTexture.getImageHash();
   data.roughnessTextureHash = roughnessTexture.getImageHash();
   data.emissiveTextureHash = emissiveTexture.getImageHash();
+  data.translucentLayerHash = translucentLayer.getImageHash();
   data.emissiveIntensity = emissiveIntensity;
+  data.translucentOpacity = translucentOpacity;
+  data.translucentTint = { translucentTint.x, translucentTint.y, translucentTint.z };
+  data.translucentMediumDistance = translucentMediumDistance;
+  data.translucentRefractiveIndex = translucentRefractiveIndex;
+  data.cutoutTransmission = cutoutTransmission;
   data.shaderEmissionColor = { shaderEmissionColor.x,shaderEmissionColor.y,shaderEmissionColor.z };
   data.hasShaderEmission = hasShaderEmission;
+  data.mirror = mirror;
+  data.unlit = unlit;
   data.alphaTestCompareOp = static_cast<uint32_t>(alphaTestCompareOp);
   data.tFactor = tFactor;
   data.blendEnableBlending = static_cast<uint32_t>(blendMode.enableBlending);
@@ -98,6 +114,7 @@ XXH64_hash_t LegacyMaterialData::computeIdentityHash() const {
   data.isVertexColorBakedLighting = isVertexColorBakedLighting ? 1u : 0u;
   data.roughnessEncoding = roughnessEncoding;
   data.specularMetalStrength = static_cast<uint8_t>(std::clamp(specularMetalStrength, 0.f, 1.f) * 255.f + 0.5f);
+  data.skyLitParticle = skyLitParticle ? 1u : 0u;
 
   return hashStructByMemory<LegacyMaterialIdentityHashData,
       &LegacyMaterialIdentityHashData::colorTextureHash0,
@@ -107,9 +124,17 @@ XXH64_hash_t LegacyMaterialData::computeIdentityHash() const {
       &LegacyMaterialIdentityHashData::normalTextureHash,
       &LegacyMaterialIdentityHashData::roughnessTextureHash,
       &LegacyMaterialIdentityHashData::emissiveTextureHash,
+      &LegacyMaterialIdentityHashData::translucentLayerHash,
       &LegacyMaterialIdentityHashData::emissiveIntensity,
+      &LegacyMaterialIdentityHashData::translucentOpacity,
+      &LegacyMaterialIdentityHashData::translucentTint,
+      &LegacyMaterialIdentityHashData::translucentMediumDistance,
+      &LegacyMaterialIdentityHashData::translucentRefractiveIndex,
+      &LegacyMaterialIdentityHashData::cutoutTransmission,
       &LegacyMaterialIdentityHashData::shaderEmissionColor,
       &LegacyMaterialIdentityHashData::hasShaderEmission,
+      &LegacyMaterialIdentityHashData::mirror,
+      &LegacyMaterialIdentityHashData::unlit,
       &LegacyMaterialIdentityHashData::alphaTestCompareOp,
       &LegacyMaterialIdentityHashData::tFactor,
       &LegacyMaterialIdentityHashData::blendEnableBlending,
@@ -131,7 +156,7 @@ XXH64_hash_t LegacyMaterialData::computeIdentityHash() const {
       &LegacyMaterialIdentityHashData::isVertexColorBakedLighting,
       &LegacyMaterialIdentityHashData::roughnessEncoding,
       &LegacyMaterialIdentityHashData::specularMetalStrength,
-      &LegacyMaterialIdentityHashData::padding>(data);
+      &LegacyMaterialIdentityHashData::skyLitParticle>(data);
 }
 
 // The option values the material records read, captured once per GPU-write batch.
@@ -268,9 +293,10 @@ dxvk::OpaqueMaterialData LegacyMaterialData::createDefault() {
 
 template<> OpaqueMaterialData LegacyMaterialData::as() const {
   // Legacy materials have parameters that can directly carry over onto the opaque material.
-  const OpaqueMaterialData defaultLegacyOpaqueMaterial = createDefault();
   // Copy off the defaults, and make dynamic adjustments for the remaining params from this legacy material
-  OpaqueMaterialData opaqueMat(defaultLegacyOpaqueMaterial);
+  OpaqueMaterialData opaqueMat = createDefault();
+  // This runs for every changed draw, so the material is checked and hashed once and not per setter.
+  opaqueMat.beginEdits();
   if (LegacyMaterialDefaults::useAlbedoTextureIfPresent()) {
     opaqueMat.setAlbedoOpacityTexture(getColorTexture());
   }
@@ -293,6 +319,37 @@ template<> OpaqueMaterialData LegacyMaterialData::as() const {
     opaqueMat.setEmissiveIntensity(emissiveIntensity);
     if (hasShaderEmission) { opaqueMat.setEmissiveColorConstant(shaderEmissionColor); }
   }
+  if (skyLitParticle) {
+    opaqueMat.setSkyLitParticle(true);
+  }
+  if (cutoutTransmission > 0.f && !mirror && !opaqueMat.getEnableEmission()) {
+    // Thin-walled transmission splits the albedo into a reflected and a transmitted part (documentation/FoliageSystem.md,
+    // "Thin-walled transmission"). The texture is the color of the lit side, so the albedo is raised by the part that
+    // passes, and the lit side stays as bright as without it.
+    constexpr float kThinWallDistance = 0.01f;
+    constexpr float kTintGamma = 2.2f;
+    const float total = 1.f + cutoutTransmission;
+    opaqueMat.setAlbedoTint(Vector3(std::pow(total, 1.f / kTintGamma)));
+    opaqueMat.setSubsurfaceMeasurementDistance(kThinWallDistance);
+    opaqueMat.setSubsurfaceSingleScatteringAlbedo(Vector3(cutoutTransmission / total));
+    opaqueMat.setSubsurfaceSingleScatteringAlbedoTexture(getColorTexture());
+  }
+  if (mirror) {
+    // Household mirrors reflect about this share of the light.
+    opaqueMat.setAlbedoConstant(Vector3(0.95f));
+    opaqueMat.setRoughnessConstant(0.f);
+    opaqueMat.setMetallicConstant(1.f);
+  }
+  if (unlit) {
+    // A black metal has no reflection either. A colour texture stays for its opacity, so its colour is taken out by the tint.
+    opaqueMat.setAlbedoConstant(Vector3(0.f));
+    if (getColorTexture().isValid()) {
+      opaqueMat.setAlbedoTint(Vector3(0.f));
+    }
+    opaqueMat.setRoughnessConstant(1.f);
+    opaqueMat.setMetallicConstant(1.f);
+  }
+  opaqueMat.endEdits();
   // Indicate that we have an exact sampler to use on this material, directly from game
   if (getSampler().ptr()) {
     opaqueMat.setSamplerOverride(getSampler());
@@ -310,6 +367,32 @@ template<> TranslucentMaterialData LegacyMaterialData::as() const {
   TranslucentMaterialData transluscentMat;
   if (getSampler().ptr()) {
     transluscentMat.setSamplerOverride(getSampler());
+  }
+  if (translucentOpacity >= 0.f) {
+    // A blended sheet the frontend measured: thin glass that passes what the game's blend lets through. Thin-walled
+    // attenuation is transmittance^(thickness / 1), so a thickness of 1 makes the transmittance the share one pass
+    // through the sheet keeps at normal incidence, in any unit.
+    const auto transmittance = [this](float tint) { return std::clamp(tint >= 0.f ? tint : 1.f - translucentOpacity, 0.02f, 1.f); };
+    transluscentMat.setTransmittanceColor(Vector3(transmittance(translucentTint.x), transmittance(translucentTint.y),
+                                                  transmittance(translucentTint.z)));
+    if (translucentMediumDistance > 0.f) {
+      // A body of water, such as the sea: a medium the light passes through, which keeps the transmittance over this
+      // distance in world units, so deeper parts are darker (documentation/WorldSpaceShaderCapture.md, "Water").
+      transluscentMat.setEnableThinWalled(false);
+      transluscentMat.setTransmittanceMeasurementDistance(translucentMediumDistance);
+      // Its ripples, a normal map in the octahedral encoding translucent materials read (D3D9Rtx::waterNormalMap).
+      if (normalTexture.isValid()) {
+        transluscentMat.setNormalTexture(normalTexture);
+      }
+    } else {
+      transluscentMat.setEnableThinWalled(true);
+      transluscentMat.setThinWallThickness(1.f);
+    }
+    if (translucentLayer.isValid()) {
+      transluscentMat.setEnableDiffuseLayer(true);
+      transluscentMat.setTransmittanceTexture(translucentLayer);
+    }
+    transluscentMat.setRefractiveIndex(translucentRefractiveIndex >= 1.f ? std::min(translucentRefractiveIndex, 3.f) : 1.5f);
   }
   return transluscentMat;
 }
@@ -330,6 +413,11 @@ template<> RayPortalMaterialData LegacyMaterialData::as() const {
 
 
 MaterialData MaterialData::fromLegacy(const LegacyMaterialData& legacyMaterial) {
+  if (legacyMaterial.translucentOpacity >= 0.f) {
+    MaterialData material(legacyMaterial.as<TranslucentMaterialData>());
+    material.m_usesLegacyDefaults = true;
+    return material;
+  }
   MaterialData material(legacyMaterial.as<OpaqueMaterialData>());
   material.m_usesLegacyDefaults = true;
   return material;

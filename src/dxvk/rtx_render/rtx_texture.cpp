@@ -152,17 +152,23 @@ namespace dxvk {
     return texture;
   }
 
-  DxvkImageCreateInfo ManagedTexture::imageCreateInfo() const {
-    const AssetInfo& assetInfo = m_assetData->info();
+  VkFormat ManagedTexture::imageFormat() const {
+    const VkFormat format = m_assetData->info().format;
 
     // The nvtt_exporter tool used for png->dds conversion in the TREX export cannot specify SRGB, so we rely on the USD color space
     // setting, and override the format here.  Only applies to BC* formats, since that's all the png->dds conversion flow will generate.
-    VkFormat format = m_colorSpace == ColorSpace::FORCE_BC_SRGB ? TextureUtils::toSRGB(assetInfo.format) : assetInfo.format;
+    return m_colorSpace == ColorSpace::FORCE_BC_SRGB ? TextureUtils::toSRGB(format) : format;
+  }
+
+  DxvkImageCreateInfo ManagedTexture::imageCreateInfo() const {
+    const AssetInfo& assetInfo = m_assetData->info();
+    const VkFormat format = imageFormat();
 
     DxvkImageCreateInfo desc{};
     desc.type = VK_IMAGE_TYPE_2D;
     desc.format = format;
-    desc.flags = 0;
+    // The terrain baker reads an sRGB texture through a view without the decode (TerrainBaker::encodedTexture).
+    desc.flags = TextureUtils::isSRGB(format) ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0;
     desc.sampleCount = VK_SAMPLE_COUNT_1_BIT;
     desc.extent = assetInfo.extent;
     desc.numLayers = assetInfo.numLayers;

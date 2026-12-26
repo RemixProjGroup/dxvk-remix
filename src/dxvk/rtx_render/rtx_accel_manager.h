@@ -200,6 +200,10 @@ public:
              "every few frames otherwise moves between the static and the volatile buckets and rebuilds both, with all "
              "the static geometry they hold. The first upload of new geometry does not count. Volatile buckets fold back "
              "into their static cluster only while rtx.accel.clusterYoungFrames is above 0. 0 = off.");
+  RTX_OPTION("rtx.accel", bool, logParticles, false,
+             "Diagnostic: logs in every frame what the ray tracing scene holds of each particle instance: whether a TLAS has "
+             "it, its mask and flags, its place, its triangles, and the frames its geometry and its BLAS were last written. For "
+             "particles that vanish for single frames. Writes several lines per frame.");
 
   AccelManager(AccelManager const&) = delete;
   AccelManager& operator=(AccelManager const&) = delete;
@@ -240,6 +244,9 @@ public:
   // With rtx.trackDynamicBlasOnChange off, no command list after the entry's last frame tracks them, but the next
   // frame may still trace that frame's TLAS, which references them.
   void retireDynamicBlas(const Rc<DxvkContext>& ctx, BlasEntry& blasEntry);
+
+  // rtx.accel.logParticles.
+  void logParticleInstances(const InstanceManager& instanceManager) const;
 
   // Prepares instance buffers for rendering by the GPU
   void prepareSceneData(Rc<DxvkContext> ctx, class DxvkBarrierSet& execBarriers, InstanceManager& instanceManager);
@@ -338,6 +345,21 @@ public:
   // allocates what it needs. Returns the size dropped.
   VkDeviceSize trimScratchBuffer();
 
+  // Why a geometry's own BLAS was fully built and not refit.
+  enum class BuildCause : uint32_t {
+    NewGeometry,    // it had no BLAS
+    OtherSize,      // the BLAS would have another size, as with other vertex or triangle counts
+    OtherTriangles, // the index data changed in place
+    OtherFlags,     // static geometry that starts to change, or changing geometry that came to rest
+    HiddenVertices,
+    MicromapBinding,
+    HadMicromap,    // a BLAS with a micromap is never refit
+    Compacted,
+    RefitLimit,
+    Particles,
+    Count
+  };
+
   // Build activity accumulated since the last takeBuildStats() call, for the [AccelMem] log.
   struct BuildStats {
     uint32_t frames = 0;
@@ -363,8 +385,12 @@ public:
     uint32_t clusterFolds = 0;          // aged young buckets folded into their cluster
     // Per-geometry (dynamic / shared) BLAS work
     uint32_t dynamicBuilt = 0;
+    uint32_t dynamicBuiltBy[uint32_t(BuildCause::Count)] = {};
     uint32_t dynamicRefit = 0;
     uint32_t refitLimitRebuilds = 0;    // rtx.maxBlasRefitsBeforeRebuild
+    uint32_t hiddenVertexRebuilds = 0;  // refits of geometry that can hide vertices, rebuilt instead
+    uint32_t hiddenVertexRefits = 0;    // refits of geometry that can hide vertices, taken because it hides the same ones
+    uint32_t changingWithoutOmm = 0;    // rtx.opacityMicromap.changingGeometryFrames
     uint32_t particleRebuilds = 0;      // rtx.rebuildParticleBlas
     uint32_t particleSpareReuses = 0;   // ... of which went into the geometry's spare BLAS
     uint32_t ommBlasRefitsAvoided = 0;  // rtx.mergedBlasNoRefitOfOmmBlas
@@ -434,6 +460,7 @@ public:
   // rtx.accelDirtyLogTopN: logs [AccelDirty] (top N meshes dirtying merged buckets since the
   // last call) and [AccelSpatial] (merged bucket extent / overlap), then resets the tally.
   void logDirtyAttribution(uint32_t topN, uint32_t frames, const std::vector<RtInstance*>& liveInstances);
+  static const char* buildCauseName(BuildCause cause);
 
 private:
   enum class DirtyReason : uint32_t { Move, Hide, Geometry, Omm, Relinked, KeyChange, Identity, Count };
@@ -446,12 +473,22 @@ private:
     bool skinned = false;
   };
   std::unordered_map<uint64_t, DirtyAttribution> m_dirtyAttribution;
+  // rtx.accelDirtyLogTopN: the full builds of geometry with a BLAS of its own, by color texture, since a new geometry
+  // has a new hash each time.
+  struct BuildAttribution {
+    uint32_t counts[uint32_t(BuildCause::Count)] = {};
+    uint32_t total = 0;
+    uint32_t prims = 0;
+    Vector3 samplePos;
+  };
+  std::unordered_map<uint64_t, BuildAttribution> m_buildAttribution;
   float m_lastMergedBucketCellSize = 0.f;
   // The first frame at which a cached young / volatile bucket can fold (UINT32_MAX = none).
   uint32_t m_nextClusterFoldFrame = UINT32_MAX;
   // rtx.accel.originTranslation: sum of origin-shift deltas so far (render = absolute + shift).
   double m_originShift[3] = { 0.0, 0.0, 0.0 };
   void noteDirtyInstance(const RtInstance& instance, DirtyReason reason);
+  void noteFullBuild(const RtInstance& instance, BuildCause cause);
 
   // A run of surfaces that use unordered approximations, for rtx.trackParticleObjects.
   struct ParticleSurfaces {
@@ -544,9 +581,8 @@ private:
   bool validateUpdateMode(const VkAccelerationStructureBuildGeometryInfoKHR& oldInfo, const VkAccelerationStructureBuildGeometryInfoKHR& newInfo);
 
   SurfaceTable m_surfaceTable;
-  // The primitive count of each surface of a run, gathered by the first uploadSurfaceData after the table was rebuilt.
+  // The number of primitive IDs each surface of a run takes (countPrimitiveIds), gathered by every uploadSurfaceData.
   std::vector<uint32_t> m_primitiveCounts;
-  bool m_primitiveCountsStale = true;
   std::vector<VkAccelerationStructureInstanceKHR> m_mergedInstances[Tlas::Count];
   AccelSizeCache m_tlasSizeCache[Tlas::Count];
   std::vector<Rc<PooledBlas>> m_blasPool;
@@ -840,6 +876,8 @@ private:
     uint32_t frameIssued;
   };
   static constexpr uint32_t kCompactionQuerySlots = 128;
+  // A shared model (BlasEntry::sharedModel) was drawn since the start.
+  bool m_hasSharedModels = false;
   VkQueryPool m_compactionQueryPool = VK_NULL_HANDLE;
   std::vector<CompactionQuery> m_compactionQueries;
   std::vector<uint32_t> m_freeCompactionSlots;

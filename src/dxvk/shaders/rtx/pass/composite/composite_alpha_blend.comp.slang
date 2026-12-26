@@ -44,6 +44,8 @@ groupshared uint samplePixel[16 * 8];
 static const int kMaxSparseSearchIterationCount = 32;
 // The number of matching neighbors whose lighting match averaging averages.
 static const int kMaxSearchMatchCount = 4;
+// The lowest cosine between the normals of an alpha blend surface and of the opaque surface that backs it.
+static const float kMinBackingNormalSimilarity = 0.5f;
 
 // Returns the lighting of a neighbor, applied to the alpha blend surface's color.
 vec3 calculateNeighborLight(int2 neighborPixel, AlphaBlendSurface surface)
@@ -82,6 +84,16 @@ vec3 calculateNeighborLight(int2 neighborPixel, AlphaBlendSurface surface)
   return neighborLight;
 }
 
+// Returns true when the opaque surface of the pixel lies right behind the alpha blend surface, as a wall does behind a stain.
+// The gap is measured along the normal, so it does not grow at grazing angles.
+bool isBackedByPrimarySurface(int2 pixel, AlphaBlendSurface surface, vec3 viewDirection, float primaryDistance)
+{
+  const vec3 primaryNormal = PrimaryVirtualWorldNormalPerceptualRoughness[pixel].xyz * 2 - 1;
+  const float gap = abs((primaryDistance - surface.hitT) * dot(viewDirection, surface.normal));
+
+  return gap <= cb.stochasticAlphaBlendBackingDistance && dot(primaryNormal, surface.normal) > kMinBackingNormalSimilarity;
+}
+
 [shader("compute")]
 [numthreads(COMPOSITE_THREAD_GROUP_WIDTH, COMPOSITE_THREAD_GROUP_HEIGHT, 1)]
 void main(uint2 thread_id : SV_DispatchThreadID, uint2 localIndex : SV_GroupThreadID)
@@ -116,7 +128,16 @@ void main(uint2 thread_id : SV_DispatchThreadID, uint2 localIndex : SV_GroupThre
     int2 neighborPixel = centerPixel;
     float radius = cb.stochasticAlphaBlendInitialSearchRadius;
     float closestDepth = 1e10;
-    bool found = false;
+    const bool hasPrimaryLighting = !primaryMiss &&
+      (cb.sparseRenderingArgs.mode == SparseRenderingMode::Off || isActivePixelFromMask(SparseRenderingActivePixelMask, thread_id));
+    const bool isBacked = cb.stochasticAlphaBlendBackingDistance > 0.0f && hasPrimaryLighting &&
+      isBackedByPrimarySurface(centerPixel, surface, primaryRayDirections.worldDirection, viewDistance);
+    bool found = isBacked;
+
+    if (isBacked)
+    {
+      surfaceLight = calculateNeighborLight(centerPixel, surface);
+    }
 
     if (cb.stochasticAlphaBlendUseNeighborSearch)
     {
@@ -232,7 +253,7 @@ void main(uint2 thread_id : SV_DispatchThreadID, uint2 localIndex : SV_GroupThre
       }
       centerPixel = neighborPixel;
 
-      if (isMatchAveragingActive)
+      if (isMatchAveragingActive && !isBacked)
       {
         found = matchCount > 0;
         if (found)
@@ -240,7 +261,7 @@ void main(uint2 thread_id : SV_DispatchThreadID, uint2 localIndex : SV_GroupThre
           surfaceLight += accumulatedNeighborLight / float(matchCount);
         }
       }
-      else if (found)
+      else if (found && !isBacked)
       {
         surfaceLight += calculateNeighborLight(centerPixel, surface);
       }
@@ -250,9 +271,7 @@ void main(uint2 thread_id : SV_DispatchThreadID, uint2 localIndex : SV_GroupThre
     {
       uint froxelVolumeHint = froxelVolumeMain;
 
-      MinimalSurfaceInteraction surfaceInteraction = (MinimalSurfaceInteraction)0;
-      surfaceInteraction.position = surfacePosition;
-      vec3 radiance = evalVolumetricConsumerNEE(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg, cb.volumeArgs, surfaceInteraction, froxelVolumeHint);
+      vec3 radiance = evalVolumetricConsumerNEE(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg, cb.volumeArgs, surfacePosition, froxelVolumeHint);
       surfaceLight = radiance * surface.color.xyz * cb.stochasticAlphaBlendRadianceVolumeMultiplier;
     }
   }

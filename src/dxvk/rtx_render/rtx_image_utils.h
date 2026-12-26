@@ -77,5 +77,35 @@ namespace dxvk {
      */
     void specGlossRepack(const Rc<DxvkContext>& ctx, const Rc<DxvkImageView>& source,
                          const Rc<DxvkImageView>& repacked) const;
+
+    /**
+     * \brief Copies a tangent-space normal map (X in red, Y in green) with X, Y or both turned over
+     *
+     * \param [in] source The normal map, with all its mip levels
+     * \param [in] flipped A view of one mip level each, as many as the copy has
+     */
+    void flipNormalMap(const Rc<DxvkContext>& ctx, const Rc<DxvkImageView>& source,
+                       const std::vector<Rc<DxvkImageView>>& flipped, bool flipX, bool flipY) const;
+
+    /**
+     * \brief Writes an emission map times a colour texture, both as the shader of a game multiplies them
+     *
+     * \param [in] map The emission map, or nullptr for the colour texture and the tint alone
+     * \param [in] colour The colour texture, whose size may differ
+     * \param [in] tint A colour that the product is multiplied by
+     * \param [in] product A view of one mip level each. It is gamma encoded
+     */
+    void multiplyEmission(const Rc<DxvkContext>& ctx, const Rc<DxvkImageView>& map, const Rc<DxvkImageView>& colour,
+                          const Vector3& tint, const std::vector<Rc<DxvkImageView>>& product) const;
+
+    /**
+     * \brief Writes a tangent-space normal map in the octahedral encoding a translucent material reads
+     *
+     * \param [in] source The normal map, whose channels hold -1 to 1 as 0 to 1. Only its first mip level is read
+     * \param [in] ripples A view of one mip level each, the first as large as the source
+     * \param [in] strength Multiplies the slopes of the normals
+     */
+    void encodeWaterRipples(const Rc<DxvkContext>& ctx, const Rc<DxvkImageView>& source,
+                            const std::vector<Rc<DxvkImageView>>& ripples, float strength) const;
   };
 }

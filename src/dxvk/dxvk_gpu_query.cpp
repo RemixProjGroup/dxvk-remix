@@ -334,7 +334,8 @@ namespace dxvk {
 
   void DxvkGpuQueryManager::writeTimestamp(
     const Rc<DxvkCommandList>&  cmd,
-    const Rc<DxvkGpuQuery>&     query) {
+    const Rc<DxvkGpuQuery>&     query,
+          DxvkCmdBuffer         cmdBuffer) {
     DxvkGpuQueryHandle handle = m_pool->allocQuery(query->type());
     
     query->begin(cmd);
@@ -348,15 +349,21 @@ namespace dxvk {
     }
     // NV-DXVK end
 
-    cmd->cmdResetQuery(
-      handle.queryPool,
-      handle.queryId,
-      handle.resetEvent);
-    
+    // The other resets run at the end of the init buffer, too late for a timestamp in it.
+    if (cmdBuffer == DxvkCmdBuffer::InitBuffer && handle.resetEvent == VK_NULL_HANDLE) {
+      cmd->cmdResetQueryPool(handle.queryPool, handle.queryId, 1);
+    } else {
+      cmd->cmdResetQuery(
+        handle.queryPool,
+        handle.queryId,
+        handle.resetEvent);
+    }
+
     cmd->cmdWriteTimestamp(
       VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
       handle.queryPool,
-      handle.queryId);
+      handle.queryId,
+      cmdBuffer);
     
     cmd->trackResource<DxvkAccess::None>(query);
   }

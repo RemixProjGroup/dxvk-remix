@@ -2888,6 +2888,21 @@ namespace dxvk {
   }
   
   
+  uint32_t SpirvModule::opPackUnorm4x8(
+          uint32_t                resultType,
+          uint32_t                operand) {
+    uint32_t resultId = this->allocateId();
+    
+    m_code.putIns (spv::OpExtInst, 6);
+    m_code.putWord(resultType);
+    m_code.putWord(resultId);
+    m_code.putWord(m_instExtGlsl450);
+    m_code.putWord(spv::GLSLstd450PackUnorm4x8);
+    m_code.putWord(operand);
+    return resultId;
+  }
+  
+  
   uint32_t SpirvModule::opPackHalf2x16(
           uint32_t                resultType,
           uint32_t                operand) {

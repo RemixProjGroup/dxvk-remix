@@ -19,6 +19,8 @@
 * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 * DEALINGS IN THE SOFTWARE.
 */
+#include <cmath>
+
 #include "rtx_nee_cache.h"
 #include "dxvk_device.h"
 #include "rtx.h"
@@ -148,6 +150,23 @@ namespace dxvk {
     constants.neeCacheArgs.learningRate = learningRate();
     constants.neeCacheArgs.resolution = resolution();
     constants.neeCacheArgs.minRange = minRange() * RtxOptions::sceneScale();
+    {
+      // One line when the cell size changes. Within minRange of the camera every cell has the size of the level of
+      // minRange (computeLogGridPos in nee_cache.h): e to the whole part of ln(minRange), divided by the resolution.
+      static float loggedRange = -1.f;
+      static float loggedResolution = -1.f;
+      const float range = constants.neeCacheArgs.minRange;
+      const float cellResolution = constants.neeCacheArgs.resolution;
+      if (range != loggedRange || cellResolution != loggedResolution) {
+        loggedRange = range;
+        loggedResolution = cellResolution;
+        const float cell = range > 0.f && cellResolution > 0.f ? std::exp(std::floor(std::log(range))) / cellResolution : 0.f;
+        const float unitsPerMeter = RtxOptions::getMeterToWorldUnitScale();
+        Logger::report(str::format("[NeeCache] cells within ", range, " world units of the camera are ", cell,
+                                   " world units wide (", cell / unitsPerMeter, " m at sceneScale ", RtxOptions::sceneScale(),
+                                   "); farther cells grow with the distance, each level e times the last"));
+      }
+    }
     constants.neeCacheArgs.approximateParticleLighting = approximateParticleLighting();
     constants.neeCacheArgs.triangleExplorationRangeRatio = triangleExplorationRangeRatio();
     constants.neeCacheArgs.triangleExplorationAcceptRangeRatio = triangleExplorationAcceptRangeRatio();

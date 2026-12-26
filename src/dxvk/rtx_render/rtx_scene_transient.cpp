@@ -230,8 +230,12 @@ namespace dxvk {
       RetainedScene::GeomKey key;
       key.mesh = reinterpret_cast<uintptr_t>(state.mesh);
       key.submesh = uint32_t(i);
-      key.material = drawCall.materialIndependentGeometry ? drawCall.geometryShareKey : drawCall.getMaterialData().getHash();
-      key.owner = entry.skinned || state.deforming ? entry.id : 0;
+      // Geometry the entry owns stays the same geometry when its material changes.
+      if (entry.skinned || state.deforming) {
+        key.owner = entry.id;
+      } else {
+        key.material = drawCall.materialIndependentGeometry ? drawCall.geometryShareKey : drawCall.getMaterialData().getHash();
+      }
       bool jumped = false;
       Geometry* geometry = m_retained.acquireGeometry(ctx, key, drawCall, &jumped);
       sub.geometry = geometry;
@@ -258,6 +262,9 @@ namespace dxvk {
       }
       if (jumped) {
         instance->teleport(instance->surface.objectToWorld, instance->surface.objectToWorld);
+      }
+      if (key.owner != 0) {
+        m_retained.rebuildForOpacity(geometry->blas, *instance);
       }
       instance->setSceneOwnedHandle(entry.id);
       if (state.frontendResolved) {

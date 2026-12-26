@@ -357,7 +357,8 @@ namespace dxvk {
       hashSourceData.numTriangles = instance.getBlas()->modifiedGeometryData.calculatePrimitiveCount();
       hashSourceData.texCoordHash = instance.getTexcoordHash();
       hashSourceData.indexHash = instance.getIndexHash();
-      // ToDo add vertexOpacityHash
+      // The micromap of a blended surface holds for every vertex opacity (bake_opacity_micromap.comp.slang).
+      // ToDo add vertexOpacityHash for alpha tested surfaces
     }
 
     // Select OmmFormat for the OMM request
@@ -656,6 +657,7 @@ namespace dxvk {
 
     RemixGui::Checkbox("Show Advanced Settings", &OpacityMicromapOptions::showAdvancedOptionsObject());
     RemixGui::Checkbox("Enable Binding", &OpacityMicromapOptions::enableBindingObject());
+    RemixGui::DragInt("Leave Out Changing Geometry [frames]", &OpacityMicromapOptions::changingGeometryFramesObject(), 0.1f, 0, 120, "%d", sliderFlags);
     ADVANCED(RemixGui::Checkbox("Enable Baking Arrays", &OpacityMicromapOptions::enableBakingArraysObject()));
     ADVANCED(RemixGui::Checkbox("Enable Building", &OpacityMicromapOptions::enableBuildingObject()));
 
@@ -1233,6 +1235,17 @@ namespace dxvk {
     if (instance.testCategoryFlags(InstanceCategories::IgnoreOpacityMicromap) ||
         instance.testCategoryFlags(InstanceCategories::Terrain) ||
         instance.testCategoryFlags(InstanceCategories::IgnoreAlphaChannel)) {
+      return false;
+    }
+
+    // The opacity of a decal with a layered albedo is its mix's coverage, not the albedo texture's alpha
+    // (documentation/ShaderLayers.md).
+    if (instance.surface.hasShaderLayers && instance.surface.alphaState.isDecal) {
+      return false;
+    }
+
+    // A micromap bakes the albedo's opacity alone, so it would ignore a texture cutout (documentation/OpacityCutout.md).
+    if (instance.getBlas() != nullptr && instance.getBlas()->input.cutout != nullptr) {
       return false;
     }
 
