@@ -1200,6 +1200,10 @@ namespace dxvk {
                  "Offset the shadow ray origin along the triangle vertex normals to avoid self-intersection. "
                  "Helps to remove the triangular shadow artifacts on a terminator region. "
                  "Note that it may introduce a noticeable light leaking if the geometry is low-poly.");
+      RTX_OPTION("rtx.shadowTerminator", bool, stopAtSurfaces, false,
+                 "Ends the shadow terminator offset in front of the first surface it would pass through, so that shadow rays never start behind a wall. "
+                 "Without it, long offsets (maxLength) let light through at the corners of rooms. "
+                 "Costs one very short ray per pixel whose offset is longer than 5 mm.");
       RTX_OPTION("rtx.shadowTerminator", float, maxArea, 0.05f, "If a polygon area is larger than this value (in square meters), then a shadow terminator offset will not be applied.");
       RTX_OPTION("rtx.shadowTerminator", float, maxLength, 0.02f, "Clamp shadow terminator length by this value (in meters).");
     };

@@ -2316,7 +2316,9 @@ namespace dxvk {
     constants.shadowTerminatorArgs.soften = RtxOptions::ShadowTerminator::soften();
 
     // Note: shadow terminator image are allocated/freed based on this RtxOption
-    constants.shadowTerminatorArgs.enableOffset = RtxOptions::ShadowTerminator::enableOffset();
+    // 1 = on, 2 = on and ended in front of the first surface it would pass through
+    constants.shadowTerminatorArgs.enableOffset = !RtxOptions::ShadowTerminator::enableOffset() ? 0u
+      : RtxOptions::ShadowTerminator::stopAtSurfaces() ? 2u : 1u;
     constants.shadowTerminatorArgs.maxArea = std::max(0.f, RtxOptions::ShadowTerminator::maxArea() * RtxOptions::getMeterToWorldUnitScale() * RtxOptions::getMeterToWorldUnitScale());
     constants.shadowTerminatorArgs.maxLength = std::max(0.f, RtxOptions::ShadowTerminator::maxLength() * RtxOptions::getMeterToWorldUnitScale());
 
