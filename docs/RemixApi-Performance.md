@@ -528,8 +528,10 @@ is off (it is on by default).
 **Never gate your loading on driver usage.** Allocated and usage figures include free space inside the allocator's
 chunks, which does not shrink when you free things. One host paused its resolves above 90% of allocated memory. With
 3.6 GiB free inside chunks and none empty, the figure never fell, loading stopped for good, and the game's own
-renderer showed through. `usageBytes` already subtracts that free space. `level` runs from 0 to 3, and
-`requestHostRelease` is set from `rtx.vramBudget.hostSignalLevel` (level 2).
+renderer showed through. `usageBytes` already subtracts the free space new allocations can fill (gaps of 1 MiB or
+more). `level` runs from 0 to 3, and
+`requestHostRelease` is set from `rtx.vramBudget.hostSignalLevel` (level 2) while `bytesToRelease` is above 0. The level
+itself holds for a while after usage falls, so do not release on `level` alone.
 
 **Release whole areas.** A resource can only go back to the driver when its chunk empties. In one test a host parked
 about 4000 scattered objects, which only added free space: 5.2 GB sat in 147 chunks, none empty. The runtime now
@@ -553,6 +555,7 @@ memory the old scene held.
 | `[AccelMem]` | `rtx.accelMemoryLogIntervalFrames` (300; 0 = off) | BLAS memory, what dirtied merged buckets, and the heap |
 | `[VramBudget]` | `rtx.vramBudget.logIntervalFrames` (300) and on level change | Demand against budget, what was freed, allocation time |
 | `[VramGrowth]` | When usage moved by 128 MiB (at most every 5 s), else every minute; never held back by the repeat limit | Driver usage, allocator totals and every category, D3D9 textures the game holds, images alive after the game released them, change since the last line |
+| `[VramBlocks]` | With every `[VramBudget]` line | Blocks opened and freed, own allocations, free and usable free space per block kind |
 | `[SceneRetained]` | Every 600 frames | Direct and legacy counts, why entries are legacy |
 | `[SceneInput]` | Every 300 frames, when anything was counted | Rejected and fixed input, and `liveMesh` repeats |
 | `[PerfFrame]`, `[PerfGpu]`, `[PerfCpu]`, `[PerfApi]`, `[SceneStats]`, `[Spike]` | `rtx.profile.detailedLogging` | The detail below |

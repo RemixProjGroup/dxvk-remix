@@ -22,6 +22,7 @@
 #pragma once
 
 #include "dxvk_adapter.h"
+#include "dxvk_memory_policy.h"
 
 namespace dxvk {
   
@@ -370,7 +371,7 @@ namespace dxvk {
 
     // Fragmentation diagnostics. Chunk size, bytes free, largest free slice.
     VkDeviceSize getSize() const { return m_memory.memSize; }
-    VkDeviceSize getFreeBytes() const { return m_freeBytes; }
+    VkDeviceSize getFreeBytes() const { return m_freeList.freeBytes(); }
     DxvkMemoryFlags getHints() const { return m_hints; }
 
     // A draining chunk takes no new allocations while other chunks can, so it empties as
@@ -379,29 +380,22 @@ namespace dxvk {
     void setDraining(bool draining) { m_draining.store(draining, std::memory_order_relaxed); }
 
     void getFreeSpace(VkDeviceSize& freeBytes, VkDeviceSize& largestFreeSlice) const {
-      freeBytes = 0;
-      largestFreeSlice = 0;
-      for (const auto& slice : m_freeList) {
-        freeBytes += slice.length;
-        largestFreeSlice = std::max(largestFreeSlice, slice.length);
-      }
+      freeBytes = m_freeList.freeBytes();
+      largestFreeSlice = m_freeList.largestSlice();
     }
 
+    // Free bytes in slices large enough to take a typical allocation of the chunk's class.
+    VkDeviceSize getUsableFreeBytes() const;
+
   private:
-    
-    struct FreeSlice {
-      VkDeviceSize offset;
-      VkDeviceSize length;
-    };
     
     DxvkMemoryAllocator*  m_alloc;
     DxvkMemoryType*       m_type;
     DxvkDeviceMemory      m_memory;
     DxvkMemoryFlags       m_hints;
-    VkDeviceSize          m_freeBytes;
     std::atomic<bool>     m_draining = { false };
 
-    std::vector<FreeSlice> m_freeList;
+    memory_policy::FreeList m_freeList;
 
     bool checkHints(DxvkMemoryFlags hints) const;
     
@@ -511,6 +505,7 @@ namespace dxvk {
       VkDeviceSize chunkBytes = 0;
       VkDeviceSize freeBytes = 0;
       VkDeviceSize largestFreeSlice = 0;
+      VkDeviceSize usableFreeBytes = 0;
     };
 
     struct ChunkUsage {
@@ -518,6 +513,7 @@ namespace dxvk {
       uint32_t     emptyChunkCount = 0;
       VkDeviceSize chunkBytes = 0;
       VkDeviceSize freeBytes = 0;
+      VkDeviceSize usableFreeBytes = 0;
       VkDeviceSize largestFreeSlice = 0;
       PoolUsage    pools[uint32_t(ChunkPool::Count)];
     };
@@ -537,14 +533,17 @@ namespace dxvk {
       double   maxMs = 0.0;
       uint32_t chunksMade = 0;
       uint32_t chunksFreed = 0;
+      uint32_t ownMade = 0;
+      uint32_t ownFreed = 0;
     };
 
     // Frees empty chunks beyond the first of each chunk class, at most maxFrees of them.
     void freeSpareChunks(uint32_t maxFrees);
 
-    // While set, an allocation that fits no other chunk uses free space in a draining chunk
-    // before a new chunk is made. The VRAM budget sets it below pressure level 2.
-    void setDrainingBeforeNewChunk(bool enable) { m_drainingBeforeNewChunk.store(enable, std::memory_order_relaxed); }
+    // Scene-content allocations (DxvkMemoryFlag::Application) of at least this size get device memory
+    // of their own, so freeing one returns its memory to the driver. 0 leaves them to the general
+    // DedicatedAllocationThreshold. The VRAM budget sets it from rtx.vramBudget.ownMemoryMinSizeMB.
+    void setSceneContentOwnMemoryMinSize(VkDeviceSize size) { m_sceneOwnMemoryMinSize.store(size, std::memory_order_relaxed); }
     AllocTiming takeAllocTiming();
 
     // vkAllocateMemory calls and chunk counts since the device was created. takeAllocTiming does not reset them.
@@ -556,6 +555,9 @@ namespace dxvk {
       uint64_t chunksFreed = 0;
     };
     AllocTotals getAllocTotals() const;
+
+    // Live device memory objects that are not chunks.
+    uint32_t ownAllocationCount() const { return m_ownLiveCount.load(std::memory_order_relaxed); }
 
   private:
 
@@ -573,7 +575,10 @@ namespace dxvk {
     std::atomic<uint32_t> m_allocCalls = { 0u };
     std::atomic<uint32_t> m_chunksMade = { 0u };
     std::atomic<uint32_t> m_chunksFreed = { 0u };
-    std::atomic<bool>     m_drainingBeforeNewChunk = { true };
+    std::atomic<uint32_t> m_ownMade = { 0u };
+    std::atomic<uint32_t> m_ownFreed = { 0u };
+    std::atomic<uint32_t> m_ownLiveCount = { 0u };
+    std::atomic<VkDeviceSize> m_sceneOwnMemoryMinSize = { VkDeviceSize(4) << 20 };
     std::atomic<uint64_t> m_allocNsTotal = { 0u };
     std::atomic<uint64_t> m_allocNsMax = { 0u };
 

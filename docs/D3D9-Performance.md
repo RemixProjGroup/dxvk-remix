@@ -588,8 +588,9 @@ minus 526 MiB free inside chunks, to release 0 MiB | dxvk allocated 1849 MiB, us
 | app buffers 44 MiB, app textures 590 MiB ..., accel 11 MiB, material textures 3 MiB, OMM 167 MiB / 1078 MiB ...
 ```
 
-**Read `demand`, not driver usage.** Demand is the process's GPU memory use minus free space inside Remix's memory
-blocks, which new allocations fill first. Driver usage overstates it, here by 526 MiB.
+**Read `demand`, not driver usage.** Demand is the process's GPU memory use minus the free space inside Remix's memory
+blocks that new allocations can fill (gaps of 1 MiB or more). Driver usage overstates it, here by 526 MiB. High
+driver usage alone never lowers quality: Remix only frees idle memory and empty blocks then, faster above `highPercent`.
 
 | Level | Starts at (`demand` / `budget`) | What Remix does |
 | :-- | :-- | :-- |
@@ -597,6 +598,21 @@ blocks, which new allocations fill first. Driver usage overstates it, here by 52
 | 1 Elevated | `rtx.vramBudget.elevatedPercent` (90) | Frees idle BLASes, scratch memory and empty blocks. OMM cache halved, replacement texture budget × 0.75. |
 | 2 High | `highPercent` (94) | OMM cache quartered, replacement texture budget × 0.5. |
 | 3 Critical | `criticalPercent` (97) | The highest level. |
+
+### `[VramBlocks]`
+
+One line after each `[VramBudget]` line, for fragmentation inside Remix's memory blocks:
+
+```text
+[VramBlocks] frame=16343 level=2 driverMiB=10917 budgetMiB=10839 driverPct=100.7 allocatedMiB=10315 usedMiB=7848
+creditedFreeMiB=1900 blocksOpened=3 blocksFreed=5 ownMade=12 ownFreed=10 ownLive=140 ownMiB=2900 other.blocks=28 ...
+app.blocks=176 app.draining=0 app.blockMiB=5152 app.freeMiB=1030 app.usableFreeMiB=900 ...
+```
+
+`blocksOpened` and `blocksFreed` count blocks since the last line, and `own*` count allocations with memory of their own
+(scene content from `rtx.vramBudget.ownMemoryMinSizeMB`, 4 MiB). Per block kind (`other`, `accel`, `OMM`, `app`,
+`geometry`), `freeMiB` is all free space and `usableFreeMiB` the part in gaps of 1 MiB or more, which `creditedFreeMiB`
+sums. A `freeMiB` that keeps rising while `blocksOpened` stays above `blocksFreed` is fragmentation, not content.
 
 At levels 1 and above, your textures drop mips and your micromaps get evicted, so a mod at level 1 or above loses
 quality or speed. Lower your texture sizes first. `app textures` is the game's own, and `material textures` holds streamed material textures such as your replacements.
