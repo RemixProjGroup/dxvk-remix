@@ -30,11 +30,6 @@ Entry format:
 
 ## 2026-12-26
 
-### Materials that glow with an intensity of zero take no light sample numbers
-Only surfaces that can emit light take one of the 134,217,727 triangle numbers of the NEE cache. A material with emission turned on and an intensity of 0 still counted as one, so many copies of such a model could leave lamps and signs elsewhere without a number.
-- Options: none.
-- Commits: the commit that adds this entry.
-
 The entries of this day bring the world-space capture work of December to the trunk. World-space capture ray traces D3D9 games that draw with vertex shaders. [WorldSpaceShaderCaptureGuide.md](../documentation/WorldSpaceShaderCaptureGuide.md) is the way to set up a game, and [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md) is the reference. Every option named here is off by default unless the entry says otherwise, and `rtx.worldSpaceCapture.enable` is off by default as before. "Quiet mode" in the measurements is an RTX 5080 Laptop at reduced power.
 
 ### World-space capture: more draws find their place
@@ -265,6 +260,16 @@ Some games paint grass, asphalt and roofs with a base colour of only about 0.02,
 - Ground bake: baking roads laid close above the terrain as layers over it. Beside a tall terrain tile every raised floor counted as lying on the ground.
 - Ground bake: judging ground as a height field seen from above. It added one small strip to the bake.
 - Commits: 3ece05e3ce4, 1954ee1e7e7.
+
+### Additive effects drawn twice blend as their solid draw does
+When a game draws the same object twice in a frame and the second draw is solid, the object takes the blending of that second draw. With `rtx.wboitAdditiveBlending` it kept the mark of an additive effect from the first one. The description of the option now also says that single bright effects get dimmer with it, and that it needs `rtx.enableEmissiveBlendModeTranslation`.
+- Options: only the description of `rtx.wboitAdditiveBlending` changed.
+- Commits: the commit that adds this entry.
+
+### Materials that glow with an intensity of zero take no light sample numbers
+Only surfaces that can emit light take one of the 134,217,727 triangle numbers of the NEE cache. A material with emission turned on and an intensity of 0 still counted as one, so many copies of such a model could leave lamps and signs elsewhere without a number.
+- Options: none.
+- Commits: the commit that adds this entry.
 
 ## 2026-12-24
 

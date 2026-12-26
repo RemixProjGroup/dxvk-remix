@@ -1278,8 +1278,9 @@ namespace dxvk {
       "Blends additive effects, such as fire, sparks, light shafts and rain streaks, by adding their light and leaving what "
       "is behind them as it is. Without it such an effect also covers what is behind it by its brightness times its "
       "opacity, so a faint effect in front of a bright background darkens it. Turn it on when rain, dust or glows look "
-      "dark against the sky. Effects that overlap add up, so dense fire can get brighter. Only applies while "
-      "rtx.wboitEnabled is on.");
+      "dark against the sky. Effects that overlap add up, so dense fire can get brighter. A single bright effect, such as a "
+      "muzzle flash or the glow of a lamp, gets dimmer, because rtx.wboitEnergyLossCompensation no longer brightens additive "
+      "effects. Only applies while rtx.wboitEnabled and rtx.enableEmissiveBlendModeTranslation are on.");
     RTX_OPTION_ARGS("rtx", float, wboitAdditiveBackgroundLevel, 0.0f,
       "With rtx.wboitAdditiveBlending: how bright the picture behind an additive effect usually is on screen (gamma "
       "encoded, 1 = white). A game adds such effects to its finished, gamma encoded picture, where a faint effect "
