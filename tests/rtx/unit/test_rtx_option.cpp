@@ -26,13 +26,16 @@
 #include "../../../src/util/config/config.h"
 #include "../../../src/util/util_hash_set_layer.h"
 #include "../../../src/util/util_env.h"
+#include "../../../src/util/thread.h"
 
 #include "../../test_utils.h"
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <iostream>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <filesystem>
@@ -128,6 +131,9 @@ namespace rtx_option_test {
     RTX_OPTION_ARGS("rtx.test", int32_t, testIntEarlyNoSave, 1, "Test NoSave int written before start-up",
       args.flags = RtxOptionFlags::NoSave);
     
+    RTX_OPTION_ARGS("rtx.test", float, testFloatSkyOnly, 1.0f, "Test float only the sky reads",
+      args.flags = RtxOptionFlags::SkyOnly);
+
     // Options with RTX_OPTION_ARGS - testing optional arguments
     RTX_OPTION_ARGS("rtx.test", int32_t, testIntWithMin, 50, "Test int with min value",
       args.minValue = 0);
@@ -1503,6 +1509,31 @@ namespace rtx_option_test {
   // Tests that non-float values only apply when blend strength >= threshold
   // ============================================================================
   
+  void test_skyOnlyKeepsSceneGeneration() {
+    std::cout << "  Running test_skyOnlyKeepsSceneGeneration..." << std::endl;
+
+    Config emptyConfig;
+    const RtxOptionLayer* testLayer = RtxOptionManager::acquireLayer("", kTestLayerMidKey, 1.0f, 0.1f, false, &emptyConfig);
+    TEST_ASSERT(testLayer != nullptr, "Failed to create test layer");
+    RtxOptionManager::applyPendingValues(nullptr, false);
+
+    const uint64_t all = g_rtxOptionResolveGeneration.load();
+    const uint64_t scene = g_rtxSceneOptionResolveGeneration.load();
+    TestOptions::testFloatSkyOnly.setDeferred(2.0f, testLayer);
+    RtxOptionManager::applyPendingValues(nullptr, false);
+    TEST_ASSERT(TestOptions::testFloatSkyOnly() == 2.0f, "The sky's option should be set");
+    TEST_ASSERT(g_rtxOptionResolveGeneration.load() == all + 1, "Every change should count");
+    TEST_ASSERT(g_rtxSceneOptionResolveGeneration.load() == scene, "The sky's option should not count for the scene");
+
+    TestOptions::testInt.setDeferred(TestOptions::testInt() + 1, testLayer);
+    RtxOptionManager::applyPendingValues(nullptr, false);
+    TEST_ASSERT(g_rtxOptionResolveGeneration.load() == all + 2, "Every change should count");
+    TEST_ASSERT(g_rtxSceneOptionResolveGeneration.load() == scene + 1, "Another option should count for the scene");
+
+    RtxOptionManager::releaseLayer(testLayer);
+    RtxOptionManager::applyPendingValues(nullptr, false);
+  }
+
   void test_blendThreshold() {
     std::cout << "  Running test_blendThreshold..." << std::endl;
     
@@ -2288,7 +2319,7 @@ namespace rtx_option_test {
     // -------------------------------------------------------------------------
     {
       RTX_OPTION_INVALIDATION_SCOPE(kTestFlagB);
-      std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+      std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
       TestOptions::testScopeRead.getValueNoLock();
     }
     TEST_ASSERT((TestOptions::testScopeReadObject().getFlags() & kTestFlagB) != 0,
@@ -2998,6 +3029,106 @@ namespace rtx_option_test {
   }
 
   // ============================================================================
+  // Test: Thread Exception Report
+  // An exception that ends a thread is logged with the thread's name and the place it was thrown at.
+  // ============================================================================
+
+  void test_threadExceptionReport() {
+    std::cout << "  Running test_threadExceptionReport..." << std::endl;
+    dxvk::thread([]() {
+      env::setThreadName("test-thrower");
+      (void) std::vector<int>().at(size_t(TestOptions::testInt()));
+    }).join();
+    std::ifstream log("test_rtx_option.log");
+    const std::string text((std::istreambuf_iterator<char>(log)), std::istreambuf_iterator<char>());
+    const size_t line = text.find("Thread test-thrower (");
+    TEST_ASSERT(line != std::string::npos, "The thread's name should be in the log");
+    const std::string report = text.substr(line, text.find('\n', line) - line);
+    std::cout << "    " << report << std::endl;
+    TEST_ASSERT(report.find("test_rtx_option.exe+0x") != std::string::npos, "The place of the throw should be in the log");
+    std::cout << "    PASSED" << std::endl;
+  }
+
+  // ============================================================================
+  // Test: Reload While Reading
+  // One thread reloads a layer, as "Discard Changes" does, one applies the pending values, as the end of a frame does,
+  // and one reads a texture list and a string, as every draw call does.
+  // ============================================================================
+
+  void test_reloadWhileReading() {
+    std::cout << "  Running test_reloadWhileReading..." << std::endl;
+
+    constexpr size_t kHashes = 400;
+    const std::string path = "test_rtx_option_reload.conf";
+    const std::string longText(200, 'x');
+    {
+      std::ofstream file(path);
+      file << "rtx.test.testHashSet = ";
+      for (size_t i = 0; i < kHashes; ++i) {
+        file << (i != 0 ? ", " : "") << "0x" << std::hex << (0x9e3779b97f4a7c15ull * (i + 1));
+      }
+      file << "\nrtx.test.testString = " << longText << "\n";
+    }
+    RtxOptionLayer* layer = RtxOptionManager::acquireLayer(path, RtxOptionLayerKey{28000, "ReloadTestLayer"}, 1.0f, 0.1f, false, nullptr);
+    TEST_ASSERT(layer != nullptr, "Failed to create the reload test layer");
+    RtxOptionManager::applyPendingValues(nullptr, false);
+    TEST_ASSERT(TestOptions::testHashSet().size() == kHashes, "The reload test layer should hold the texture list");
+
+    std::atomic<bool> stop { false };
+    std::atomic<uint32_t> reloads { 0 };
+    std::atomic<uint32_t> reads { 0 };
+    std::atomic<uint32_t> exceptions { 0 };
+    std::atomic<uint32_t> halfValues { 0 };
+    std::mutex textMutex;
+    std::string firstException;
+    const auto guarded = [&](auto&& body) {
+      return std::thread([&, body]() {
+        while (!stop.load()) {
+          try {
+            body();
+          } catch (const std::exception& e) {
+            ++exceptions;
+            std::lock_guard<std::mutex> lock(textMutex);
+            firstException = firstException.empty() ? e.what() : firstException;
+          }
+        }
+      });
+    };
+    std::thread reloader = guarded([&]() { layer->reload(); ++reloads; });
+    std::thread applier = guarded([&]() { RtxOptionManager::applyPendingValues(nullptr, false); });
+    std::thread reader = guarded([&]() {
+      const fast_unordered_set list = TestOptions::testHashSet();
+      const std::string text = TestOptions::testString();
+      size_t found = 0;
+      for (const XXH64_hash_t hash : list) {
+        found += TestOptions::testHashSet.containsHash(hash) ? 1 : 0;
+      }
+      // A reload takes the values out and puts them back. Nobody may see the moment between.
+      if (list.size() != kHashes || found != kHashes || text != longText) {
+        ++halfValues;
+      }
+      ++reads;
+    });
+    std::this_thread::sleep_for(std::chrono::seconds(3));
+    stop = true;
+    reloader.join();
+    applier.join();
+    reader.join();
+    std::cout << "    " << reloads << " reloads, " << reads << " reads, " << exceptions << " exceptions"
+              << (firstException.empty() ? "" : " (first: " + firstException + ")") << ", " << halfValues << " half reloaded values" << std::endl;
+
+    RtxOptionManager::releaseLayer(layer);
+    RtxOptionManager::applyPendingValues(nullptr, false);
+    std::filesystem::remove(path);
+    TEST_ASSERT(reloads > 0 && reads > 0, "The threads should have run");
+    TEST_ASSERT(exceptions == 0, "Reading an option during a reload threw: " << firstException);
+    TEST_ASSERT(halfValues == 0, "An option was read in the middle of a reload");
+    verifyOptionsAtDefaults();
+
+    std::cout << "    PASSED" << std::endl;
+  }
+
+  // ============================================================================
   // Test: Migration of Miscategorized Options
   // Tests that options in wrong layers can be detected and migrated
   // ============================================================================
@@ -3255,10 +3386,13 @@ namespace rtx_option_test {
     test_hasValueInLayer();
     test_multipleLayersComplex();
     test_migrateMiscategorizedOptions();
+    test_reloadWhileReading();
+    test_threadExceptionReport();
     
     // Blending tests
     test_floatBlending();
     test_vectorBlending();
+    test_skyOnlyKeepsSceneGeneration();
     test_blendThreshold();
     test_blendStrengthRequest();
     test_blendThresholdRequest();

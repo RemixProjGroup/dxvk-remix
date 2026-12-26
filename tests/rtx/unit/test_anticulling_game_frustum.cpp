@@ -159,6 +159,32 @@ namespace dxvk {
       }
     }
 
+    // A captured draw's own transform is the identity. Its vertex shader holds the place.
+    void testVertexPlacement() {
+      TestCamera game{ Vector3(100.f, 0.f, 0.f) };
+      AxisAlignedBoundingBox bounds;
+      bounds.minPos = Vector3(-0.5f);
+      bounds.maxPos = Vector3(0.5f);
+      const Matrix4 identity;
+      const Matrix4 inFrontOfGame = translation(Vector3(100.f, 0.f, 20.f));
+      const Matrix4 behindGame = translation(Vector3(100.f, 0.f, -20.f));
+      const translator::LifetimeFrame frame = makeFrame(game, false, true);
+
+      translator::UnseenObject object = makeObject(bounds, identity);
+      object.vertexPlacement = &inFrontOfGame;
+      expect(!translator::LifetimePolicy::keepUnseen(object, frame), "a captured object in view is collected");
+      object.vertexPlacement = &behindGame;
+      expect(translator::LifetimePolicy::keepUnseen(object, frame), "a captured object outside the game frustum is kept");
+
+      const Matrix4 moved = translation(Vector3(0.f, 0.f, 40.f));
+      object.objectToWorld = &moved;
+      expect(!translator::LifetimePolicy::keepUnseen(object, frame), "the object's own transform moves its placed box");
+
+      object.objectToWorld = &identity;
+      object.severalPlaces = true;
+      expect(!translator::LifetimePolicy::keepUnseen(object, frame), "a mesh drawn at several places is never kept");
+    }
+
     void testExemptions() {
       TestCamera game{ Vector3(0.f, 0.f, 0.f) };
       AxisAlignedBoundingBox bounds;
@@ -229,6 +255,7 @@ int main() {
   dxvk::testGate();
   dxvk::testKeptCut();
   dxvk::testPolicyFollowsGameCamera();
+  dxvk::testVertexPlacement();
   dxvk::testExemptions();
   dxvk::testLights();
   if (dxvk::g_failures) {

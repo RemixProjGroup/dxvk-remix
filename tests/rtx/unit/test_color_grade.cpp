@@ -15,6 +15,7 @@
 #include <cstdlib>
 
 #include "../../../src/dxvk/rtx_render/rtx_color_grade_math.h"
+#include "../../../src/dxvk/rtx_render/rtx_gamma_ramp.h"
 
 namespace {
   using namespace dxvk::color_grade;
@@ -178,8 +179,46 @@ namespace {
   }
 }
 
+// The inverse of a gamma ramp, read as the shader reads it, gives back every colour after the present blit's ramp.
+void checkGammaRampInverse() {
+  struct Cp {
+    uint16_t r, g, b, a;
+  };
+  constexpr uint32_t kCount = 256;
+  Cp ramp[kCount];
+  for (uint32_t i = 0; i < kCount; ++i) {
+    const float x = static_cast<float>(i) / 255.0f;
+    // A strong brightening ramp, a plain power, and no change.
+    ramp[i] = { uint16_t(65535.0f * x * 1.4f / (x + 0.4f)), uint16_t(65535.0f * std::pow(x, 0.7f)), uint16_t(257 * i), 0 };
+  }
+  const auto table = dxvk::invertGammaRamp(kCount, ramp);
+  check(table.size() == dxvk::kInverseGammaRampSize, "a rising ramp can be undone");
+  const auto read = [](float x, float entries, auto&& at) {
+    const float position = std::clamp(x, 0.0f, entries - 1.0f);
+    const uint32_t low = std::min(uint32_t(position), uint32_t(entries) - 2);
+    return at(low) + (at(low + 1) - at(low)) * (position - float(low));
+  };
+  const auto roundTrip = [&](float y, auto out, auto channel) {
+    const float x = read(y * 255.0f, 256.0f, [&](uint32_t i) { return table[i].*out; });
+    return read(x * 256.0f - 0.5f, 256.0f, [&](uint32_t i) { return float(ramp[i].*channel) / 65535.0f; });
+  };
+  if (!table.empty()) {
+    for (int i = 0; i <= 1000; ++i) {
+      const float y = static_cast<float>(i) / 1000.0f;
+      const bool close = std::fabs(roundTrip(y, &dxvk::InverseGammaRampEntry::r, &Cp::r) - y) < 1.0f / 255.0f
+                      && std::fabs(roundTrip(y, &dxvk::InverseGammaRampEntry::g, &Cp::g) - y) < 1.0f / 255.0f
+                      && std::fabs(roundTrip(y, &dxvk::InverseGammaRampEntry::b, &Cp::b) - y) < 1.0f / 255.0f;
+      check(close, "the ramp after its inverse changes nothing");
+    }
+  }
+  ramp[100].g = 0;
+  check(dxvk::invertGammaRamp(kCount, ramp).empty(), "a falling ramp is left alone");
+  check(dxvk::invertGammaRamp(0, static_cast<const Cp*>(nullptr)).empty(), "no ramp gives no table");
+}
+
 int main() {
   checkGameGrade();
+  checkGammaRampInverse();
   // Built-ins: the folded constants are bit for bit the reference matrices, with no contrast.
   const auto& presets = builtIns();
   check(presets.size() == 3, "three built-in presets");
@@ -331,7 +370,7 @@ int main() {
   // Neutral is the identity.
   const Vec3 colors[] = { { 0.0f, 0.0f, 0.0f }, { 0.18f, 0.18f, 0.18f }, { 3.0f, 0.2f, 0.01f }, { 0.5f, 7.0f, 120.0f } };
   for (const Vec3& c : colors) {
-    check(apply(toGpu(Params {}), c) == c, "the neutral grade leaves colours unchanged");
+    check(dxvk::color_grade::apply(toGpu(Params {}), c) == c, "the neutral grade leaves colours unchanged");
   }
   check(clamped(Params {}) == Params {}, "clamping keeps the neutral grade");
 
@@ -339,11 +378,11 @@ int main() {
   {
     Params p;
     p.contrast = 1.5f;
-    const Vec3 g = apply(toGpu(p), { 0.18f, 0.18f, 0.18f });
+    const Vec3 g = dxvk::color_grade::apply(toGpu(p), { 0.18f, 0.18f, 0.18f });
     check(std::abs(g[0] - 0.18f) < 1e-6f, "contrast keeps mid grey");
     p = Params {};
     p.saturation = 0.0f;
-    const Vec3 s = apply(toGpu(p), { 1.0f, 0.0f, 0.0f });
+    const Vec3 s = dxvk::color_grade::apply(toGpu(p), { 1.0f, 0.0f, 0.0f });
     check(std::abs(s[0] - s[1]) < 1e-6f && std::abs(s[1] - s[2]) < 1e-6f, "saturation 0 is grey");
   }
 

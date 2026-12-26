@@ -78,6 +78,34 @@ namespace {
     }
   }
 
+  // Bushes of one mesh around the player: most are out of view, and the objects of those in view were made last.
+  void testCopiesFarFromTheirOccurrence() {
+    using namespace dxvk;
+    for (const uint32_t count : { 40u, 90u, 400u }) {
+      std::vector<Vector3> all;
+      for (uint32_t i = 0; i < count; ++i) {
+        all.push_back(Vector3(40.f + 24.f * i, 0.f, 10.f));
+      }
+      translator::InstanceMatcher matcher;
+      matchCopies(matcher, 1, all);
+      const std::vector<XXH64_hash_t> known = matchCopies(matcher, 2, all);
+      const std::vector<Vector3> inView(all.end() - 3, all.end());
+      for (uint32_t frame = 3; frame < 9; ++frame) {
+        const std::vector<XXH64_hash_t> now = matchCopies(matcher, frame, inView);
+        require(std::equal(now.begin(), now.end(), known.end() - 3), "A still copy became a new object because others left the view.");
+      }
+      if (count > 256) {
+        continue;
+      }
+      // One of them starts to move, while the others stay out of view.
+      Vector3 moving = all.back();
+      for (uint32_t frame = 9; frame < 20; ++frame) {
+        moving.z += 0.2f;
+        require(matchCopies(matcher, frame, { moving })[0] == known.back(), "A moving copy became a new object because others left the view.");
+      }
+    }
+  }
+
   void testBatchPlaces() {
     using namespace dxvk;
     using Places = std::vector<std::pair<uint32_t, Vector4>>;
@@ -156,6 +184,7 @@ int main() {
   try {
     testCopiesKeepTheirObjects();
     testMovingCopyAmongStillOnes();
+    testCopiesFarFromTheirOccurrence();
     testBatchPlaces();
     testContinuedPlace();
     testViewEye();

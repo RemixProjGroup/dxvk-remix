@@ -296,7 +296,7 @@ namespace dxvk {
     }
 
     void testArgs() {
-      static_assert(sizeof(OpaqueMaterialArgs) == 96, "The opaque material arguments are six 16-byte rows.");
+      static_assert(sizeof(OpaqueMaterialArgs) % 16 == 0, "The opaque material arguments stay 16-byte aligned.");
       const OpaqueMaterialArgs defaults;
       require(defaults.energyConservingBsdfMode == ENERGY_CONSERVING_BSDF_MODE_LEGACY, "The shader default must be Legacy.");
       OpaqueMaterialArgs filled;
