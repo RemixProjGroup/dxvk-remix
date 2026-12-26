@@ -217,12 +217,6 @@ private:
 
   void publishMeshReplacement(Args& args, XXH64_hash_t hash, std::vector<AssetReplacement>& replacementVec);
 
-  // DxvkBarrierSet is per-context, so nothing else orders this copy against the render
-  // thread's later use of the buffer; rebuildWorkerEntry waits on it before publishing.
-  // Any one upload from the batch suffices: the worker's copies share one command list
-  // and one submit, so one resource's fence covers the whole flush.
-  Rc<DxvkBuffer> m_lastDeviceLocalUpload;
-
   // m_rebuildInFlight gates spawning a new worker; m_rebuildReady's release/acquire
   // pair is what publishes m_pending to the render thread.
   std::atomic<bool> m_rebuildInFlight { false };
@@ -1798,13 +1792,6 @@ void UsdMod::Impl::rebuildWorkerEntry(Rc<DxvkDevice> device, bool isInitialLoad,
     // The worker's own cmdlist — nothing else ever submits it.
     ctx->flushCommandList();
 
-    // Flushing only submits; block here (worker thread, not render thread) until the GPU
-    // copy actually completes.
-    if (m_lastDeviceLocalUpload.ptr() != nullptr) {
-      device->waitForResource(m_lastDeviceLocalUpload, DxvkAccess::Write);
-      m_lastDeviceLocalUpload = nullptr;
-    }
-
     // Release-store on m_rebuildReady pairs with the acquire-load in applyPendingRebuild.
     m_pending.status        = std::move(pendingStatus);
     m_pending.replacements  = std::move(scratch);
@@ -2469,38 +2456,18 @@ bool UsdMod::Impl::processMesh(const pxr::UsdPrim& prim, Args& args) {
 
   const size_t vertexDataSize = processedMesh->GetNumVertices() * processedMesh->GetVertexStride();
 
-  // Allocate the instance buffer and copy its contents from host to device memory
+  // The vertices and indices stay in system memory. SceneManager copies them to video memory while the mesh is drawn.
   DxvkBufferCreateInfo info;
   info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
   info.stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR;
   info.access = VK_ACCESS_TRANSFER_WRITE_BIT;
   info.size = dxvk::align(vertexDataSize, CACHE_LINE_SIZE);
 
-  // Check if the mesh has weights
-  bool isDynamicMesh = false;
-  for (const auto& element : processedMesh->GetVertexDecl()) {
-    isDynamicMesh |= element.attribute == lss::UsdMeshImporter::BlendWeights;
-    if (isDynamicMesh)
-      break;
-  }
-
   // Buffer contains:
   // |---POSITIONS---|---NORMALS---|---UVS---| ... (VERTEX DATA INTERLEAVED)
-  Rc<DxvkBuffer> vertexBuffer_staging = args.context->getDevice()->createBuffer(info, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, DxvkMemoryStats::Category::RTXReplacementGeometry, "Mesh Staging Buffer");
-  memcpy(vertexBuffer_staging->mapPtr(0), processedMesh->GetVertexData().data(), vertexDataSize);
-
-  // Dynamic meshes should have their vertex data in device memory, static meshes should reside in host memory and allow geometry streaming to handle host/device memory management
-  Rc<DxvkBuffer> vertexBuffer;
-  if (isDynamicMesh) {
-    vertexBuffer = args.context->getDevice()->createBuffer(
-        info,
-        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-        DxvkMemoryStats::Category::RTXReplacementGeometry, prim.GetName().GetString().c_str());
-    args.context->copyBuffer(vertexBuffer, 0, vertexBuffer_staging, 0, vertexDataSize);
-    m_lastDeviceLocalUpload = vertexBuffer;
-  } else {
-    vertexBuffer = vertexBuffer_staging;
-  }
+  Rc<DxvkBuffer> vertexBuffer = args.context->getDevice()->createBuffer(info, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, DxvkMemoryStats::Category::RTXReplacementGeometry, "Mesh Staging Buffer");
+  memcpy(vertexBuffer->mapPtr(0), processedMesh->GetVertexData().data(), vertexDataSize);
+  geometryData.sharedVertexCopy = std::make_shared<std::weak_ptr<const Rc<DxvkBuffer>>>();
 
   const DxvkBufferSlice& vertexSlice = DxvkBufferSlice(vertexBuffer);
 
@@ -2569,19 +2536,8 @@ bool UsdMod::Impl::processMesh(const pxr::UsdPrim& prim, Args& args) {
       info.size = dxvk::align(indexDataSize, CACHE_LINE_SIZE);
 
       // Buffer contains: indices
-      Rc<DxvkBuffer> indexBuffer_staging = args.context->getDevice()->createBuffer(info, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, DxvkMemoryStats::Category::RTXReplacementGeometry, "Mesh index buffer staging");
-      memcpy(indexBuffer_staging->mapPtr(0), submesh.indexBuffer.data(), indexDataSize);
-      Rc<DxvkBuffer> indexBuffer;
-      if (isDynamicMesh) {
-        indexBuffer = args.context->getDevice()->createBuffer(
-          info,
-          VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-          DxvkMemoryStats::Category::RTXReplacementGeometry, submesh.prim.GetName().GetString().c_str());
-        args.context->copyBuffer(indexBuffer, 0, indexBuffer_staging, 0, indexDataSize);
-        m_lastDeviceLocalUpload = indexBuffer;
-      } else {
-        indexBuffer = indexBuffer_staging;
-      }
+      Rc<DxvkBuffer> indexBuffer = args.context->getDevice()->createBuffer(info, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, DxvkMemoryStats::Category::RTXReplacementGeometry, "Mesh index buffer staging");
+      memcpy(indexBuffer->mapPtr(0), submesh.indexBuffer.data(), indexDataSize);
 
       const DxvkBufferSlice& indexSlice = DxvkBufferSlice(indexBuffer);
       newGeomData.indexBuffer = RasterBuffer(indexSlice, 0, sizeof(uint32_t), VK_INDEX_TYPE_UINT32);

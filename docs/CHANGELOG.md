@@ -301,6 +301,12 @@ The presenting thread and the render thread both look for changed options, to pr
 
 ## 2026-12-22
 
+### Replacement meshes use less video memory
+A static USD mesh with several materials is drawn as one part per material, and every part copied all vertices of the mesh to video memory. The parts now share one copy. Skinned USD meshes were kept in video memory for as long as the mod was loaded. They now stay in system memory, with a copy in video memory only while the mesh is drawn.
+- Options: none. The picture does not change, so it is always on.
+- Measured: not yet. A static mesh saves (parts − 1) × the size of its vertices. A skinned mesh saves its indices always, and its vertices while it is not in the scene.
+- Commits: the commit that adds this entry.
+
 ### Fix: a shader compile or a capture no longer waits forever for a sleeping worker thread
 The thread pool that finishes ray tracing pipelines and writes a capture's buffers and textures woke a worker before it counted the new task. A worker that looked in between saw no work and slept again, so the task stayed in the queue until another one was scheduled. When none followed, the last compile of a start, a frame that needed the pipeline, a quit or a capture waited forever. The task is now counted first.
 - Options: none.

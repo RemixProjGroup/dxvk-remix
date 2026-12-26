@@ -76,6 +76,11 @@ struct SkinningData {
 struct RasterGeometry {
   GeometryHashes hashes;
 
+  // Set on USD meshes, whose vertex buffer is in system memory and never changes.
+  // All parts of a mesh hold the same one, so they find the video memory copy that an earlier part made
+  // (RtxGeometryUtils::acquireSharedVertexCopy).
+  std::shared_ptr<std::weak_ptr<const Rc<DxvkBuffer>>> sharedVertexCopy;
+
   // Actual vertex/index count (when applicable) as calculated by geo-engine
   uint32_t vertexCount = 0;
   uint32_t indexCount = 0;
