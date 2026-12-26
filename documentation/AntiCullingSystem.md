@@ -17,6 +17,10 @@ Limitations:
 1. The system cannot predict draw calls that have never been sent by the game, primarily causing issues at the beginning of the game when it has no knowledge of geometries outside the frustum.
 2. It cannot predict the precise culling method used by a specific game, which could be frustum culling, octree culling, or other custom methods. Our system adopts the very aggressive approach to attempt to encompass the actual culling domain, preserving geometries as comprehensively as possible. In the worst case, users may need to manually configure anti-culling (refer to User Instructions 3), though this is exceptionally rare.
 
+World-space captured draws:
+- The vertex shader of a captured draw holds its place, so its bounding box is tested where the shader draws it.
+- A mesh its shader draws at several places, such as a person posed by bones or a batch of plants, has no single box. It is dropped as soon as the game stops drawing it, so no one is left standing in an old pose.
+
 Debugging:
 Enable debugging view [Is Inside Frustum](../RtxOptions.md) or [rtx.debugView.debugViewIdx = 700](../src/dxvk/shaders/rtx/utility/debug_view_indices.h), green means inside frustum, red means outside. All pixels that the ray is not missing are expected to be green. Please report bug if find any artifacts or wrong results on the debugging view.
 
