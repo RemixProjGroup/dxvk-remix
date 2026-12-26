@@ -45,6 +45,10 @@ namespace dxvk {
                "Splits the GBuffer [PerfGpu] stage into its sub-passes: GBufferPrimaryRays, GBufferDecals, "
                "GBufferPSRPrepare, GBufferReflectionPSR and GBufferTransmissionPSR. The GBuffer stage then reads about "
                "0. Costs a few timestamps on sampled frames.");
+    RTX_OPTION("rtx.profile", bool, splitSkyStages, false,
+               "Adds a [PerfGpu] stage for every pass group of the sky provider, such as Sky.CloudRenderNubisCubed and "
+               "Sky.AerialPerspectiveNear. AtmosphereFinish and CloudScreen then read about 0. Costs a few timestamps "
+               "on sampled frames.");
     RTX_OPTION("rtx.profile", float, spikeThresholdMs, 50.f,
                "A frame is logged as a [Spike] when it takes longer than this, in ms, and longer than "
                "rtx.profile.spikeMedianMultiplier times the median of the last 60 frames. At low frame rates the median "
@@ -87,6 +91,19 @@ namespace dxvk {
                "  8 = after indirect lighting and ReSTIR GI, before denoising\n"
                " 16 = after denoising and compositing, before upscaling\n"
                "31 = all five. Each submit costs a little CPU time. Ignored in Tracy builds.");
+    RTX_OPTION("rtx.present", bool, holdGameSubmits, false,
+               "Sends the game's own draw commands of a ray traced frame to the GPU in one piece, right before the ray "
+               "tracing. Without it they are sent in pieces, whenever the game switches its render target, and the GPU "
+               "idles for a moment between two pieces. That only helps while the GPU has nothing else to do, and it is "
+               "usually still busy with the last ray traced frame. When the game waits for the GPU, everything is "
+               "still sent at once. The picture stays the same.");
+    RTX_OPTION("rtx.present", uint32_t, maxQueuedCommandLists, 0,
+               "The most command lists that may wait for or run on the GPU before the thread that records them has to "
+               "wait. 0 = the built-in 18. When a frame is split into more lists than the limit, the recording thread "
+               "gets less than one frame ahead of the GPU: a slow GPU frame then stalls the game's "
+               "draw calls, and a slow processor frame leaves the GPU idle, which shows as judder. 32 to 64 lets the "
+               "frames, not the lists, set how far ahead the processor runs. The frame latency limit still applies. "
+               "Values from 1 to 17 are raised to 18, values above 256 are lowered to 256.");
     RTX_OPTION("rtx.present", uint32_t, queueGlobalPriority, 0,
                "The Vulkan queue priority of all Remix queues (VK_KHR_global_priority or VK_EXT_global_priority). Takes "
                "effect after a restart.\n"
@@ -207,6 +224,9 @@ namespace dxvk {
       uint32_t apiLightsReplaced = 0;  // API lights rendered as their light replacement
       uint32_t renderW = 0, renderH = 0, outputW = 0, outputH = 0;
       bool dlssNr = false;
+      // The scene update work (perf::Work) since the last ray traced frame.
+      double workMs[uint32_t(perf::Work::Count)] = {};
+      uint32_t workCalls[uint32_t(perf::Work::Count)] = {};
     };
 
     // Mirrors the options into the process globals the dxvk/d3d layers read. Called by RtxContext::endFrame.
@@ -222,6 +242,10 @@ namespace dxvk {
     // One timestamped sample frame read back by the GPU stage timing (labels are string literals).
     void onGpuSample(uint32_t frameId, const char* const* labels, const double* ms, uint32_t count, double measuredMs);
 
+    // The work of a sampled frame before injectRTX, in the order the GPU ran it. The interval logs its last sample.
+    void onGpuWorkSequence(uint32_t frameId, const std::vector<std::pair<perf::GpuWork, float>>& work,
+                           const std::array<perf::InitWorkCount, uint32_t(perf::GpuWork::Count)>& initWork);
+
   private:
     struct Changes {
       uint32_t mergedBuilt = 0, mergedRefit = 0, dynBuilt = 0, dynRefit = 0, addedInstances = 0, tlasBuilt = 0;
@@ -229,6 +253,7 @@ namespace dxvk {
       uint32_t ommBakedKTris = 0, ommBuiltKTris = 0;
       uint32_t apiCalls[uint32_t(perf::Api::Count)] = {};
       uint32_t apiItems[uint32_t(perf::Api::Count)] = {};
+      float apiStageMs[uint32_t(perf::Api::Count)] = {};
       double apiMs = 0.0;
     };
 
@@ -262,10 +287,13 @@ namespace dxvk {
       uint64_t lightSlotsUploaded = 0;
       uint64_t apiLightsReplaced = 0;
       std::vector<float> prepMs[kMaxPrepPhases];
+      std::vector<float> workMs[uint32_t(perf::Work::Count)];
+      uint64_t workCalls[uint32_t(perf::Work::Count)] = {};
       uint64_t apiDraws = 0, flushes = 0;
       std::vector<float> gpuMeasuredMs;
       std::vector<std::vector<float>> gpuStageMs; // by label index, one entry per sample frame
       uint32_t gpuSamples = 0;
+      std::string gpuWorkSequence;
       uint32_t spikes = 0, spikesLogged = 0;
       uint64_t csThreadCpuStart = 0;
       uint64_t apiStart[uint32_t(perf::Api::Count)][3] = {}; // calls, ns, items

@@ -24,6 +24,7 @@
 #include <cstring>
 
 #include <thread>
+#include <vector>
 
 #include "util_math.h"
 #include "util_fastops.h"
@@ -968,6 +969,23 @@ namespace fast {
 
   template void findMinMax<uint16_t>(const uint32_t count, const uint16_t* data, uint32_t& minOut, uint32_t& maxOut, const bool sentinelIgnore, const uint16_t sentinelValue);
   template void findMinMax<uint32_t>(const uint32_t count, const uint32_t* data, uint32_t& minOut, uint32_t& maxOut, const bool sentinelIgnore, const uint32_t sentinelValue);
+
+  template<typename T>
+  bool usesEveryValue(const uint32_t count, const T* data, const uint32_t min, const uint32_t max) {
+    if (count == 0 || min > max || uint64_t(max) - min >= count) {
+      return false;
+    }
+    const uint32_t range = max - min + 1;
+    // One byte per value, since neighbouring values that share a word would make every step wait for the last one.
+    std::vector<uint8_t> unused(range, 1);
+    for (uint32_t i = 0; i < count; i++) {
+      unused[uint32_t(data[i]) - min] = 0;
+    }
+    return std::memchr(unused.data(), 1, range) == nullptr;
+  }
+
+  template bool usesEveryValue<uint16_t>(const uint32_t count, const uint16_t* data, const uint32_t min, const uint32_t max);
+  template bool usesEveryValue<uint32_t>(const uint32_t count, const uint32_t* data, const uint32_t min, const uint32_t max);
 
   template void copySubtract<uint16_t>(uint16_t* dstData, const uint16_t* srcData, const uint32_t count, const uint16_t value, const bool ignoreSentinel, const uint16_t sentinelValue);
   template void copySubtract<uint32_t>(uint32_t* dstData, const uint32_t* srcData, const uint32_t count, const uint32_t value, const bool ignoreSentinel, const uint32_t sentinelValue);

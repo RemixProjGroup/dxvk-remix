@@ -147,7 +147,7 @@ private:
       transactionEntered.store(true, std::memory_order_release);
 
       // Same-thread recursion models a response handler entering a device method.
-      std::lock_guard<std::recursive_mutex> deviceLock(bridge_util::getClientBridgeMutex());
+      std::lock_guard<bridge_util::LightMutex> deviceLock(bridge_util::getClientBridgeMutex());
       while (!allowRelease.load(std::memory_order_acquire)) {
         std::this_thread::yield();
       }
@@ -164,16 +164,9 @@ private:
     }
 
     std::thread deviceThread([&] {
-      auto& deviceMutex = bridge_util::getClientBridgeMutex();
-      if (deviceMutex.try_lock()) {
-        deviceLockEntered.store(true, std::memory_order_release);
-        deviceMutex.unlock();
-      }
+      std::lock_guard<bridge_util::LightMutex> deviceLock(bridge_util::getClientBridgeMutex());
+      deviceLockEntered.store(true, std::memory_order_release);
     });
-    deviceThread.join();
-
-    // A second thread must not enter the device domain while the response is live.
-    const bool responseAndDeviceNotSerialized = deviceLockEntered.load(std::memory_order_acquire);
 
     std::atomic<bool> secondTransactionEntered = false;
     std::thread secondResponseThread([&] {
@@ -187,17 +180,14 @@ private:
     }
     const bool concurrentResponseTransactionsAllowed = secondTransactionEntered.load(std::memory_order_acquire);
 
+    // A second thread must not enter the device domain while the response is live.
+    const bool responseAndDeviceNotSerialized = deviceLockEntered.load(std::memory_order_acquire);
+
     allowRelease.store(true, std::memory_order_release);
     responseThread.join();
 
-    const auto secondTransactionDeadline = std::chrono::steady_clock::now() + 1s;
-    while (!secondTransactionEntered.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < secondTransactionDeadline) {
-      std::this_thread::yield();
-    }
-    if (!secondTransactionEntered.load(std::memory_order_acquire)) {
-      secondResponseThread.join();
-      throw string("Second response transaction did not complete after the first released the queue");
-    }
+    // Both waiting threads get the lock now. If it did not wake them, these joins never end and the test times out.
+    deviceThread.join();
     secondResponseThread.join();
 
     if (responseAndDeviceNotSerialized) {
@@ -206,11 +196,7 @@ private:
     if (concurrentResponseTransactionsAllowed) {
       throw string("Concurrent response transactions can reorder FIFO responses");
     }
-    auto& deviceMutex = bridge_util::getClientBridgeMutex();
-    if (!deviceMutex.try_lock()) {
-      throw string("Device lock did not release after response transaction completed");
-    }
-    deviceMutex.unlock();
+    std::lock_guard<bridge_util::LightMutex> deviceLock(bridge_util::getClientBridgeMutex());
   }
 };
 

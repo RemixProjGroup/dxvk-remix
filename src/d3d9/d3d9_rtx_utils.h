@@ -32,6 +32,10 @@ namespace dxvk {
     */
   bool isRenderTargetPrimary(const D3DPRESENT_PARAMETERS& presenterParams, const D3D9_COMMON_TEXTURE_DESC* renderTargetDesc);
 
+  // True for a render target format with red, green and blue, which can hold a picture. A game keeps depth or masks in
+  // the others.
+  bool isPictureFormat(D3D9Format format);
+
   /**
     * \brief: This function creates a legacy state object by taking the Direct3D 9 state information
     *         from the input device.

@@ -126,6 +126,7 @@ namespace dxvk {
     this->flushSharedImages();
 
     m_sdmaBarriers.recordCommands(m_cmd);
+    onInitWork(perf::GpuWork::ListInit, 0);
     m_initBarriers.recordCommands(m_cmd);
     m_execBarriers.recordCommands(m_cmd);
 
@@ -531,6 +532,39 @@ namespace dxvk {
   }
 
 
+  void DxvkContext::initBuffer(
+    const Rc<DxvkBuffer>&       buffer,
+          VkDeviceSize          offset,
+          VkDeviceSize          length,
+          uint32_t              value) {
+    ScopedCpuProfileZone();
+    length = align(length, sizeof(uint32_t));
+    assert((offset % 4ULL) == 0ULL);
+    assert(length != 0ULL);
+
+    auto slice = buffer->getSliceHandle(offset, length);
+    onInitWork(perf::GpuWork::InitFill, length);
+    m_cmd->cmdFillBuffer(DxvkCmdBuffer::InitBuffer, slice.handle, slice.offset, slice.length, value);
+
+    m_initBarriers.accessBuffer(slice,
+      VK_PIPELINE_STAGE_TRANSFER_BIT,
+      VK_ACCESS_TRANSFER_WRITE_BIT,
+      buffer->info().stages,
+      VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+
+    m_cmd->trackResource<DxvkAccess::Write>(buffer);
+  }
+
+
+  void DxvkContext::emitBarrierAfterDraws(
+          VkPipelineStageFlags  dstStages,
+          VkAccessFlags         dstAccess) {
+    ScopedCpuProfileZone();
+    this->spillRenderPass(true);
+    emitMemoryBarrier(0, VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT, VK_ACCESS_SHADER_WRITE_BIT, dstStages, dstAccess);
+  }
+
+
   void DxvkContext::clearBufferView(
     const Rc<DxvkBufferView>&   bufferView,
           VkDeviceSize          offset,
@@ -887,6 +921,9 @@ namespace dxvk {
     bufferRegion.dstOffset = dstSlice.offset;
     bufferRegion.size = dstSlice.length;
 
+    if (replaceBuffer) {
+      onInitWork(perf::GpuWork::InitCopy, numBytes);
+    }
     m_cmd->cmdCopyBuffer(cmdBuffer,
       srcSlice.handle, dstSlice.handle, 1, &bufferRegion);
 
@@ -2040,13 +2077,19 @@ namespace dxvk {
     const Rc<DxvkBuffer>& buffer,
     const DxvkBufferSliceHandle& slice) {
     ScopedCpuProfileZone();
+    m_cmd->freeBufferSlice(buffer, replaceBufferSlice(buffer, slice));
+  }
+
+
+  DxvkBufferSliceHandle DxvkContext::replaceBufferSlice(
+    const Rc<DxvkBuffer>& buffer,
+    const DxvkBufferSliceHandle& slice) {
     if (unlikely(buffer->isBackingPinned())) {
       ONCE(Logger::err("Renaming a buffer whose backing is pinned leaves its descriptors stale."));
     }
 
     // Allocate new backing resource
-    DxvkBufferSliceHandle prevSlice = buffer->rename(slice);
-    m_cmd->freeBufferSlice(buffer, prevSlice);
+    const DxvkBufferSliceHandle prevSlice = buffer->rename(slice);
 
     // We also need to update all bindings that the buffer
     // may be bound to either directly or through views.
@@ -2068,7 +2111,7 @@ namespace dxvk {
 
     // Fast early-out for uniform buffers, very common
     if (likely(usage == VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT))
-      return;
+      return prevSlice;
 
     if (usage & (VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT
       | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT
@@ -2089,6 +2132,8 @@ namespace dxvk {
 
     if (usage & VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT)
       m_flags.set(DxvkContextFlag::GpDirtyXfbBuffers);
+
+    return prevSlice;
   }
 
 
@@ -2457,6 +2502,9 @@ namespace dxvk {
       ? DxvkCmdBuffer::InitBuffer
       : DxvkCmdBuffer::ExecBuffer;
 
+    if (replaceBuffer) {
+      onInitWork(perf::GpuWork::InitUpdate, size);
+    }
     m_cmd->cmdUpdateBuffer(cmdBuffer,
       bufferSlice.handle,
       bufferSlice.offset,
@@ -2913,6 +2961,83 @@ namespace dxvk {
   }
 
 
+  void DxvkContext::beginNoPixels(bool keepDepth) {
+    if (m_noPixelsSaved.active) {
+      endNoPixels();
+    }
+    m_noPixelsSaved.active = true;
+    m_noPixelsSaved.rs = m_state.gp.state.rs;
+    for (uint32_t i = 0; i < DxvkLimits::MaxNumRenderTargets; i++) {
+      m_noPixelsSaved.omBlend[i] = m_state.gp.state.omBlend[i];
+    }
+    if (keepDepth) {
+      for (uint32_t i = 0; i < DxvkLimits::MaxNumRenderTargets; i++) {
+        m_state.gp.state.omBlend[i] = DxvkOmAttachmentBlend(VK_FALSE, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, VK_BLEND_OP_ADD,
+                                                            VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, VK_BLEND_OP_ADD, 0);
+      }
+    } else {
+      m_state.gp.state.rs.setRasterizerDiscard(VK_TRUE);
+    }
+    m_flags.set(DxvkContextFlag::GpDirtyPipelineState);
+  }
+
+
+  void DxvkContext::endNoPixels() {
+    if (!m_noPixelsSaved.active) {
+      return;
+    }
+    m_noPixelsSaved.active = false;
+    m_state.gp.state.rs = m_noPixelsSaved.rs;
+    for (uint32_t i = 0; i < DxvkLimits::MaxNumRenderTargets; i++) {
+      m_state.gp.state.omBlend[i] = m_noPixelsSaved.omBlend[i];
+    }
+    m_flags.set(DxvkContextFlag::GpDirtyPipelineState);
+  }
+
+
+  void DxvkContext::replaceVertexAttribute(
+          uint32_t              location,
+          VkFormat              format,
+    const DxvkBufferSlice&      buffer) {
+    // The last binding, which no input layout of the D3D9 frontend uses.
+    constexpr uint32_t kBinding = DxvkLimits::MaxNumVertexBindings - 1;
+    restoreVertexAttribute();
+    DxvkGraphicsPipelineStateInfo& state = m_state.gp.state;
+    const uint32_t attributes = state.il.attributeCount();
+    const uint32_t bindings = state.il.bindingCount();
+    uint32_t index = 0;
+    while (index < attributes && state.ilAttributes[index].location() != location) {
+      ++index;
+    }
+    if (index == attributes || bindings >= kBinding) {
+      return;
+    }
+    m_vertexAttributeSaved.active = true;
+    m_vertexAttributeSaved.index = index;
+    m_vertexAttributeSaved.il = state.il;
+    m_vertexAttributeSaved.attribute = state.ilAttributes[index];
+    m_vertexAttributeSaved.binding = state.ilBindings[bindings];
+    state.ilAttributes[index] = DxvkIlAttribute(location, kBinding, format, 0);
+    state.ilBindings[bindings] = DxvkIlBinding(kBinding, 0, VK_VERTEX_INPUT_RATE_VERTEX, 0);
+    state.il = DxvkIlInfo(attributes, bindings + 1);
+    bindVertexBuffer(kBinding, buffer, 0);
+    m_flags.set(DxvkContextFlag::GpDirtyPipelineState, DxvkContextFlag::GpDirtyVertexBuffers);
+  }
+
+
+  void DxvkContext::restoreVertexAttribute() {
+    if (!m_vertexAttributeSaved.active) {
+      return;
+    }
+    m_vertexAttributeSaved.active = false;
+    DxvkGraphicsPipelineStateInfo& state = m_state.gp.state;
+    state.ilAttributes[m_vertexAttributeSaved.index] = m_vertexAttributeSaved.attribute;
+    state.ilBindings[m_vertexAttributeSaved.il.bindingCount()] = m_vertexAttributeSaved.binding;
+    state.il = m_vertexAttributeSaved.il;
+    m_flags.set(DxvkContextFlag::GpDirtyPipelineState, DxvkContextFlag::GpDirtyVertexBuffers);
+  }
+
+
   void DxvkContext::setMultisampleState(const DxvkMultisampleState& ms) {
     ScopedCpuProfileZone();
     m_state.gp.state.ms = DxvkMsInfo(
@@ -3112,9 +3237,9 @@ namespace dxvk {
   }
 
 
-  void DxvkContext::writeTimestamp(const Rc<DxvkGpuQuery>& query) {
+  void DxvkContext::writeTimestamp(const Rc<DxvkGpuQuery>& query, DxvkCmdBuffer cmdBuffer) {
     ScopedCpuProfileZone();
-    m_queryManager.writeTimestamp(m_cmd, query);
+    m_queryManager.writeTimestamp(m_cmd, query, cmdBuffer);
   }
 
 

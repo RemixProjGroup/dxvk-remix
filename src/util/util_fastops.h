@@ -55,6 +55,19 @@ namespace fast {
   void findMinMax(const uint32_t count, const T* data, uint32_t& minOut, uint32_t& maxOut, const bool sentinelIgnore = false, const T sentinelValue = 0);
 
   /**
+    * \brief Returns true when every value from min to max occurs in an array of unsigned integers
+    *
+    * count: number of integers
+    * data: array of unsigned integers
+    * min: minimum value in the array (findMinMax)
+    * max: maximum value in the array (findMinMax)
+    *
+    * Supports unsigned 32-bit and 16-bit integers.  All other uses undefined.
+    */
+  template<typename T>
+  bool usesEveryValue(const uint32_t count, const T* data, const uint32_t min, const uint32_t max);
+
+  /**
     * \brief Performs the following operation on an array of unsigned integers, (D[i] = S[i] - V)
     *
     * dstData: array of unsigned integers to write data

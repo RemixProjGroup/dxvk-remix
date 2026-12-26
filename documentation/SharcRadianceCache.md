@@ -17,6 +17,8 @@ integrator compiled as a SHARC update variant. At every eligible opaque vertex i
 into the hash grid, keyed on position, distance level, normal octant and ray portal space. Lighting
 gathered along the path is recorded per vertex and propagated back through the chain in reverse at
 path end, so each cell is written once per path rather than once per contribution.
+Under sparse rendering the source pixel is always one that was shaded this frame. The other pixels hold
+an older frame's finished light, scaled by the sampling rate, which would feed itself through the cells.
 
 Two behaviours extend the SDK integration guide:
 
@@ -42,6 +44,46 @@ performance setting and not only a memory one.
 **Query.** The full-resolution indirect pass, compiled as a SHARC query variant, checks the cache at
 each eligible vertex. A hit adds the cached radiance through the ordinary path throughput and ends
 the path; a miss continues tracing normally.
+
+### The query in two passes
+
+Where the query runs as a compute shader, `rtx.integrateIndirect.splitSharcQuery` (off by default, in the developer
+menu's SHARC section as "Look Up The Cache In A Separate Pass") runs it as two dispatches. The query shader holds light
+sampling, the shadow ray and the continuation ray, so it needs more registers than an AMD GPU has for a wave, also for
+a pixel whose ray ends in the sky or in the cache. The two passes keep those pixels out of it:
+
+1. The cache pass (`integrator_indirect_cache_pass.slangh`) traces the first indirect segment of every pixel. It
+   finishes the pixel when the segment ends in the sky or at a surface the cache answers for. It writes and counts
+   nothing for any other pixel and adds it to a list (`integrate_indirect_split.h`).
+2. The query shader of the frame runs over the list with an indirect dispatch. It starts those pixels over from the same
+   inputs, so their first segment is traced twice.
+
+A pixel takes the same random numbers and gets the same value on either way, apart from rounding in the last bits, and
+the cache counters count it once. The cache pass leaves everything to the query shader that could lead to another
+result:
+
+| First segment | Cache pass |
+|---|---|
+| Starts inside a medium, or on a displaced surface that shadows its indirect light | Left, without tracing |
+| Misses, and no particle, decal or blended surface lies along the ray | Finished with the sky |
+| Meets a particle, a decal or another blended surface on the way | Left |
+| Hits glass or a portal | Left |
+| Hits a cutout or a blended surface | Left, except a cutout that `rtx.ptPerformance.indirectAlphaAsOpaque` takes as solid at that distance |
+| Hits an emissive surface or a ray traced render target | Left |
+| Hits a surface that a clip plane or the view distance removes | Left |
+| Hits an opaque surface that the cache refuses or has no cell for | Left |
+| Hits an opaque surface with a valid cell | Finished with the cell |
+
+One cache pass serves every query shader, also those with displacement and with material layers, because none of these
+change a surface it finishes. A frame runs the query in one dispatch when a debug view or
+`rtx.alphaBake.softwareOmmCounters` is on, when the list could need more groups than the GPU dispatches, when the list
+cannot be allocated, and while the cache pass compiles. The `[IntegrateIndirect]` log line then says
+`query=not split` with the reason, and `query=split` otherwise.
+
+The list takes 4 bytes per rendered pixel, 14 MiB at 2560x1440. In `[PerfGpu]`, `IndirectCachePass` is the first pass
+and `IndirectIntegration` the second, and their sum is what `IndirectIntegration` is without the option. `[SceneStats]`
+shows the share of the pixels left to the query shader as `splitQueryLeft=`, in percent. The option saves time only when
+that share is low enough to pay for tracing the first segment of those pixels twice.
 
 ## What a cell can represent
 

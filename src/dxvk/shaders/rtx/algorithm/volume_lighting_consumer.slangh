@@ -1,79 +1,84 @@
 #pragma once
 
 // Surface consumers of the froxel radiance cache (particles, decals, PSR, the stochastic alpha blend fallback) read it
-// through evalVolumetricConsumerNEE. It wraps the RTXDI volumetrics' evalVolumetricNEE, which is used unmodified.
+// through evalVolumetricConsumerNEE.
 
 #include "rtx/algorithm/volume_lighting.slangh"
 
 #ifndef VOLUME_LIGHTING_NO_NEE
 
-// Returns 0 on a face of the froxel grid, rising smoothly to 1 at 10% of the grid inwards from every face.
-float volumetricCacheEdgeFade(vec3 virtualFroxelUVW)
+// Finds where to read the froxel radiance cache for a position, starting with the hinted volume.
+// A position outside of every volume takes the nearest place of the hinted one. So dust beyond the cache's range or at
+// the edge of the screen has the light of the last air the cache holds on its way, and the cache's end is not seen.
+// Returns false for a position behind the camera, which has no such place.
+bool findVolumetricCachePlace(VolumeArgs volumeArgs, vec3 position, uint froxelVolumeHint, out vec3 physicalFroxelUVW)
 {
-  const vec3 distanceToFace = min(virtualFroxelUVW, vec3(1.0f) - virtualFroxelUVW);
-  return smoothstep(0.0f, 0.1f, min(min(distanceToFace.x, distanceToFace.y), distanceToFace.z));
-}
-
-// Finds the virtual froxel UVW that evalVolumetricNEE samples for a position.
-// It tries the volumes in the same order and draws the same jitter, so it finds the same UVW
-// when the jitter RNG is in the state evalVolumetricNEE starts from.
-// Returns false when no active froxel volume holds the position.
-bool findVolumetricCacheFroxelUVW(VolumeArgs volumeArgs, vec3 position, uint froxelVolumeHint, out vec3 virtualFroxelUVW)
-{
-  virtualFroxelUVW = vec3(0.5f);
-
   if (froxelVolumeHint >= volumeArgs.numActiveFroxelVolumes)
   {
     froxelVolumeHint = froxelVolumeMain;
   }
 
+  uint froxelVolume = froxelVolumeHint;
+  vec3 virtualFroxelUVW = vec3(0.0f);
   for (uint i = 0; i < volumeArgs.numActiveFroxelVolumes; ++i)
   {
-    const uint froxelVolume = (i + froxelVolumeHint) % volumeArgs.numActiveFroxelVolumes;
-    const VolumeDefinitionCamera camera = cb.volumeArgs.cameras[froxelVolume];
-
-    vec3 candidateUVW = translatedWorldPositionToFroxelUVW(
+    const uint candidateVolume = (i + froxelVolumeHint) % volumeArgs.numActiveFroxelVolumes;
+    // Indexing the camera array of a parameter is extremely slow, so this reads the constant buffer.
+    const VolumeDefinitionCamera camera = cb.volumeArgs.cameras[candidateVolume];
+    const vec3 candidateUVW = translatedWorldPositionToFroxelUVW(
       camera.translatedWorldToView, camera.translatedWorldToProjectionJittered, packedFlagGet(camera.flags, rightHandedFlag),
       volumeArgs.froxelDepthSlices, volumeArgs.froxelDepthSliceDistributionExponent, volumeArgs.froxelMaxDistance, camera.nearPlane,
       worldToTranslatedWorld(camera, position));
-
-  #ifndef VOLUME_LIGHTING_NO_JITTER
-    candidateUVW = calculateJitteredFroxelUvw(volumeArgs, candidateUVW);
-  #endif
-
-    if (all(candidateUVW > 0.0f) && all(candidateUVW < 1.0f))
+    const bool inside = all(candidateUVW > 0.0f) && all(candidateUVW < 1.0f);
+    if (i == 0 || inside)
     {
+      froxelVolume = candidateVolume;
       virtualFroxelUVW = candidateUVW;
-      return true;
+    }
+    if (inside)
+    {
+      break;
     }
   }
 
-  return false;
+  // The depth is 0 behind the camera, where the other two coordinates have no meaning.
+  const bool found = virtualFroxelUVW.z > 0.0f;
+  virtualFroxelUVW = found ? saturate(virtualFroxelUVW) : vec3(0.5f);
+#ifndef VOLUME_LIGHTING_NO_JITTER
+  virtualFroxelUVW = calculateJitteredFroxelUvw(volumeArgs, virtualFroxelUVW);
+#endif
+  physicalFroxelUVW = virtualFroxelUVWToPhysicalFroxelUVW(
+    virtualFroxelUVW, froxelVolume, volumeArgs.minFilteredRadianceU, volumeArgs.maxFilteredRadianceU, volumeArgs.inverseNumFroxelVolumes);
+  return found;
 }
 
-// Returns the froxel cache radiance at a surface for a surface consumer.
-// It is evalVolumetricNEE scaled by volumeArgs.volumetricConsumerGain and faded out near the faces of the grid,
-// so surfaces that straddle the grid's edge do not show its outline.
+// Returns the light the froxel radiance cache holds for a position, without volumetricConsumerGain.
+SphericalHarmonic loadVolumetricCache(
+  Sampler3D<float4> volumeFilteredRadianceY, Sampler3D<float2> volumeFilteredRadianceCoCg, VolumeArgs volumeArgs,
+  vec3 position, uint froxelVolumeHint = 0)
+{
+  vec3 physicalFroxelUVW;
+  const bool found = findVolumetricCachePlace(volumeArgs, position, froxelVolumeHint, physicalFroxelUVW);
+
+  // Every lane reads the cache, because a read in divergent control flow causes a GPU page fault in the G-buffer ray
+  // query kernel (NVBUGS 7020086, see evalVolumetricNEE).
+  SphericalHarmonic sh = HarmonicsHelpers::loadFiltered3D<SphericalHarmonic>(volumeFilteredRadianceY, volumeFilteredRadianceCoCg,
+                                                                             physicalFroxelUVW);
+  sh.hanningFilter(0.7f);
+  if (!found)
+  {
+    sh = SphericalHarmonic::create();
+  }
+  return sh;
+}
+
+// Returns the froxel cache radiance at a surface for a surface consumer, scaled by volumeArgs.volumetricConsumerGain.
 vec3 evalVolumetricConsumerNEE(
   Sampler3D<float4> volumeFilteredRadianceY, Sampler3D<float2> volumeFilteredRadianceCoCg, VolumeArgs volumeArgs,
-  MinimalSurfaceInteraction surfaceInteraction, float3 direction,
-  uint froxelVolumeHint = 0, bool phaseFunction = false, float anisotropy = 0.f)
+  vec3 position, uint froxelVolumeHint = 0)
 {
-  // The search draws jitter from the shared RNG, so the RNG is restored before evalVolumetricNEE draws the same jitter.
-#ifndef VOLUME_LIGHTING_NO_JITTER
-  const RNG jitterRngAtCall = volumeSamplingRng;
-#endif
-  vec3 virtualFroxelUVW;
-  findVolumetricCacheFroxelUVW(volumeArgs, surfaceInteraction.position, froxelVolumeHint, virtualFroxelUVW);
-#ifndef VOLUME_LIGHTING_NO_JITTER
-  volumeSamplingRng = jitterRngAtCall;
-#endif
-
-  const float edgeFade = volumetricCacheEdgeFade(virtualFroxelUVW);
-
-  return evalVolumetricNEE(volumeFilteredRadianceY, volumeFilteredRadianceCoCg, volumeArgs, surfaceInteraction, direction,
-                           froxelVolumeHint, phaseFunction, anisotropy)
-       * volumeArgs.volumetricConsumerGain * edgeFade;
+  return loadVolumetricCache(volumeFilteredRadianceY, volumeFilteredRadianceCoCg, volumeArgs, position, froxelVolumeHint).getIrradiance()
+       * volumeArgs.volumetricConsumerGain;
 }
 
 #endif

@@ -66,9 +66,12 @@ namespace{
 // NV-DXVK end
 
 namespace {
-  // A log file stops taking anything but errors and status lines at this size, and those stop kErrorReserveBytes later.
-  constexpr uint64_t kMaxLogBytes = 20ull << 20;
+  // A log file stops taking anything but errors and status lines at s_maxLogBytes (rtx.log.maxSizeMB, kDefaultMaxLogBytes
+  // until it is applied), and those stop kErrorReserveBytes later.
+  constexpr uint64_t kDefaultMaxLogBytes = 20ull << 20;
   constexpr uint64_t kErrorReserveBytes = 1ull << 20;
+  // Kept lines (Logger::kept) are written past the cap until this many more bytes of them.
+  constexpr uint64_t kKeptReserveBytes = 64ull << 20;
   // A line kind is written freely this many times (errors: kFreeErrorLines), then at most once per kRepeatIntervalMs.
   constexpr uint32_t kFreeLines = 10;
   constexpr uint32_t kFreeErrorLines = 50;
@@ -80,6 +83,7 @@ namespace {
   std::atomic<uint64_t> s_errorCount { 0 };
   std::atomic<uint64_t> s_heldBackCount { 0 };
   std::atomic<bool> s_writeAllRepeats { false };
+  std::atomic<uint64_t> s_maxLogBytes { kDefaultMaxLogBytes };
 
   uint64_t steadyMs() {
     return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -253,6 +257,10 @@ namespace dxvk {
   void Logger::setWriteAllRepeats(bool enable) {
     s_writeAllRepeats.store(enable, std::memory_order_relaxed);
   }
+
+  void Logger::setMaxSizeMB(uint32_t megabytes) {
+    s_maxLogBytes.store(uint64_t(megabytes) << 20, std::memory_order_relaxed);
+  }
   
   void Logger::initRtxLog() {
     // Proton sets DXVK_LOG_LEVEL=none for every game, so this log treats "none" as the default level and is always written.
@@ -295,10 +303,18 @@ namespace dxvk {
   }
 
   void Logger::status(const std::string& message) {
-    s_instance.emitMsg(LogLevel::Info, message, false);
+    s_instance.emitMsg(LogLevel::Info, message, false, true);
   }
 
-  void Logger::emitMsg(LogLevel level, const std::string& message, bool limitRepeats) {
+  void Logger::report(const std::string& message) {
+    s_instance.emitMsg(LogLevel::Info, message, false, false);
+  }
+
+  void Logger::kept(const std::string& message, bool limitRepeats) {
+    s_instance.emitMsg(LogLevel::Info, message, limitRepeats, false, true);
+  }
+
+  void Logger::emitMsg(LogLevel level, const std::string& message, bool limitRepeats, bool writePastCap, bool keptPastCap) {
     if (level >= m_minLevel) {
       if (level == LogLevel::Warn) {
         s_warningCount.fetch_add(1, std::memory_order_relaxed);
@@ -315,18 +331,38 @@ namespace dxvk {
       }
 
       // Status lines are rate limited by their callers and carry the session lines a bug report needs at its end.
-      const bool writtenPastCap = level >= LogLevel::Error || !limitRepeats;
-      if (m_capReached) {
-        if (!writtenPastCap || m_bytesWritten >= kMaxLogBytes + kErrorReserveBytes) {
-          return;
-        }
-      } else if (m_bytesWritten >= kMaxLogBytes) {
+      const bool writtenPastCap = level >= LogLevel::Error || writePastCap;
+      const uint64_t maxLogBytes = s_maxLogBytes.load(std::memory_order_relaxed);
+      // A limit that is raised or removed opens a limited log again. It also ends a limit that held for a moment only:
+      // while the settings are read again, every option is at its default for a frame.
+      if (m_capReached && (maxLogBytes == 0 || m_bytesWritten < maxLogBytes)) {
+        m_capReached = false;
+        m_keptPastCapBytes = 0;
+        m_keptReserveFull = false;
+        writeLines(LogLevel::Info, "[Log] The size limit was raised or removed. Every line is written again; lines since the LOG CAP REACHED line are missing.");
+      }
+      const bool capNow = !m_capReached && maxLogBytes != 0 && m_bytesWritten >= maxLogBytes;
+      if (capNow) {
         m_capReached = true;
-        writeLines(LogLevel::Error, str::format("[Log] This log reached ", kMaxLogBytes >> 20,
-                                                " MB. From here on only errors and status lines are written."));
-        if (!writtenPastCap) {
+        m_capBytes = m_bytesWritten;
+        writeLines(LogLevel::Error, str::format("[Log] LOG CAP REACHED. This log reached ", maxLogBytes >> 20,
+                                                " MB. From here on only errors, status lines and kept lines (picks, "
+                                                "lights, clip planes, the sun) are written; other diagnostic lines are "
+                                                "lost (rtx.log.maxSizeMB sets the size, 0 for no limit)."));
+      }
+      if (m_capReached && keptPastCap) {
+        if (m_keptReserveFull) {
           return;
         }
+        if (m_keptPastCapBytes >= kKeptReserveBytes) {
+          m_keptReserveFull = true;
+          writeLines(LogLevel::Error, str::format("[Log] LOG CAP REACHED: the kept lines' reserve of ", kKeptReserveBytes >> 20,
+                                                  " MB past the cap is full too; no more kept lines are written."));
+          return;
+        }
+        m_keptPastCapBytes += message.size() + 1;
+      } else if (m_capReached && (!writtenPastCap || m_bytesWritten >= m_capBytes + kErrorReserveBytes + m_keptPastCapBytes)) {
+        return;
       }
 
       if (note.empty()) {

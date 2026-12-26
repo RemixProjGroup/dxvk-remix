@@ -93,6 +93,9 @@
 #define INTEGRATE_INDIRECT_BINDING_NRC_QUERY_RADIANCE_PARAMS_INPUT_OUTPUT   153
 #define INTEGRATE_INDIRECT_BINDING_NRC_COUNTERS_INPUT_OUTPUT                154
 
+// The pixel list of the split SHaRC query (integrate_indirect_split.h), written by its cache pass.
+#define INTEGRATE_INDIRECT_BINDING_SPLIT_LIST                               160
+
 // Outputs
 
 #define INTEGRATE_INDIRECT_BINDING_RESTIR_GI_RESERVOIR_OUTPUT               170

@@ -96,6 +96,12 @@ table (`remixapi_Interface`) used for every subsequent call. Pass
 `REMIXAPI_VERSION_MAKE(major, minor, patch)` in `info->version`; an
 incompatible runtime returns `REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION`.
 
+Through the bridge, a call after the game's first `Direct3DCreate9` returns the
+error of the 64-bit runtime when that did not initialize its API, for example because
+the bridge and the runtime come from different releases. Before that first
+`Direct3DCreate9` the 64-bit process does not run yet, so the call returns
+`SUCCESS`, and later calls return errors or do nothing when the runtime has no API.
+
 Convenience helpers `remixapi_lib_loadRemixDllAndInitialize` and
 `remixapi_lib_shutdownAndUnloadRemixDll` exist in the header for
 projects that want one-shot DLL load + initialize.
@@ -1746,8 +1752,10 @@ remixapi_ErrorCode DestroyLight(remixapi_LightHandle handle);
 `CreateLight` registers a persistent light: it stays in every frame until
 `DestroyLight`. `CreateLightBatched` queues the create until the end of the frame
 (`Present`, `remixapi_RenderD3D11` or the D3D9 device's own `Present`).
-`DestroyLight` is queued the same way, and destroys apply before creates, so do not
-destroy and re-create a hash within one frame: use `UpdateLightDefinition`.
+`DestroyLight` is queued the same way. The calls for one hash count in the order you make
+them: a create after a destroy replaces the light and keeps its identity for temporal
+reuse, and a destroy after a create or an update removes the light. An update after a
+destroy does nothing.
 `remixapi_LightInfo` is the base; attach one of:
 
 | Extension | Light shape |
@@ -1885,7 +1893,7 @@ remixapi_ErrorCode UpdateLightDefinition(
 
 Queues a definition update for an existing handle, applied at the end of the
 frame on the render thread, in place. It keeps the light's identity for temporal
-reuse, which destroy + recreate loses. Through the bridge it is forwarded and
+reuse, which a destroy in one frame and a create in a later one loses. Through the bridge it is forwarded and
 returns without waiting for the server.
 
 ### Light replacements
@@ -2060,8 +2068,11 @@ the runtime exposes — is reachable through this single function.
 Values are stringified the same way they appear in `rtx.conf`
 (numbers, booleans as `true`/`false`, vectors as `x, y, z`). The value goes into
 the user layer, which wins over `rtx.conf` and loses to a selected graphics preset,
-and the render thread applies it at a frame boundary. A key that is not an option
-returns `GENERAL_FAILURE` (through the bridge the call returns `SUCCESS` regardless).
+and the render thread applies it at a frame boundary. A value set before `Startup` is kept
+and applied over the config files when the runtime loads them. A key that is not an option
+returns `GENERAL_FAILURE`, and a value that the option cannot read returns `INVALID_ARGUMENTS`
+and changes nothing (through the bridge the call returns `SUCCESS` regardless). An empty value
+returns `SUCCESS` and leaves the option as it is.
 Options documented as taking effect after a restart do not change at runtime.
 
 ```c
@@ -2568,7 +2579,9 @@ independently of the typed C API.
 | :-- | :-- | :-- |
 | `rtx.atmosphere.*`, `rtx.weather.*` | `SetConfigVariable` | [`RemixSkyAPI.md`](RemixSkyAPI.md) |
 | `__sky.lightningStrike`, `__sky.lightningFromGame` | `SetGameValue` | [`RemixSkyAPI.md`](RemixSkyAPI.md#lightning-from-the-game-__sky) |
+| `__sky.originalLight`, `__sky.originalFog`, `__sky.originalStops`, `__sky.originalExposureBias` | `SetGameValue` | [`RemixSkyAPI.md`](RemixSkyAPI.md#the-games-original-sky-__skyoriginallight-__skyoriginalfog-__skyoriginalstops-__skyoriginalexposurebias) |
 | `__sky.settings`, `__sky.exposureBias`, `__sky.nightCompensation` | `SetGameValue` | [`RemixSkyAPI.md`](RemixSkyAPI.md#live-sky-settings-from-the-game-__skysettings) |
+| `__water.fog` | `SetGameValue` | [`RemixSkyAPI.md`](RemixSkyAPI.md#under-water-__waterfog) |
 | `__sky.interior`, `__sky.sealed` | `SetGameValue` | [`RemixSkyAPI.md`](RemixSkyAPI.md#interiors-__skyinterior-__skysealed) |
 | `__precip.scale`, `__precip.wind`, `__precip.timeScale`, `__precip.amount` | `SetGameValue` (read while `rtx.rasterParticles.enable` is on) | [`RemixPrecipAPI.md`](../documentation/RemixPrecipAPI.md) |
 | `__mcrtx.world_origin.x/y/z` | `SetGameValue` (read while `rtx.worldOrigin.enable` is on) | [`RemixApi-Migration.md`](RemixApi-Migration.md#49-game-values) |

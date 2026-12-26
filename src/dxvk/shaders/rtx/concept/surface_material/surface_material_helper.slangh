@@ -130,7 +130,8 @@ bool isThinOpaqueSubsurfaceMaterial(OpaqueSurfaceMaterialInteraction opaqueSurfa
 SubsurfaceMaterialInteraction subSurfaceMaterialReadHelper(
   uint subsurfaceMaterialIndex,
   SurfaceInteraction surfaceInteraction,
-  uint16_t samplerIndex)
+  uint16_t samplerIndex,
+  vec3 albedoFilter)
 {
   // An extension entry may exist only to carry an albedo tint (SURFACE_MATERIAL_EXTENSION_FLAG_NO_SUBSURFACE).
   bool hasSubsurfaceEntry = false;
@@ -157,17 +158,13 @@ SubsurfaceMaterialInteraction subSurfaceMaterialReadHelper(
 
   const MemoryPolymorphicSurfaceMaterial memorySubsurfaceMaterial = surfaceMaterialExtensions[subsurfaceMaterialIndex];
   SubsurfaceMaterial subsurfaceMaterial = subsurfaceMaterialCreate(memorySubsurfaceMaterial);
-#if OPAQUE_MATERIAL_BSDF_LAYERS
   // As opaqueSurfaceMaterialInteractionUsesEnergyConservingBsdf decides from the BSDF entry's OpenPBR flag.
   const bool energyConservingBsdf =
     cb.opaqueMaterialArgs.energyConservingBsdfMode == ENERGY_CONSERVING_BSDF_MODE_ALL ||
     (cb.opaqueMaterialArgs.energyConservingBsdfMode == ENERGY_CONSERVING_BSDF_MODE_OPT_IN &&
      (subsurfaceMaterial.flags & SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY) != 0 &&
      (surfaceMaterialExtensions[subsurfaceMaterialIndex + 1].data[0].x & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_OPEN_PBR) != 0);
-  return subsurfaceMaterialInteractionCreate(subsurfaceMaterial, surfaceInteraction, samplerIndex, energyConservingBsdf);
-#else
-  return subsurfaceMaterialInteractionCreate(subsurfaceMaterial, surfaceInteraction, samplerIndex);
-#endif
+  return subsurfaceMaterialInteractionCreate(subsurfaceMaterial, surfaceInteraction, samplerIndex, albedoFilter, energyConservingBsdf);
 }
 
 SubsurfaceMaterialInteraction subSurfaceMaterialReadHelper(

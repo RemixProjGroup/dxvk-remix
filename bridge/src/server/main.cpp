@@ -35,6 +35,7 @@
 #include "util_hack_d3d_debug.h"
 #include "util_messagechannel.h"
 #include "util_modulecommand.h"
+#include "util_objecttable.h"
 #include "util_process.h"
 #include "util_remixapi.h"
 #include "util_seh.h"
@@ -166,12 +167,12 @@ struct SentryShutdownOnExit {
 
 // Mapping between client and server pointer addresses
 std::unordered_map<uint32_t, IDirect3DDevice9*> gpD3DDevices;
-std::unordered_map<uint32_t, IDirect3DResource9*> gpD3DResources; // For Textures, Buffers, and Surfaces
+bridge_util::ObjectTable<IDirect3DResource9, 16384> gpD3DResources; // For Textures, Buffers, and Surfaces
 std::unordered_map<uint32_t, IDirect3DVolume9*> gpD3DVolumes;
-std::unordered_map<uint32_t, IDirect3DVertexDeclaration9*> gpD3DVertexDeclarations;
+bridge_util::ObjectTable<IDirect3DVertexDeclaration9, 256> gpD3DVertexDeclarations;
 std::unordered_map<uint32_t, IDirect3DStateBlock9*> gpD3DStateBlocks;
-std::unordered_map<uint32_t, IDirect3DVertexShader9*> gpD3DVertexShaders;
-std::unordered_map<uint32_t, IDirect3DPixelShader9*> gpD3DPixelShaders;
+bridge_util::ObjectTable<IDirect3DVertexShader9, 1024> gpD3DVertexShaders;
+bridge_util::ObjectTable<IDirect3DPixelShader9, 1024> gpD3DPixelShaders;
 std::unordered_map<uint32_t, IDirect3DSwapChain9*> gpD3DSwapChains;
 std::unordered_map<uint32_t, IDirect3DQuery9*> gpD3DQuery;
 std::unordered_map<uint32_t, void*> gMapRemixApi;
@@ -182,6 +183,11 @@ namespace {
   typename Map::mapped_type findOrNull(const Map& map, const uint32_t handle) {
     const auto it = map.find(handle);
     return it != map.end() ? it->second : nullptr;
+  }
+
+  template<typename T, size_t kSlots>
+  T* findOrNull(ObjectTable<T, kSlots>& table, const uint32_t handle) {
+    return table.find(handle);
   }
 
   // The device of the last device lookup. Consecutive commands and state records almost always name the same device.
@@ -741,7 +747,7 @@ void ProcessDeviceCommandQueue() {
     const Header rpcHeader = DeviceBridge::pop_front();
     DeviceBridge::beginReadCommand(rpcHeader, false);
     // [PerfBridge]: processing time (decode + the runtime call) and the data-ring words consumed.
-    const int64_t perfStart = bridge_util::perf::enabled() ? bridge_util::perf::now() : 0;
+    const int64_t perfStart = bridge_util::perf::enabled() ? bridge_util::perf::commandTicks() : 0;
     const size_t perfDataStart = DeviceBridge::get_data_pos();
 
 #ifdef _DEBUG
@@ -934,19 +940,6 @@ void ProcessDeviceCommandQueue() {
         if (SUCCEEDED(hresult)) {
           gpD3DSwapChains[pClientSwapchain] = pSwapChain;
         }
-        break;
-      }
-      case IDirect3DDevice9Ex_LinkBackBuffer:
-      {
-        GET_RES(pD3DDevice, gpD3DDevices);
-        PULL(uint32_t, index);
-        PULL_HND(pSurfaceHandle);
-        IDirect3DSurface9* pBackbuffer = nullptr;
-        const auto hresult = pD3DDevice->GetBackBuffer(0, index, D3DBACKBUFFER_TYPE_MONO, &pBackbuffer);
-        if (SUCCEEDED(hresult)) {
-          gpD3DResources[pSurfaceHandle] = pBackbuffer;
-        }
-        assert(SUCCEEDED(hresult));
         break;
       }
       case IDirect3DDevice9Ex_LinkAutoDepthStencil:
@@ -4433,6 +4426,13 @@ void ProcessDeviceCommandQueue() {
         break;
       }
 
+      case RemixApi_GetInitializationStatus:
+      {
+        ServerMessage c(Commands::Bridge_Response, currentUID);
+        c.send_data(static_cast<uint32_t>(remixapi::g_initStatus));
+        break;
+      }
+
       case RemixApi_CreateD3D9:
       {
         Logger::err("[RemixApi_CreateD3D9] Not yet supported. Device used by Remix API defaults to "
@@ -4567,7 +4567,7 @@ void ProcessDeviceCommandQueue() {
       const size_t perfDataWords = perfDataEnd >= perfDataStart
         ? perfDataEnd - perfDataStart
         : perfDataEnd + DeviceBridge::getReaderChannel().data->get_total_size() - perfDataStart;
-      bridge_util::perf::noteCommand((uint16_t) rpcHeader.command, (uint32_t) perfDataWords, bridge_util::perf::now() - perfStart);
+      bridge_util::perf::noteCommand((uint16_t) rpcHeader.command, (uint32_t) perfDataWords, bridge_util::perf::commandTicks() - perfStart);
     }
 
 #ifdef ENABLE_DATA_BATCHING_TRACE
@@ -4655,10 +4655,11 @@ bool InitializeD3D() {
     // Initialize remixApi
     if (GlobalOptions::getExposeRemixApi()) {
       remixapi_ErrorCode status = remixapi_lib_loadRemixDllAndInitialize(L"d3d9.dll", &remixapi::g_remix, &remixapi::g_remix_dll);
+      remixapi::g_initStatus = status;
       if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+        remixapi::setUnavailableInterface();
         Logger::err(format_string("[RemixApi] RemixApi initialization failed: %d\n", status));
       } else {
-        remixapi::g_remix_initialized = true;
         Logger::info("[RemixApi] Initialized RemixApi.");
       }
     }

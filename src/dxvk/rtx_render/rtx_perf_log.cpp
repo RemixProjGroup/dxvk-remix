@@ -20,6 +20,7 @@
 #include "rtx_sparse_rendering.h"
 #include "rtx_pathtracer_integrate_indirect.h"
 #include "rtx_options.h"
+#include "../../util/util_fast_cache.h"
 #include "../dxvk_device.h"
 #include "../dxvk_cs.h"
 #include "../../util/log/log.h"
@@ -161,6 +162,35 @@ namespace dxvk {
     }
   }
 
+  void RtxPerfLog::onGpuWorkSequence(uint32_t frameId, const std::vector<std::pair<perf::GpuWork, float>>& work,
+                                     const std::array<perf::InitWorkCount, uint32_t(perf::GpuWork::Count)>& initWork) {
+    if (!m_started) {
+      return;
+    }
+    // Shorter parts are left out and summed up at the end.
+    constexpr float kMinMs = 0.03f;
+    constexpr size_t kMaxParts = 60;
+    std::string s = str::format("[PerfGpuOrder] frame=", frameId, " before the ray tracing, in GPU order (ms):");
+    float restMs = 0.f;
+    size_t parts = 0;
+    for (const auto& [kind, ms] : work) {
+      if (ms < kMinMs || parts >= kMaxParts) {
+        restMs += ms;
+        continue;
+      }
+      s += str::format(" ", perf::kGpuWorkLabels[uint32_t(kind)] + std::strlen("BeforeInject."), "=", f2(ms));
+      ++parts;
+    }
+    s += str::format(" | shorter parts ", f2(restMs));
+    for (uint32_t i = 0; i < initWork.size(); ++i) {
+      if (initWork[i].calls) {
+        s += str::format(" | ", perf::kGpuWorkLabels[i] + std::strlen("BeforeInject."), " ", initWork[i].calls, " calls, ",
+                         f2(float(double(initWork[i].bytes) / 1024.0)), " KB");
+      }
+    }
+    m_w.gpuWorkSequence = std::move(s);
+  }
+
   void RtxPerfLog::readChanges(RtxContext& ctx, Changes& out) {
     SceneManager& scene = ctx.getSceneManager();
     uint64_t build[8];
@@ -185,6 +215,7 @@ namespace dxvk {
       const uint64_t items = perf::g_api[i].items.load(std::memory_order_relaxed);
       out.apiCalls[i] = uint32_t(calls - m_prevApi[i][0]);
       apiNs += ns - m_prevApi[i][1];
+      out.apiStageMs[i] = float(double(ns - m_prevApi[i][1]) / 1e6);
       out.apiItems[i] = uint32_t(items - m_prevApi[i][2]);
       m_prevApi[i][0] = calls;
       m_prevApi[i][1] = ns;
@@ -349,6 +380,10 @@ namespace dxvk {
     for (uint32_t i = 0; i < cpu.prepPhases && i < kMaxPrepPhases; ++i) {
       w.prepMs[i].push_back(float(cpu.prepMs[i]));
     }
+    for (uint32_t i = 0; i < uint32_t(perf::Work::Count); ++i) {
+      w.workMs[i].push_back(float(cpu.workMs[i]));
+      w.workCalls[i] += cpu.workCalls[i];
+    }
     w.apiDraws += cpu.apiDraws;
     w.flushes += cpu.flushes;
     const Changes& c = r.changes;
@@ -402,6 +437,11 @@ namespace dxvk {
                        " texUpload=", f2(r.cpu.texUploadMs), " flush=", f2(r.cpu.flushMs), "(", r.cpu.flushes, ")",
                        " csExec=", f2(r.csExecMs), " csIdle=", f2(r.csIdleMs), " appOnCs=", f2(r.appOnCsMs),
                        " cpuOnGpu=", f2(r.cpuOnGpuMs), " latencyWait=", f2(r.latencyWaitMs), " hostApi=", f2(r.changes.apiMs));
+    for (uint32_t i = 0; i < uint32_t(perf::Work::Count); ++i) {
+      if (r.cpu.workCalls[i] != 0) {
+        cpu += str::format(" ", perf::kWorkNames[i], "=", f2(r.cpu.workMs[i]), "(", r.cpu.workCalls[i], ")");
+      }
+    }
     std::string gpu;
     if (r.gpuValid) {
       std::vector<std::pair<uint16_t, float>> sorted = r.gpuStages;
@@ -427,6 +467,10 @@ namespace dxvk {
         api += str::format(" ", perf::kApiNames[i], "=", c.apiCalls[i]);
         if (c.apiItems[i] != c.apiCalls[i]) {
           api += str::format("(", c.apiItems[i], " items)");
+        }
+        // The stage's time in ms since the last frame. Nested stages are also counted in the stage around them.
+        if (c.apiStageMs[i] >= 0.05f) {
+          api += str::format("/", f2(c.apiStageMs[i]), "ms");
         }
       }
     }
@@ -488,6 +532,9 @@ namespace dxvk {
         s += str::format(" ", m_labels[row.idx], "=", f2(row.p.p50), "/", f2(row.p.p95), "/", f2(row.p.max));
       }
       Logger::info(s + idle);
+      if (!w.gpuWorkSequence.empty()) {
+        Logger::info(w.gpuWorkSequence);
+      }
     }
 
     // CPU (Remix CS thread; injectRTX runs there together with the game's D3D11 command stream).
@@ -523,6 +570,10 @@ namespace dxvk {
            str::format(" apiLightsReplacedPerFrame=", f2(double(w.apiLightsReplaced) / n)) +
            triple("csExecAll", w.csExecMs) + triple("csIdleAll", w.csIdleMs) + triple("appWaitOnCs", w.appOnCsMs) +
            triple("cpuWaitOnGpu", w.cpuOnGpuMs) + triple("latencyWait", w.latencyWaitMs);
+    for (uint32_t i = 0; i < uint32_t(perf::Work::Count); ++i) {
+      cpu += triple(str::format("work.", perf::kWorkNames[i]).c_str(), w.workMs[i]) +
+             str::format(" work.", perf::kWorkNames[i], ".callsPerFrame=", f2(double(w.workCalls[i]) / n));
+    }
     Logger::info(cpu);
 
     // Remix API calls by the host during the window.
@@ -578,19 +629,37 @@ namespace dxvk {
     uint64_t tris = 0, alphaTris = 0, ommUserTris = 0, ommReadyTris = 0;
     uint32_t geomOpaque = 0, geomNonOpaque = 0, solidNonOpaque = 0;
     uint64_t solidNonOpaqueTris = 0;
-    for (const RtInstance* inst : accel.getOrderedInstances()) {
+    // The see-through surfaces of view models that camera rays can hit (rtx.viewModel.passSeeThroughLayers).
+    uint32_t viewModelLayers = 0;
+
+    // rtx.accelDirtyLogTopN: the instances traced without an opacity micromap, by color texture.
+    struct OmmMissing {
+      uint64_t tris = 0;
+      uint32_t instances = 0;
+      uint32_t changing = 0;
+      uint32_t pending = 0;
+    };
+    const uint32_t loggedOmmMissing = RtxOptions::accelDirtyLogTopN();
+    const uint32_t changingFrames = OpacityMicromapOptions::changingGeometryFrames();
+    fast_unordered_cache<OmmMissing> ommMissing;
+
+    const SurfaceTable& surfaceTable = accel.getSurfaceTable();
+    for (size_t r = 0; r < surfaceTable.runCount(); ++r) {
+      const RtInstance* inst = surfaceTable.instances[r];
       if (inst == nullptr) {
         continue;
       }
-      instances++;
+      // Every slot counts, so a point instancer counts once per placement.
+      const uint32_t slots = surfaceTable.runs()[r].count;
+      instances += slots;
       if (inst->isHidden()) {
-        hidden++;
+        hidden += slots;
       }
       const BlasEntry* blas = inst->getBlas();
-      const uint32_t prims = blas ? blas->modifiedGeometryData.calculatePrimitiveCount() : 0;
+      const uint64_t prims = blas ? uint64_t(blas->modifiedGeometryData.calculatePrimitiveCount()) * slots : 0;
       tris += prims;
       if (!inst->isOpaque()) {
-        alphaTested++;
+        alphaTested += slots;
         alphaTris += prims;
       }
       // Geometry opacity audit. BLAS geometry flags are per member (merged
@@ -602,26 +671,49 @@ namespace dxvk {
         const bool opaqueGeom = (inst->getGeometryFlags() & VK_GEOMETRY_OPAQUE_BIT_KHR) != 0 &&
                                 (inst->getVkInstance().flags & VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR) == 0;
         if (opaqueGeom) {
-          geomOpaque++;
+          geomOpaque += slots;
         } else {
-          geomNonOpaque++;
+          geomNonOpaque += slots;
+          if (inst->isViewModelNonReference() && !inst->surface.alphaState.isFullyOpaque) {
+            viewModelLayers += slots;
+          }
           if (inst->surface.alphaState.isFullyOpaque && inst->getMaterialType() == MaterialDataType::Opaque) {
-            solidNonOpaque++;
+            solidNonOpaque += slots;
             solidNonOpaqueTris += prims;
           }
         }
       }
       if (omm && OpacityMicromapManager::usesOpacityMicromap(*inst)) {
-        ommUsers++;
+        ommUsers += slots;
         ommUserTris += prims;
         const int readiness = omm->getOmmReadiness(*inst);
         if (readiness == 2) {
-          ommReady++;
+          ommReady += slots;
           ommReadyTris += prims;
         } else if (readiness == 1) {
-          ommPending++;
+          ommPending += slots;
+        }
+        const bool changing = blas != nullptr && blas->vertexChanges.changing(changingFrames);
+        if (loggedOmmMissing != 0 && blas != nullptr && (readiness != 2 || changing)) {
+          OmmMissing& missing = ommMissing[blas->input.getMaterialData().getColorTexture().getImageHash()];
+          missing.tris += prims;
+          missing.instances += slots;
+          missing.changing += changing ? slots : 0;
+          missing.pending += !changing && readiness == 1 ? slots : 0;
         }
       }
+    }
+    if (!ommMissing.empty()) {
+      std::vector<std::pair<XXH64_hash_t, OmmMissing>> sorted(ommMissing.begin(), ommMissing.end());
+      std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a.second.tris > b.second.tris; });
+      std::string line = str::format("[OmmMissing] ", ommUserTris, " triangles can have a micromap. Without one, by color texture "
+                                     "(triangles, instances: changing + waiting + not requested):");
+      for (size_t i = 0; i < std::min<size_t>(sorted.size(), loggedOmmMissing); ++i) {
+        const OmmMissing& missing = sorted[i].second;
+        line += str::format(" 0x", std::hex, sorted[i].first, std::dec, " ", missing.tris, ", ", missing.instances, ": ", missing.changing,
+                            " + ", missing.pending, " + ", missing.instances - missing.changing - missing.pending, ";");
+      }
+      Logger::info(line);
     }
 
     uint32_t lightsByType[5] = {};
@@ -669,6 +761,9 @@ namespace dxvk {
     const bool nvidiaGpu = ctx.getDevice()->adapter()->deviceProperties().vendorID == static_cast<uint32_t>(DxvkGpuVendor::Nvidia);
     const float alphaOpaqueDistance = PtPerformance::active() ? PtPerformance::resolvedIndirectAlphaOpaqueDistance(nvidiaGpu) : -1.0f;
 
+    // The share of the pixels that the split SHARC query left to the full query shader, negative while the query is not split.
+    const float splitQueryListed = ctx.getCommonObjects()->metaPathtracerIntegrateIndirect().getSplitQueryListedShare();
+
     const auto pctOrDash = [](uint64_t a, uint64_t b) { return b ? f2(100.0 * double(a) / double(b)) : std::string("-"); };
     // The first queries the adaptive cache update interval counts (RtxSharc::onPtPerformanceCounters).
     const uint64_t unresolvableQueries = rc[PT_PERFORMANCE_COUNTER_MISS_REJECTED] + rc[PT_PERFORMANCE_COUNTER_MISS_TOO_CLOSE] +
@@ -684,7 +779,7 @@ namespace dxvk {
       " perGeomBlas=", as.dynamicCount, " pooledBlas=", as.pooledCount,
       " | tris=", tris, " alphaTestedInstances=", alphaTested, " alphaTestedTris=", alphaTris,
       " geomOpaque=", geomOpaque, " geomNonOpaque=", geomNonOpaque,
-      " solidNonOpaque=", solidNonOpaque, " solidNonOpaqueTris=", solidNonOpaqueTris,
+      " solidNonOpaque=", solidNonOpaque, " solidNonOpaqueTris=", solidNonOpaqueTris, " viewModelLayers=", viewModelLayers,
       " | ommInstances=", ommUsers, " ommReady=", ommReady, " ommPending=", ommPending,
       " ommCoveragePct=", pctOf(ommReady, ommUsers), " ommTrisCoveragePct=", pctOf(ommReadyTris, ommUserTris),
       " ommCacheItems=", omm ? omm->getCacheItemCount() : 0, " ommUnprocessed=", omm ? omm->getUnprocessedCount() : 0,
@@ -721,6 +816,7 @@ namespace dxvk {
       " cacheUpdate=", ctx.getCommonObjects()->metaSharc().getUpdateTileSize(), "/",
       ctx.getCommonObjects()->metaSharc().getUpdateInterval(),
       " countedFrames=", ptPerformanceCounters.frames,
+      " splitQueryLeft=", splitQueryListed < 0.0f ? std::string("-") : f2(100.0 * splitQueryListed),
       " | render=", last.cpu.renderW, "x", last.cpu.renderH, " output=", last.cpu.outputW, "x", last.cpu.outputH,
       " upscaler=", int(RtxOptions::upscalerType()), " rayReconstruction=", RtxOptions::isRayReconstructionEnabled() ? 1 : 0,
       " dlssProfile=", int(RtxOptions::qualityDLSS()), " dlssNR=", last.cpu.dlssNr ? 1 : 0,
@@ -789,7 +885,8 @@ namespace dxvk {
     // BLAS layouts, so their sum moves with traversal cost.
     bool isTraceStage(const char* label) {
       return startsWith(label, "GBuffer") || startsWith(label, "DirectIntegration") ||
-             std::strcmp(label, "IndirectIntegration") == 0 || std::strcmp(label, "ReSTIRGI") == 0 ||
+             std::strcmp(label, "IndirectIntegration") == 0 || std::strcmp(label, "IndirectCachePass") == 0 ||
+             std::strcmp(label, "ReSTIRGI") == 0 ||
              std::strcmp(label, "RTXDI") == 0 || std::strcmp(label, "NEECache") == 0;
     }
   }

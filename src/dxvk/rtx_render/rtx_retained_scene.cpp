@@ -27,8 +27,10 @@
 #include <cstring>
 #include <optional>
 #include <unordered_set>
+#include <utility>
 
 #include "dxvk_device.h"
+#include "../dxvk_perf_counters.h"
 #include "graph/rtx_graph_instance.h"
 #include "rtx_asset_replacer.h"
 #include "rtx_fork_hooks.h"
@@ -38,6 +40,7 @@
 #include "rtx_option_manager.h"
 #include "rtx_options.h"
 #include "rtx_texture_manager.h"
+#include "rtx_vram_budget.h"
 
 namespace dxvk {
 
@@ -71,7 +74,7 @@ namespace dxvk {
         center = sum / float(skin.numBones - skin.minBoneIndex);
         half = Vector3(length(half));
       }
-      const Matrix4& objectToWorld = draw.getTransformData().objectToWorld;
+      const Matrix4 objectToWorld = draw.getTransformData().objectToWorld * draw.vertexPlacement;
       for (uint32_t corner = 0; corner < 8; ++corner) {
         const Vector3 p(center.x + ((corner & 1) ? half.x : -half.x), center.y + ((corner & 2) ? half.y : -half.y),
                         center.z + ((corner & 4) ? half.z : -half.z));
@@ -162,11 +165,6 @@ namespace dxvk {
     uint32_t decalPartOrder(uint8_t objectOrder, uint32_t decalPart) {
       return (uint32_t(objectOrder) + decalPart) & 0xFFu;
     }
-
-    Matrix4 submeshTransform(const ExternalDrawState& desc, size_t i, const Matrix4& objectToWorld) {
-      const ExternalDrawState::SubmeshPart* part = submeshPart(desc, i);
-      return part != nullptr ? objectToWorld * part->submeshToObject : objectToWorld;
-    }
   }
 
   size_t RetainedScene::GeomKeyHash::operator()(const GeomKey& k) const {
@@ -188,6 +186,14 @@ namespace dxvk {
     result[3].y -= m_origin.y;
     result[3].z -= m_origin.z;
     return result;
+  }
+
+  Matrix4 RetainedScene::submeshTransform(const ExternalDrawState& desc, size_t i, const Matrix4& objectToWorld) const {
+    const ExternalDrawState::SubmeshPart* part = submeshPart(desc, i);
+    if (part == nullptr) {
+      return objectToWorld;
+    }
+    return part->inWorld ? rebase(part->submeshToObject) : objectToWorld * part->submeshToObject;
   }
 
   RetainedScene::Entry& RetainedScene::entryFor(uint64_t handle) {
@@ -348,6 +354,19 @@ namespace dxvk {
     }
   }
 
+  void RetainedScene::setLayers(uint64_t handle, std::shared_ptr<const LayeredSurfaceDesc> layers) {
+    const auto found = m_entries.find(handle);
+    if (found == m_entries.end() || !found->second.hasDesc) {
+      return;
+    }
+    Entry& entry = found->second;
+    entry.desc.drawCall.layers = std::move(layers);
+    if (entry.lane == Lane::Direct && entry.built) {
+      entry.layersChanged = true;
+      queueBuild(entry);
+    }
+  }
+
   void RetainedScene::setVisible(uint64_t handle, bool visible) {
     const auto found = m_entries.find(handle);
     if (found == m_entries.end()) {
@@ -504,6 +523,7 @@ namespace dxvk {
       if (replacement.includeOriginal) {
         part.submeshToObject = Matrix4();
         part.meshReplacement = false;
+        part.inWorld = state.ownGeometryInWorld;
         out.primSlots[prim] = { PrimInstance::Type::Instance, uint32_t(submeshes.size()) };
         submeshes.push_back(original);
       } else if (replacement.type == AssetReplacement::eMesh) {
@@ -515,6 +535,8 @@ namespace dxvk {
         }
         part.submeshToObject = replacement.replacementToObject;
         part.meshReplacement = true;
+        part.ownMaterial = replacement.materialData != nullptr;
+        part.tint = vertex_color_tint::between(replacement.madeForVertexColor, original.hashes.meanVertexColor);
         if (replacement.instancesToObject != nullptr && !replacement.instancesToObject->empty()) {
           part.instancesToObject = replacement.instancesToObject;
         }
@@ -878,6 +900,7 @@ namespace dxvk {
     // No (longer a) replacement: its replacement instance goes, the plain build below replaces it.
     releaseReplacement(entry);
     ++entry.serviceBuild;
+    const bool layersChanged = std::exchange(entry.layersChanged, false);
 
     // Instances of the previous build are reused per submesh, so a re-describe updates them in place.
     std::vector<Submesh> previous = std::move(entry.subs);
@@ -920,6 +943,7 @@ namespace dxvk {
     entry.subs.resize(count);
     // Parts of an expanded mesh replacement start from the entry's transforms and categories.
     const DrawCallTransforms baseTransforms = state.drawCall.getTransformData();
+    const LegacyMaterialData baseLegacy = state.drawCall.getMaterialData();
     const bool hasParts = state.frontendResolved && state.inlineSubmeshParts != nullptr;
     uint32_t decalParts = 0;  // the decal instances built so far, in submesh order
 
@@ -931,7 +955,7 @@ namespace dxvk {
         // categories and its material. Mesh replacements have no texture transform or texgen.
         DrawCallTransforms& transforms = state.drawCall.modifyTransformData();
         transforms = baseTransforms;
-        transforms.objectToWorld = baseTransforms.objectToWorld * part->submeshToObject;
+        transforms.objectToWorld = submeshTransform(state, i, baseTransforms.objectToWorld);
         transforms.objectToView = transforms.worldToView * transforms.objectToWorld;
         if (part->meshReplacement) {
           transforms.textureTransform = Matrix4();
@@ -942,6 +966,10 @@ namespace dxvk {
         state.drawCall.modifyCategoryFlags() = part->categories;
         if (part->material != nullptr) {
           materialPtr = part->material.get();
+        }
+        state.drawCall.modifyMaterialData() = baseLegacy;
+        if (part->ownMaterial) {
+          SceneManager::applyReplacementColor(state.drawCall.modifyMaterialData(), *materialPtr, baseTransforms.objectToWorld[3].xyz(), part->tint);
         }
       }
       const MaterialData& material = *materialPtr;
@@ -984,18 +1012,30 @@ namespace dxvk {
         continue;
       }
 
+      const ExternalDrawState::SubmeshPart* placedPart = state.ownGeometryInWorld ? submeshPart(state, i) : nullptr;
+      const bool isModel = placedPart != nullptr && placedPart->meshReplacement;
+      // vertexPlacement places the description's own geometry. A model has its place in the transform.
+      state.drawCall.vertexPlacement = isModel ? Matrix4() : entry.desc.drawCall.vertexPlacement;
+      state.drawCall.placedMeshes = isModel ? nullptr : entry.desc.drawCall.placedMeshes;
+
       GeomKey key;
       key.mesh = reinterpret_cast<uintptr_t>(entry.desc.mesh);
       key.submesh = uint32_t(i);
-      key.material = drawCall.materialIndependentGeometry ? drawCall.geometryShareKey : drawCall.getMaterialData().getHash();
-      if (drawCall.getSkinningState().numBones > 0 || state.deforming) {
+      const bool deforming = state.deforming && !isModel;
+      // Geometry the entry owns stays the same geometry when its material changes.
+      if (drawCall.getSkinningState().numBones > 0 || deforming) {
         key.owner = entry.handle;
+      } else {
+        key.material = drawCall.materialIndependentGeometry ? drawCall.geometryShareKey : drawCall.getMaterialData().getHash();
       }
       bool jumped = false;
       sub.geometry = acquireGeometry(ctx, key, drawCall, &jumped);
-      if (sub.geometry != nullptr && state.deforming) {
+      if (sub.geometry != nullptr && deforming) {
         // Deforming geometry gets its own BLAS at once (the accel manager's promotion for in-place rebuilt geometry).
         sub.geometry->blas.deforming = true;
+      }
+      if (sub.geometry != nullptr && (state.sharedModel || isModel)) {
+        sub.geometry->blas.sharedModel = true;
       }
       if (sub.geometry == nullptr) {
         continue;
@@ -1005,9 +1045,14 @@ namespace dxvk {
       if (existing != nullptr && existing->isMarkedForGC()) {
         existing = nullptr;
       }
+      const bool updatedThisFrame = existing != nullptr && existing->getFrameLastUpdated() == frame;
       RtInstance* instance = instances.processSceneObject(m_scene.m_cameraManager, m_scene.m_rayPortalManager,
                                                           sub.geometry->blas, drawCall, material, existing,
                                                           alphaOverride, legacyOverride);
+      if (layersChanged && updatedThisFrame && instance == existing) {
+        // The frame's passes arrive after the draw was built (buildNow), and only the first update binds the material.
+        m_scene.rebindSurfaceMaterial(*instance, drawCall, material);
+      }
       if (i < previous.size()) {
         if (previous[i].instance != nullptr && previous[i].instance != instance) {
           previous[i].instance->setSceneOwnedHandle(0);
@@ -1034,11 +1079,18 @@ namespace dxvk {
         SceneDraw passCall = pass.drawCall;
         passCall.overrideGeometryData(std::shared_ptr<const RasterGeometry>(submeshesRef, &(*submeshesRef)[i]));
         passCall.modifyTransformData() = drawCall.getTransformData();
+        passCall.placedMeshes = drawCall.placedMeshes;
+        if (drawCall.layers != nullptr) {
+          passCall.layers = drawCall.layers;  // the entry's, which hold every pass (setLayers)
+        }
         static MaterialData defaultPassMaterial(LegacyMaterialData::createDefault());
         const MaterialData& passMaterial = pass.material != nullptr ? *pass.material : defaultPassMaterial;
         instances.processSceneObject(m_scene.m_cameraManager, m_scene.m_rayPortalManager, sub.geometry->blas, passCall,
                                      passMaterial, instance, pass.alphaState.has_value() ? &*pass.alphaState : nullptr,
                                      pass.legacySurface.has_value() ? &*pass.legacySurface : nullptr);
+      }
+      if (key.owner != 0) {
+        rebuildForOpacity(sub.geometry->blas, *instance);
       }
       instance->setSceneOwnedHandle(entry.handle);
       if (!state.frontendResolved) {
@@ -1229,14 +1281,28 @@ namespace dxvk {
       const RasterGeometry& built = blas.input.getGeometryData();
       if (input.getHashForRule<rules::FullGeometryHash>() == built.getHashForRule<rules::FullGeometryHash>() &&
           drawCall.getSkinningState().boneHash == blas.input.getSkinningState().boneHash) {
-        // Same geometry: another instance of it, possibly with another material.
-        blas.cacheMaterial(drawCall.getMaterialData());
+        if (key.owner != 0) {
+          // Same geometry of the same object, possibly with another material.
+          blas.clearMaterialCache();
+          blas.input = drawCall;
+        } else {
+          // Same geometry: another instance of it, possibly with another material.
+          blas.cacheMaterial(drawCall.getMaterialData());
+        }
       } else if (input.sameTopology(built) && (geometry->frameUpdated != frame || key.owner != 0) && !jump.jumped) {
         // RefreshGeometry or a new pose: same topology, new vertex data or bones. Update in place (refit, history),
         // as a draw would. Geometry the entry owns is refit again by a second update in the same frame, which keeps
         // the last frame's positions as its previous positions (processGeometryInfo).
-        const SceneManager::ObjectCacheState result = m_scene.processGeometryInfo<false>(ctx, drawCall, &blas);
+        SceneManager::ObjectCacheState result;
+        {
+          const perf::WorkScope refitScope { perf::Work::GeometryRefit };
+          result = m_scene.processGeometryInfo<false>(ctx, drawCall, &blas);
+        }
         if (result == SceneManager::ObjectCacheState::kUpdateBVH) {
+          if (drawCall.otherVertices) {
+            m_scene.inheritPreviousPositions(ctx, blas, blas);
+            ++m_history.otherVertices;
+          }
           blas.frameLastUpdated = frame;
           m_scene.m_instanceManager.notifySceneChanged();
         }
@@ -1250,7 +1316,11 @@ namespace dxvk {
         // Geometry the entry owns (skinned or deforming) with a new topology, or after a jump: rebuilt in place
         // (SceneManager::onSceneObjectUpdated, rebuildTopologyInPlace), so the instance keeps its BLAS entry and nothing
         // is reallocated per change.
-        const SceneManager::ObjectCacheState result = m_scene.onSceneObjectUpdated(ctx, drawCall, &blas, true, jump.jumped);
+        SceneManager::ObjectCacheState result;
+        {
+          const perf::WorkScope buildScope { perf::Work::GeometryBuild };
+          result = m_scene.onSceneObjectUpdated(ctx, drawCall, &blas, true, jump.jumped);
+        }
         if (result == SceneManager::ObjectCacheState::KBuildBVH && !jump.jumped) {
           // A draw that continues the geometry's last one with another topology (a level of detail, a batch with
           // another vertex count): its new positions are its previous ones, so its motion is its instance's only.
@@ -1289,7 +1359,10 @@ namespace dxvk {
       geometry = created.get();
       BlasEntry& blas = geometry->blas;
       blas.frameCreated = frame;
-      m_scene.onSceneObjectAdded(ctx, drawCall, &blas);
+      {
+        const perf::WorkScope buildScope { perf::Work::GeometryBuild };
+        m_scene.onSceneObjectAdded(ctx, drawCall, &blas);
+      }
       blas.frameLastTouched = frame;
       geometry->frameUpdated = frame;
       finishGeometry(ctx, drawCall, blas, true);
@@ -1304,6 +1377,16 @@ namespace dxvk {
     }
     ++geometry->users;
     return geometry;
+  }
+
+  void RetainedScene::rebuildForOpacity(BlasEntry& blas, const RtInstance& instance) {
+    if (blas.buildGeometries.empty() || blas.buildGeometries[0].flags == instance.getGeometryFlags()) {
+      return;
+    }
+    const uint32_t frame = m_scene.device()->getCurrentFrameId();
+    blas.frameLastUpdated = frame;
+    blas.frameTopologyChanged = frame;
+    m_scene.m_instanceManager.notifySceneChanged();
   }
 
   void RetainedScene::settleLinked(const BlasEntry& blas) {
@@ -1321,6 +1404,7 @@ namespace dxvk {
     if (!rebuilt) {
       return;
     }
+    const perf::WorkScope workScope { perf::Work::NormalsSkinning };
     // As processDrawCallState does after a build or vertex update.
     RtxGeometryUtils& geometryUtils = m_scene.device()->getCommon()->metaGeometryUtils();
     const RasterGeometry& input = drawCall.getGeometryData();
@@ -1375,6 +1459,9 @@ namespace dxvk {
       return;
     }
     const uint32_t keepFrames = RtxOptions::numFramesToKeepGeometryData();
+    // A shared model outlasts a look away from all its instances, unless video memory runs short.
+    constexpr uint32_t kKeepSharedModelFrames = 3600;
+    const uint32_t keepModelFrames = vram_budget::level() == 0 ? std::max(keepFrames, kKeepSharedModelFrames) : keepFrames;
     size_t kept = 0;
     for (size_t i = 0; i < m_geometryFree.size(); ++i) {
       Geometry* geometry = m_geometryFree[i];
@@ -1382,7 +1469,8 @@ namespace dxvk {
         geometry->queuedForFree = false;
         continue;
       }
-      if (!geometry->blas.getLinkedInstances().empty() || frame - geometry->unusedSince < keepFrames) {
+      const uint32_t keep = geometry->blas.sharedModel && !geometry->retired ? keepModelFrames : keepFrames;
+      if (!geometry->blas.getLinkedInstances().empty() || frame - geometry->unusedSince < keep) {
         m_geometryFree[kept++] = geometry;
         continue;
       }
@@ -1506,7 +1594,7 @@ namespace dxvk {
     // An option changed (texture tagging lists among them). API instances the scene owns re-resolve their categories,
     // and only those whose categories differ are rebuilt. At most every 15 frames, since some options change while a
     // slider is dragged.
-    const uint64_t optionGeneration = g_rtxOptionResolveGeneration.load(std::memory_order_acquire);
+    const uint64_t optionGeneration = g_rtxSceneOptionResolveGeneration.load(std::memory_order_acquire);
     if (optionGeneration != m_optionGeneration) {
       m_optionGeneration = optionGeneration;
       m_categoryRecheckDue = true;

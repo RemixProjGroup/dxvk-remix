@@ -683,6 +683,12 @@ namespace dxvk {
       const Rc<DxvkResource>&                 Resource,
             DWORD                             MapFlags);
 
+    // Waits for one GetRenderTargetData copy alone.
+    bool WaitForReadBack(
+      const Rc<DxvkResource>&                 Resource,
+            uint64_t                          SequenceNumber,
+            DWORD                             MapFlags);
+
     /**
      * \brief Locks a subresource of an image
      * 
@@ -937,6 +943,8 @@ namespace dxvk {
     void SetPixelBoolBitfield (uint32_t idx, uint32_t mask, uint32_t bits);
 
     void ConsiderFlush(GpuFlushType FlushType);
+    // Considers a flush that nothing waits for. A ray traced frame can hold it back (rtx.present.holdGameSubmits).
+    void ConsiderHintFlush(GpuFlushType FlushType);
 
     bool ChangeReportedMemory(int64_t delta) {
       if (IsExtended())
@@ -1299,6 +1307,8 @@ namespace dxvk {
     uint32_t                        m_projectionBitfield  = 0;
 
     uint32_t                        m_dirtySamplerStates = 0;
+    // The bound samplers have the game's own filters instead of anisotropic ones.
+    bool                            m_gameSamplerFilters = false;
     uint32_t                        m_dirtyTextures      = 0;
 
     uint32_t                        m_boundRTs = 0;

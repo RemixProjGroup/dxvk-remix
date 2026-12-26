@@ -125,7 +125,7 @@ class "RemixInstanceCategoryAPI" (
         displayName = "Particle Emitter"
     )
     bool remix_category:smooth_normals = 0 (
-        doc = "Textures on draw calls whose geometry should have smooth normals generated on the GPU.\nThis is useful for older D3D9 games where the geometry may be missing smooth normals, especially when using the VertexShader Capture mechanism.\nWhen a draw call matches, area-weighted smooth normals will be computed from the triangle mesh and used for ray tracing."
+        doc = "Textures on draw calls whose geometry should have smooth normals generated on the GPU.\nThis is useful for older D3D9 games where the geometry may be missing smooth normals, especially when using the VertexShader Capture mechanism.\nWhen a draw call matches, smooth normals will be computed from the triangle mesh and used for ray tracing."
         displayGroup = "Remix Categories"
         displayName = "Smooth Normals"
     )

@@ -1,0 +1,157 @@
+/*
+* Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+*
+* Permission is hereby granted, free of charge, to any person obtaining a
+* copy of this software and associated documentation files (the "Software"),
+* to deal in the Software without restriction, including without limitation
+* the rights to use, copy, modify, merge, publish, distribute, sublicense,
+* and/or sell copies of the Software, and to permit persons to whom the
+* Software is furnished to do so, subject to the following conditions:
+*
+* The above copyright notice and this permission notice shall be included in
+* all copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+* THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+* FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+* DEALINGS IN THE SOFTWARE.
+*/
+#pragma once
+
+#if INDIRECT_SHARC_CACHE_PASS
+
+// The cache pass of the split SHaRC query (integrate_indirect_split.h). It launches and traces like the query kernel and
+// finishes a path only where the query kernel would end it at the first hit with nothing but the sky or a cache cell.
+// Every other path is left to the query kernel, which starts it over. So this pass must not write or count
+// anything for a path before it is certain to finish it.
+
+// Set when the query kernel has to take over the path.
+static bool indirectCachePassLeavesPath = false;
+
+// Returns true for a path that needs the query kernel whatever its first segment finds: one that starts in a medium, whose
+// attenuation this pass leaves out, or on a displaced surface that shadows its own indirect light.
+bool indirectCachePassLeavesLaunch(PathState pathState, GeometryFlags geometryFlags)
+{
+  return pathState.insideMedium || pathState.mediumMaterialIndex != SURFACE_INDEX_INVALID ||
+         (cb.pomEnableIndirectLighting && geometryFlags.pomOpaqueSurfaceEncountered);
+}
+
+// Leaves the pixel to the query kernel.
+void indirectCachePassListPixel(u16vec2 pixelCoordinate)
+{
+  uint entryIndex;
+  InterlockedAdd(IndirectSplitList[INDIRECT_SPLIT_LIST_COUNT], 1u, entryIndex);
+  if (indirectSplitEntryStartsGroup(entryIndex))
+  {
+    InterlockedAdd(IndirectSplitList[INDIRECT_SPLIT_LIST_GROUPS_X], 1u);
+  }
+  IndirectSplitList[INDIRECT_SPLIT_LIST_HEADER_SIZE + entryIndex] = indirectSplitPackPixel(pixelCoordinate.x, pixelCoordinate.y);
+}
+
+// Returns true when the query kernel's unordered resolve could find a particle, a decal or another blended surface along
+// the segment. The test stops at the first candidate and does not look at its opacity.
+bool indirectCachePassMeetsUnorderedSurface(PathState pathState, RayHitInfo rayHitInfo)
+{
+  if (!pathState.getSeparateUnorderedApproximationsActive())
+  {
+    return false;
+  }
+
+  // The ray, its flags and its mask are those of resolveVertexUnordered.
+  const uint geometryMask = cb.enableBillboardOrientationCorrection
+    ? OBJECT_MASK_UNORDERED_ALL_INTERSECTION_PRIMITIVE
+    : OBJECT_MASK_UNORDERED_ALL_GEOMETRY;
+  const uint rayMask = calculateIndirectUnorderedRayMask(pathState) & (geometryMask | OBJECT_MASK_ALL_DYNAMIC);
+  RayQuery<RAY_FLAG_CULL_OPAQUE> rayQuery = RayQuery<RAY_FLAG_CULL_OPAQUE>();
+  rayQuery.TraceRayInline(
+    unorderedTLAS, RAY_FLAG_CULL_OPAQUE, rayMask, rayToRayDesc(createIndirectUnorderedResolveRay(pathState, rayHitInfo)));
+  return rayQuery.Proceed();
+}
+
+// Finishes the path if its first segment allows it, otherwise returns false.
+bool indirectCachePassFinishPath(RayHitInfo rayHitInfo, inout PathState pathState)
+{
+  if (!rayHitInfo.hasHit)
+  {
+    if (indirectCachePassMeetsUnorderedSurface(pathState, rayHitInfo))
+    {
+      return false;
+    }
+
+    if (cb.enableDenoiserMissHitDistance)
+    {
+      pathState.firstBounceHitDistance = float16_t(float16Max);
+    }
+
+    const vec3 radianceAttenuation = calcVolumetricAttenuation(cb.volumeArgs, none, true, 0.0f, pathState.origin, pathState.direction);
+    accumulateRadiance(pathState, evalIndirectSkyRadiance(pathState) * radianceAttenuation);
+    sharcOnMiss(pathState);
+    return true;
+  }
+
+  Ray ray;
+  ray.origin = pathState.origin;
+  ray.coneRadius = pathState.coneRadius;
+  ray.spreadAngle = pathState.coneSpreadAngle;
+  ray.direction = pathState.direction;
+  ray.tMax = floatMax;
+
+  // Glass and portals change the ray or its surface.
+  const RayInteraction rayInteraction = rayInteractionCreate(ray, rayHitInfo);
+  if (rayInteraction.materialType != surfaceMaterialTypeOpaque)
+  {
+    return false;
+  }
+
+  // A cutout or a blended surface may let the ray through, unless secondary rays take cutouts at this distance as solid.
+  const Surface surface = surfaces[uint(rayInteraction.surfaceIndex)];
+  const bool isSolidCutout = (cb.secondaryRayFlags & SECONDARY_RAY_FLAG_ALPHA_AS_OPAQUE) != 0 && surface.isBlendingDisabled &&
+    rayInteraction.hitDistance >= cb.secondaryAlphaOpaqueDistance;
+  if (!surface.isFullyOpaque && !isSolidCutout)
+  {
+    return false;
+  }
+
+  // Emission needs the material's textures and the NEE cache, and a render target continues the path from another camera.
+  const OpaqueSurfaceMaterial opaqueSurfaceMaterial = opaqueSurfaceMaterialCreate(surfaceMaterials[uint(rayInteraction.surfaceIndex)]);
+  if (opaqueSurfaceMaterial.emissiveIntensity != 0.0f ||
+      (cb.enableRaytracedRenderTarget && (opaqueSurfaceMaterial.flags & OPAQUE_SURFACE_MATERIAL_FLAG_IS_RAYTRACED_RENDER_TARGET) != 0))
+  {
+    return false;
+  }
+
+  // The ray goes on behind a clipped surface, and the view distance turns a hit into a miss.
+  const SurfaceInteraction surfaceInteraction = surfaceInteractionCreate<SurfaceGenerateTangents>(surface, rayInteraction, ray);
+  if (isSurfaceClipped(surface, surfaceInteraction) ||
+      !evalViewDistance(cb.viewDistanceArgs, cb.isZUp, cb.camera, surfaceInteraction.position))
+  {
+    return false;
+  }
+
+  pathState.segmentHitDistance = rayInteraction.hitDistance;
+  sharcOnResolveLeg(pathState);
+
+  vec3 cachedRadiance;
+  if (!sharcTryFirstHit(pathState, surfaceInteraction, cachedRadiance) || indirectCachePassMeetsUnorderedSurface(pathState, rayHitInfo))
+  {
+    return false;
+  }
+
+  sharcCountFirstHit();
+  pathState.firstBounceHitDistance = float16_t(min(float16Max, pathState.segmentHitDistance));
+  accumulateThroughput(pathState, calcVolumetricAttenuation(cb.volumeArgs, none, false, rayHitInfo.hitDistance, ray.origin, ray.direction));
+  accumulateRadiance(pathState, cachedRadiance);
+  return true;
+}
+
+// Takes the place of integratePathVertex. It ends the resolve loop after the first hit or miss.
+void indirectCachePassPathVertex(IndirectPathTextures indirectPathTextures, RayHitInfo rayHitInfo, inout PathState pathState)
+{
+  pathState.continueResolving = false;
+  indirectCachePassLeavesPath = !indirectCachePassFinishPath(rayHitInfo, pathState);
+}
+
+#endif // INDIRECT_SHARC_CACHE_PASS

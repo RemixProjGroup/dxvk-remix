@@ -119,6 +119,11 @@
 #define COMPOSITE_PRIMARY_SCREEN_SPACE_MOTION_VECTOR_INPUT_OUTPUT   61
 #define COMPOSITE_PRIMARY_DEPTH_DLSSRR_INPUT_OUTPUT                 62
 #define COMPOSITE_PRIMARY_SCREEN_SPACE_MOTION_VECTOR_DLSSRR_INPUT_OUTPUT 63
+// How lately something see-through covered each sky pixel, last frame's and this frame's
+// (CompositeArgs::skyHistoryClearValue), and the mask that makes Ray Reconstruction drop a pixel's history.
+#define COMPOSITE_PREVIOUS_SKY_COVER_INPUT                          64
+#define COMPOSITE_SKY_COVER_OUTPUT                                  65
+#define COMPOSITE_PRIMARY_DISOCCLUSION_MASK_OUTPUT                  66
 
 // Outputs
 

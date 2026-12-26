@@ -30,6 +30,9 @@
 #define DENOISER_MODE_RELAX 1
 #define DENOISER_MODE_REBLUR 2
 
+// A fogMode beside frontend::FogMode's: the share of the way through linear fog to the power of fogDensity.
+#define COMPOSITE_FOG_MODE_POWER 4
+
 struct CompositeArgs {
   Camera camera;
   DomeLightArgs domeLightArgs;
@@ -142,7 +145,10 @@ struct CompositeArgs {
   float denoiserToFrame;
 
   uint stochasticAlphaBlendAverageSearchMatches;
-  uint alphaBlendSearchPad0;
-  uint alphaBlendSearchPad1;
-  uint alphaBlendSearchPad2;
+  // Sky pixels show the game's clear colour (RaytraceArgs::backdropIntensity), so they get no disks, clouds or air.
+  uint skyIsBackdrop;
+  float stochasticAlphaBlendBackingDistance;
+  // The disocclusion mask value that makes Ray Reconstruction drop a sky pixel's history after something see-through
+  // has moved off it (rtx.rayreconstruction.clearSkyHistoryBehindParticles). 0 turns this off.
+  float skyHistoryClearValue;
 };

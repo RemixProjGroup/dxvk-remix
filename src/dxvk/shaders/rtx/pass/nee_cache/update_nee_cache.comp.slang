@@ -97,7 +97,8 @@ int convertToThisFramePrefixSumID(int lastID, out int surfaceID, out int primiti
     }
   }
 
-  return NEECacheUtils.convertIDToPrefixSumID(surfaceIDThis, primitiveIDLast, PrimitiveIDPrefixSum);
+  // A primitive past the last ID has none.
+  return min(NEECacheUtils.convertIDToPrefixSumID(surfaceIDThis, primitiveIDLast, PrimitiveIDPrefixSum), NEE_CACHE_INVALID_ID);
 }
 
 int convertLightIndex(int lightIndex)
@@ -232,7 +233,10 @@ void updateTriangleTask(NEECell cell, uint2 localIndex)
     int surfaceID, primitiveID;
     uint oldRange = (value.x & ~PRIMITIVE_INDEX_MAX_VALUE);
     value.x = convertToThisFramePrefixSumID(value.x & PRIMITIVE_INDEX_MAX_VALUE, surfaceID, primitiveID);
-    value.x |= oldRange;
+    if (value.x != NEE_CACHE_INVALID_ID)
+    {
+      value.x |= oldRange;
+    }
     int delta = max(value.y * cb.neeCacheArgs.learningRate, 1);
     value.y = clamp(int(value.y) - delta, 0, 1 << 25);
 

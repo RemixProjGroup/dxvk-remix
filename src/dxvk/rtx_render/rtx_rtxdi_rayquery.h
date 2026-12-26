@@ -45,8 +45,11 @@ namespace dxvk {
     void setRaytraceArgs(Resources::RaytracingOutput& rtOutput) const;
     bool getEnableDenoiserConfidence(RtxContext& ctx) const;
     // Returns true if denoiser gradient calculation is enabled and actually consumed downstream
-    // (NRD primary denoiser or ReSTIR GI lighting validation).
+    // (the confidence signal of an NRD primary denoiser or ReSTIR GI lighting validation).
     bool getEnableDenoiserGradient(RtxContext& ctx) const;
+    // Whether the options ask for the confidence signal of the NRD denoiser, one of the two readers of the gradients.
+    // The other is the lighting validation of ReSTIR GI.
+    static bool isDenoiserConfidenceRequested() { return enableTemporalReuse() && enableDenoiserConfidence(); }
 
     // The sampling settings in effect. Performance mode's reduced direct light (rtx.ptPerformance.reducedDirectLight) lowers the
     // options' values while it applies.
@@ -57,6 +60,13 @@ namespace dxvk {
     
     RTX_OPTION("rtx.di", bool, enableCrossPortalLight, true, "");
     RTX_OPTION("rtx.di", bool, enableInitialVisibility, true, "Whether to trace a visibility ray for the light sample selected in the initial sampling pass.");
+    RTX_OPTION("rtx.di", bool, distantLightVisibility, false,
+               "Traces a shadow ray for the distant light (sun or moon) candidate in RTXDI initial sampling before it "
+               "competes with the local lights, and drops the candidate when it is blocked. Turn it on where a sun or moon "
+               "is present but blocked, as in interiors that keep the outdoor sun: without it the blocked sun wins against "
+               "the lamps in many pixels, and lamp light becomes sparse, speckled and too dark. Costs up to one extra "
+               "shadow ray per pixel in RTXDI mode, where both a distant and a local light can light the pixel. Applies "
+               "in performance mode too. Light BVH sampling ignores it.");
     RTX_OPTION_ARGS("rtx.di", bool, enableBestLightSampling, true, "Whether to include a single best light from the previous frame's pixel neighborhood into initial sampling.",
                     args.flags = RtxOptionFlags::UserSetting);
     RTX_OPTION_ARGS("rtx.di", bool, enableRayTracedBiasCorrection, true, "Whether to use ray traced bias correction in the spatial reuse pass.",
@@ -72,7 +82,7 @@ namespace dxvk {
     RTX_OPTION("rtx.di", bool, enableDiscardEnlargedPixels, true, "");
     RTX_OPTION_ARGS("rtx.di", bool, enableDenoiserConfidence, false, "Whether RTXDI computes a confidence signal that makes ReLAX drop history where direct lighting changes.",
                     args.flags = RtxOptionFlags::UserSetting);
-    RTX_OPTION("rtx.di", bool, enableDenoiserGradient, true, "Enable gradient calculation, which is used by confidence calculation and GI sample validation.");
+    RTX_OPTION("rtx.di", bool, enableDenoiserGradient, true, "Enable gradient calculation, which is used by confidence calculation and GI sample validation. The gradients are only computed while one of the two is on.");
     RTX_OPTION_ARGS("rtx.di", uint32_t, initialSampleCount, 4, "The number of lights randomly selected from the global pool to consider when selecting a light with RTXDI.",
                     args.flags = RtxOptionFlags::UserSetting);
     RTX_OPTION_ARGS("rtx.di", uint32_t, spatialSamples, 2, "The number of spatial reuse samples in converged areas.",

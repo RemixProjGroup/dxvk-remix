@@ -95,6 +95,10 @@ d3d9_src = [
   'd3d9_volume.h',
   'd3d9_rtx.cpp',
   'd3d9_rtx.h',
+  'd3d9_rtx_capture_plan.cpp',
+  'd3d9_rtx_texture_roles.cpp',
+  'd3d9_capture_plans.cpp',
+  'd3d9_capture_plans.h',
   'd3d9_rtx_utils.cpp',
   'd3d9_rtx_utils.h',
   'd3d9_rtx_geometry.cpp',
@@ -128,12 +132,15 @@ if get_option('enable_d3d11')
   d3d9_def = 'd3d9_d3d11'
 endif
 
+# d3d9_rtx.cpp has more sections than MSVC's ordinary object files hold. clang-cl switches by itself.
+bigobj_args = dxvk_compiler.get_id() == 'msvc' ? [ '/bigobj' ] : []
+
 d3d9_dll = shared_library('d3d9', unified_src, dxvk_version, unified_shaders, d3d9_res,
   name_prefix         : '',
 
   link_with           : [ util_lib ],
   link_args           : [ usd_plugin_delay_load_args, fsr_delay_load_args ],
-  cpp_args            : unified_args,
+  cpp_args            : unified_args + bigobj_args,
   dependencies        : unified_deps,
   include_directories : [ dxvk_include_path, dxvk_shader_include_path, usd_include_paths, remix_api_include_path, include_directories('../dxvk'), include_directories('../dxgi'), include_directories('../../submodules/Detours/src') ],
   objects             : not dxvk_is_msvc ? d3d9_def + def_spec_ext : [],

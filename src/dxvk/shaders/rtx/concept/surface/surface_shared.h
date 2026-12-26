@@ -45,6 +45,30 @@ static const uint32_t surfaceBlendTypeMask = 0xfu;
 #define SURFACE_TEXCOORD1_DWORD_OFFSET_SHIFT 2
 #define SURFACE_TEXCOORD1_DWORD_OFFSET_MAX 0x3F
 
+// A texture cutout (documentation/OpacityCutout.md). Its mask coordinates are the second texture coordinate set.
+// Bit 8 of the buffer flags marks a surface with a cutout, and bit 9 negates the mask channel.
+// Bits 10-13 hold the cutout terms' offset from the first texture coordinates in dwords, as a signed 4-bit value.
+// Bit 14 makes the cutout the surface's only opacity: the draw was opaque, so the albedo alpha is ignored.
+#define SURFACE_CUTOUT_FLAG (1u << 8)
+#define SURFACE_CUTOUT_NEGATE_FLAG (1u << 9)
+#define SURFACE_CUTOUT_OPAQUE_FLAG (1u << 14)
+#define SURFACE_CUTOUT_TERMS_OFFSET_SHIFT 10
+#define SURFACE_CUTOUT_TERMS_OFFSET_MIN (-8)
+#define SURFACE_CUTOUT_TERMS_OFFSET_MAX 7
+// Bits 19-20 of the texture flags hold the mask channel. The mask's sampler index takes 11 bits: its low 10 bits are
+// texture flags bits 21-30, and its high bit is texture flags bit 16. The mask's texture index is the high 16 bits of
+// the record's last dword.
+#define SURFACE_CUTOUT_CHANNEL_SHIFT 19
+#define SURFACE_CUTOUT_SAMPLER_LOW_SHIFT 21
+#define SURFACE_CUTOUT_SAMPLER_HIGH_BIT (1u << 16)
+#define SURFACE_CUTOUT_SAMPLER_MAX 0x7FF
+
+// Bit 15 of the buffer flags marks a view-model surface. The buffer flags and the texture flags are full with it.
+#define SURFACE_VIEW_MODEL_FLAG (1u << 15)
+
+// The index stride (Surface::data2.z, bits 24 to 31) is 0, 2 or 4, so its top bit holds Surface::isAdditiveBlend.
+#define SURFACE_ADDITIVE_BLEND_FLAG 0x80u
+
 // Note: Use caution when changing this enum, must match the values defined on the MDL side of things
 // as well as matching Vulkan's alpha compare operations due to conversions from these values at some points
 // in the code.

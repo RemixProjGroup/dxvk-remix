@@ -22,6 +22,7 @@
 #include "pch.h"
 #include "d3d9_volume.h"
 
+#include "client_memory_stats.h"
 #include "util_bridge_assert.h"
 
 /*
@@ -101,9 +102,16 @@ HRESULT Direct3DVolume9_LSS::GetDesc(D3DVOLUME_DESC* pDesc) {
 
 HRESULT Direct3DVolume9_LSS::LockBox(D3DLOCKED_BOX* pLockedVolume, CONST D3DBOX* pBox, DWORD Flags) {
   LogFunctionCall();
+  if (pLockedVolume == nullptr) {
+    return D3DERR_INVALIDCALL;
+  }
   // Store locked rect pointer locally so we can copy the data on unlock
   {
     BRIDGE_PARENT_DEVICE_LOCKGUARD();
+    // D3D9 has one lock per volume at a time.
+    if (m_lock) {
+      return D3DERR_INVALIDCALL;
+    }
     if (!lock(*pLockedVolume, pBox, Flags)) {
       std::stringstream ss;
       ss << "[Direct3DVolume9_LSS][LockBox] Failed!";
@@ -124,54 +132,101 @@ HRESULT Direct3DVolume9_LSS::UnlockBox() {
   return S_OK;
 }
 
+Direct3DVolume9_LSS::~Direct3DVolume9_LSS() {
+  releaseShadow();
+}
+
 bool Direct3DVolume9_LSS::lock(D3DLOCKED_BOX& lockedVolume, const D3DBOX* const pBox, const DWORD flags) {
   const D3DBOX box = resolveLockInfoBox(pBox, m_desc);
-  const auto [width, height, depth] = getBoxDimensions(box);
   // The pitches are in bytes, rows of blocks for compressed formats, with no padding between rows and slices.
-  const size_t rowSize = bridge_util::calcRowSize((uint32_t) width, m_desc.Format);
-  const size_t numRows = bridge_util::calcStride((uint32_t) height, m_desc.Format);
-  void* const pData = new uint8_t[rowSize * numRows * depth];
-  lockedVolume.RowPitch = (INT) rowSize;
-  lockedVolume.SlicePitch = (INT) (rowSize * numRows);
-  lockedVolume.pBits = pData;
-  m_lockInfoQueue.push({ lockedVolume, box, flags });
+  const size_t rowPitch = bridge_util::calcRowSize(m_desc.Width, m_desc.Format);
+  const size_t slicePitch = rowPitch * bridge_util::calcStride(m_desc.Height, m_desc.Format);
+  if (!m_shadow) {
+    const size_t size = slicePitch * m_desc.Depth;
+    m_shadow = allocateImageShadow(size);
+    if (!m_shadow) {
+      Logger::err(format_string("Volume lock failed to allocate %zu bytes in the bridge client.", size));
+      return false;
+    }
+    m_shadowSize = size;
+    ClientMemoryStats::surfaceShadowBytes.fetch_add(size);
+    ClientMemoryStats::surfaceShadows.fetch_add(1);
+  }
+  const RECT rect { LONG(box.Left), LONG(box.Top), LONG(box.Right), LONG(box.Bottom) };
+  lockedVolume.RowPitch = (INT) rowPitch;
+  lockedVolume.SlicePitch = (INT) slicePitch;
+  lockedVolume.pBits = m_shadow.get() + box.Front * slicePitch +
+    bridge_util::calcImageByteOffset((int32_t) rowPitch, rect, m_desc.Format);
+  m_lock = LockInfo { lockedVolume, box, flags };
   return true;
 }
 
 void Direct3DVolume9_LSS::unlock() {
   // Some game engines may attempt to Unlock a non-locked resource "just in case"
-  if (m_lockInfoQueue.empty()) {
+  if (!m_lock) {
     return;
   }
-  const auto lockInfo = m_lockInfoQueue.front();
-  m_lockInfoQueue.pop();
+  const LockInfo lockInfo = *m_lock;
+  m_lock.reset();
 
-  // Prep command send
-  const auto& lockedVolume = lockInfo.lockedVolume;
-  const auto& box = lockInfo.box;
-  const uint32_t depth = (uint32_t) std::get<2>(getBoxDimensions(box));
-  const uint32_t rowSize = (uint32_t) lockedVolume.RowPitch;
-  const uint32_t numRows = (uint32_t) (lockedVolume.SlicePitch / lockedVolume.RowPitch);
-
-  // Now send the box dimensions and surface handle
-  if ((lockInfo.flags & D3DLOCK_READONLY) == 0) {
-    ClientMessage c(Commands::IDirect3DVolume9_UnlockBox, getId());
-
-    c.send_data(sizeof(D3DBOX), &box);
-    c.send_data(lockInfo.flags);
-
-    // The rows of all slices follow in order, in blobs of whole rows of at most one item each.
-    // The server writes them into the volume under one lock.
-    c.send_many(rowSize, numRows, depth);
-    const uint64_t totalRows = uint64_t(numRows) * depth;
-    const uint64_t rowsPerBlob = std::max<uint64_t>(1, DeviceBridge::maxItemBytes() / rowSize);
-    for (uint64_t row = 0; row < totalRows && gbBridgeRunning;) {
-      const uint64_t blobRows = std::min(rowsPerBlob, totalRows - row);
-      c.send_data((uint32_t) (blobRows * rowSize), static_cast<const uint8_t*>(lockedVolume.pBits) + row * rowSize);
-      row += blobRows;
-    }
+  if (lockInfo.flags & D3DLOCK_READONLY) {
+    return;
   }
-  delete[] static_cast<uint8_t*>(lockedVolume.pBits);
+  sendDataToServer(lockInfo);
+
+  const D3DBOX& box = lockInfo.box;
+  const bool fullUpload = box.Left == 0 && box.Top == 0 && box.Front == 0 &&
+    box.Right == m_desc.Width && box.Bottom == m_desc.Height && box.Back == m_desc.Depth;
+  if (bridge_util::Config::useTransientUploads() && fullUpload &&
+      !(m_desc.Usage & D3DUSAGE_DYNAMIC)) {
+    releaseShadow();
+  }
+}
+
+void Direct3DVolume9_LSS::releaseShadow() {
+  if (!m_shadow) {
+    return;
+  }
+  m_shadow.reset();
+  ClientMemoryStats::surfaceShadowBytes.fetch_sub(m_shadowSize);
+  ClientMemoryStats::surfaceShadows.fetch_sub(1);
+}
+
+void Direct3DVolume9_LSS::sendDataToServer(const LockInfo& lockInfo) const {
+  const D3DLOCKED_BOX& lockedVolume = lockInfo.lockedVolume;
+  const auto [width, height, depth] = getBoxDimensions(lockInfo.box);
+  const uint32_t rowSize = (uint32_t) bridge_util::calcRowSize((uint32_t) width, m_desc.Format);
+  const uint32_t numRows = (uint32_t) bridge_util::calcStride((uint32_t) height, m_desc.Format);
+  const uint64_t totalRows = uint64_t(numRows) * depth;
+  if (rowSize == 0 || totalRows == 0) {
+    return;
+  }
+
+  ClientMessage c(Commands::IDirect3DVolume9_UnlockBox, getId());
+  c.send_data(sizeof(D3DBOX), &lockInfo.box);
+  c.send_data(lockInfo.flags);
+
+  // The rows of all slices of the box follow in order and packed, in blobs of whole rows of at most one item each.
+  // The server writes them into the volume under one lock.
+  c.send_many(rowSize, numRows, (uint32_t) depth);
+  const uint64_t rowsPerBlob = std::max<uint64_t>(1, DeviceBridge::maxItemBytes() / rowSize);
+  for (uint64_t row = 0; row < totalRows && gbBridgeRunning;) {
+    const uint64_t blobRows = std::min(rowsPerBlob, totalRows - row);
+    uint8_t* const pBlob = c.begin_data_blob(size_t(blobRows) * rowSize);
+    if (pBlob == nullptr) {
+      return;
+    }
+    for (uint64_t r = 0; r < blobRows; ++r) {
+      const uint64_t slice = (row + r) / numRows;
+      const uint64_t rowInSlice = (row + r) % numRows;
+      memcpy(pBlob + size_t(r) * rowSize,
+             static_cast<const uint8_t*>(lockedVolume.pBits) + size_t(slice) * lockedVolume.SlicePitch +
+               size_t(rowInSlice) * lockedVolume.RowPitch,
+             rowSize);
+    }
+    c.end_data_blob();
+    row += blobRows;
+  }
 }
 
 D3DBOX Direct3DVolume9_LSS::resolveLockInfoBox(const D3DBOX* const pBox, const D3DVOLUME_DESC& desc) {

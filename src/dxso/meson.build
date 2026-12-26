@@ -10,8 +10,16 @@ dxso_src = files([
   'dxso_tables.cpp',
   'dxso_decoder.cpp',
   'dxso_analysis.cpp',
+  'dxso_cutout.cpp',
+  'dxso_input_reach.cpp',
+  'dxso_surface_colour.cpp',
+  'dxso_colour_form.cpp',
+  'dxso_layer_recipe.cpp',
+  'dxso_texture_roles.cpp',
   'dxso_shader_math.cpp',
   'dxso_output_constants.cpp',
+  'dxso_mesh_place.cpp',
+  'dxso_table_copies.cpp',
   'dxso_compiler.cpp',
   'dxso_enums.cpp'
 ])

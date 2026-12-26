@@ -37,6 +37,8 @@
 #include "../dxvk_image.h"
 #include "../dxvk_sampler.h"
 
+#include "rtx_material_probe_math.h"
+#include "rtx_placed_meshes.h"
 #include "rtx_scene_input.h"
 
 #include "rtx/pass/instance_culling/point_instancer_culling_binding_indices.h"
@@ -51,6 +53,9 @@ namespace dxvk {
   struct FrontendSceneSeam;
   struct LegacyMaterialData;
   struct MaterialData;
+  struct MaterialProbeJob;
+  struct OpacityCutoutDesc;
+  struct LayeredSurfaceDesc;
   struct RasterGeometry;
   struct SurfaceDescs;
 
@@ -117,10 +122,12 @@ namespace dxvk {
       bool isVertexColorBakedLighting = false;
     };
 
-    // The keys the asset resolver looks a mesh replacement up by, in this order. legacyMesh holds the legacy asset
-    // hashes of the rules that are on.
+    // The keys the asset resolver looks a mesh replacement up by, in this order. mesh is the asset hash, which holds the
+    // colour texture's too. meshAlone leaves that out, so one replacement holds for a mesh in every look. legacyMesh
+    // holds the legacy asset hashes of the rules that are on.
     struct AssetKeys {
       uint64_t mesh = 0;
+      std::optional<uint64_t> meshAlone;
       std::optional<uint64_t> legacyMesh[2];
     };
 
@@ -155,6 +162,8 @@ namespace dxvk {
       // Rebuilds of geometry whose draw changed its topology in place, without moving: the instance keeps its
       // history, and its geometry's previous positions are its new positions.
       uint32_t topologyRebuilds = 0;
+      // Updates whose vertices belong to other objects than the last ones (SceneInstanceDesc::otherVertices).
+      uint32_t otherVertices = 0;
     };
 
     // What a frontend states about one instance of a mesh.
@@ -208,8 +217,30 @@ namespace dxvk {
       bool deforming = false;
       // rtx.windDeform: the backend moves the vertices with this wind (and deforming is set).
       std::optional<WindDeformState> wind;
+      // The meshes never change and stand in many places. Each gets an acceleration structure of its own that all its
+      // instances share. It is built once, for the fastest tracing, compacted, and kept while no instance is shown.
+      bool sharedModel = false;
+      // The description's own geometry is in world space already, as a captured draw's is. objectToWorld then places what
+      // the mesh replacement adds, whose meshes are shared models. deforming speaks of the own geometry alone.
+      bool ownGeometryInWorld = false;
       // The decal draw order of the instance's decal instances. Unset: the order the instances were made in.
       std::optional<uint8_t> sortOrder;
+      // A texture cutout of the instance. Its terms and mask coordinates are streams of the geometry.
+      std::shared_ptr<const OpacityCutoutDesc> cutout;
+      // The instance's albedo, mixed from several textures at the hit (documentation/ShaderLayers.md). Null without one.
+      std::shared_ptr<const LayeredSurfaceDesc> layers;
+      // A frontend's key of the mesh, for a diagnostic log that names the instance's geometry hash under it. 0: none.
+      uint64_t identityKey = 0;
+      // Where the vertex shader places the mesh, for vertices already in world space: objectToWorld does not hold that
+      // place and the mesh's bounds are those before it.
+      Matrix4 vertexPlacement;
+      // The meshes a draw with vertices in world space holds, for scene captures. Null: not wanted
+      // (placedMeshesWanted), or their places are not known.
+      std::shared_ptr<const PlacedMeshes> placedMeshes;
+      // A description of the same instance whose vertices belong to other objects than those of the last one, such as a
+      // batch that another tree joined. The last vertices then give no motion: the instance keeps its identity, and its
+      // previous positions are its new ones.
+      bool otherVertices = false;
       // Camera rays skip the instance, PSR and indirect rays see it (REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY).
       bool secondaryRaysOnly = false;
     };
@@ -283,7 +314,13 @@ namespace dxvk {
       bool found = false;
       // A prim of the replacement keeps the original mesh, so the description must carry the original geometry.
       bool keepsOriginal = false;
-      // The key the replacement was found under: 0 for mesh, 1 and 2 for legacyMesh[0] and legacyMesh[1].
+      // The replacement has a mesh of its own. With neither, it hides the original.
+      bool hasMesh = false;
+      // The replacement has a light.
+      bool hasLight = false;
+      // A mesh of the replacement has no material of its own and shows the original's.
+      bool showsOriginalMaterial = false;
+      // The key the replacement was found under: 0 for mesh, 1 and 2 for legacyMesh[0] and legacyMesh[1], 3 for meshAlone.
       uint32_t matchedKey = 0;
       // Stays the same while the resolver's replacement for the keys stays the same.
       uint64_t version = 0;
@@ -305,6 +342,10 @@ namespace dxvk {
 
     // Any thread. False while nothing reads asset use, so a frontend can skip its reports.
     bool assetUseWanted();
+
+    // Any thread. True while scene captures write meshes in their own space, so a frontend describes them
+    // (SceneInstanceDesc::placedMeshes).
+    bool placedMeshesWanted();
 
     struct CameraSetup {
       CameraView view = CameraView::Main;
@@ -459,6 +500,8 @@ namespace dxvk {
       void setTextureTransform(InstanceHandle handle, const Matrix4& textureTransform, TexGen texgen);
       // The material every submesh is shaded with, such as RasterResult::material.
       void setResolvedMaterial(InstanceHandle handle, const MaterialData& material);
+      // SceneInstanceDesc::layers, with a rebuild of the instance. Null takes the layered albedo away.
+      void setLayers(InstanceHandle handle, const std::shared_ptr<const LayeredSurfaceDesc>& layers);
       // SceneInstanceDesc::sortOrder, without a rebuild.
       void setSortOrder(InstanceHandle handle, uint8_t order);
       // A second draw of the instance's object in the same frame, which updates the instance's surfaces after its own
@@ -480,6 +523,12 @@ namespace dxvk {
       // for them.
       void buildInstance(InstanceHandle handle, PreparedInstance&& instance);
       ReplacementQuery findReplacement(const AssetKeys& keys) const;
+      // What the resolver's replacement for the keys shows, as a key: its meshes, their materials, transforms and
+      // categories, and its lights. Two keys whose replacements reference one model file have the same content.
+      // Returns 0 without a replacement.
+      uint64_t replacementContent(const AssetKeys& keys) const;
+      // Appends every hash that findReplacement can find a replacement under to out. A hash can appear more than once.
+      void collectReplacedMeshes(std::vector<uint64_t>& out) const;
       // The frontend drew a buildInstance instance this frame. Graph instances of its mesh replacement that the graph
       // manager dropped are made again, as a per-frame draw makes them.
       void markDrawn(InstanceHandle handle);
@@ -507,8 +556,11 @@ namespace dxvk {
       // bounds must be final: the mesh carries them as values.
       // Copied triangle lists are checked: a non-finite position becomes 0, and the triangles that use it or an index
       // past the vertex count collapse ([SceneInput]), with the bounds made again.
+      // previous is the mesh an earlier call made for the same object with an adopted position buffer. When the new mesh
+      // has the same topology and adopts its positions too, it keeps the previous index buffer instead of a new copy.
+      // The blend weights and indices of a mesh without bones are dropped, since only skinning reads them.
       // Returns false when the geometry has no vertices or a buffer could not be made.
-      bool createMesh(RasterGeometry& geometry, const DxvkBuffer* adopt = nullptr);
+      bool createMesh(RasterGeometry& geometry, const DxvkBuffer* adopt = nullptr, const RasterGeometry* previous = nullptr);
 
       // The first command of a frontend's frame. The GameMatched lights the game stopped setting age out here, once per
       // frame.
@@ -547,12 +599,14 @@ namespace dxvk {
     enum class RasterTarget : uint32_t {
       Sky,              // the sky matte, then the six faces of the sky probe
       TerrainCascades,  // every cascade of every material channel the terrain bake writes
+      MaterialProbe,    // one tile of the material probe atlas per pass (documentation/ShaderMaterialProbe.md)
     };
 
     enum class RasterPassKind : uint32_t {
       SkyMatte,
       SkyProbeFace,
       TerrainCascade,
+      MaterialProbe,
     };
 
     // How the frontend's pixel stage turns a terrain pass's texture into the channel the pass writes.
@@ -561,6 +615,15 @@ namespace dxvk {
       Raw = 1,         // roughness, metallic or emissive
       Scaled = 2,      // height: (sample + preOffset) * scale + postOffset
       Octahedral = 3,  // a normal or tangent, octahedral-encoded
+    };
+
+    // TerrainCascade passes of a ground draw (documentation/ShaderMaterialProbe.md, "Ground composites"): the draw as it
+    // is, with its colour textures forced white, or forced black. None for every other pass.
+    enum class GroundPass : uint32_t {
+      None,
+      Plain,
+      White,
+      Black,
     };
 
     // What the backend reads from the draw a frontend replays.
@@ -586,6 +649,24 @@ namespace dxvk {
       bool channelDecode = false;
       // The frontend can bind RasterPass::secondTexture.
       bool secondTextureSlot = false;
+      // MaterialProbe: the stage the frontend scheduled, with one operation per candidate texture for each pass.
+      std::shared_ptr<const MaterialProbeJob> probeJob;
+      // TerrainCascades: a ground draw, baked as the ratio of its plain, white and black passes, and the world bounds of
+      // its captured surface, which decide the scratch tiles it is drawn into.
+      bool groundRatio = false;
+      Vector3 groundMin { 0.f, 0.f, 0.f };
+      Vector3 groundMax { 0.f, 0.f, 0.f };
+      // A baked ground draw that cannot be replayed in this frame: it shows the cascades as they are and bakes nothing.
+      bool keepsBakedGround = false;
+      // The ground draw samples its colour textures with sRGB decode, so its passes are linear colour.
+      bool groundSrgb = false;
+      // The ground draw's shader shows that its forced textures paint the surface under its light.
+      bool groundPaintsShown = false;
+      // The ground draw's captured surface, for the debug output and log of which surface wrote where.
+      uint64_t groundSurface = 0;
+      // TerrainCascades: a key of the draw's inputs the geometry hashes, objectToWorld and materialKey miss, so that
+      // equal keys bake equal texels. 0: unknown, the draw counts as changed in every frame.
+      uint64_t bakeInputs = 0;
     };
 
     // One pass of a replay.
@@ -609,6 +690,14 @@ namespace dxvk {
       float preOffset = 0.f;
       float scale = 1.f;
       float postOffset = 0.f;
+      // MaterialProbe: what the frontend does with each candidate texture's colour, by candidate index, and whether it
+      // forces every kept colour-format texture black. The backend never sees the frontend's texture slots.
+      std::array<material_probe::Op, material_probe::kMaxCandidates> probeOps {};
+      bool probeKeptBlack = false;
+      // The job's zeroed constants hold one instead of zero in this pass (MaterialProbeJob::zeroedConstants).
+      bool probeAddedWhite = false;
+      // TerrainCascade of a ground draw: which of its three passes this is.
+      GroundPass groundPass = GroundPass::None;
     };
 
     using RasterPassCallback = std::function<void(const RasterPass& pass)>;
@@ -628,7 +717,8 @@ namespace dxvk {
       bool cascadesChanged = false;
     };
 
-    // Any thread. True while the terrain bake runs (rtx.terrainBaker.enableBaking with terrain textures listed).
+    // Any thread. True while the terrain bake runs (rtx.terrainBaker.enableBaking with terrain textures listed, or with
+    // rtx.materialProbe.bakeGround on).
     bool terrainBakeActive();
 
     // Render thread.

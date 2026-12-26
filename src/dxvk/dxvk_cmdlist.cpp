@@ -1,3 +1,5 @@
+#include <algorithm>
+
 #include "dxvk_cmdlist.h"
 #include "dxvk_device.h"
 #include "dxvk_scoped_annotation.h"
@@ -309,8 +311,23 @@ namespace dxvk {
   }
   
   
+  void DxvkCommandList::recordQueryResets() {
+    std::sort(m_queryResets.begin(), m_queryResets.end());
+    for (size_t i = 0; i < m_queryResets.size();) {
+      const auto [pool, first] = m_queryResets[i];
+      uint32_t count = 0;
+      while (i < m_queryResets.size() && m_queryResets[i].first == pool && m_queryResets[i].second <= first + count) {
+        count = m_queryResets[i++].second - first + 1;
+      }
+      m_vkd->vkCmdResetQueryPool(m_initBuffer, pool, first, count);
+    }
+    m_queryResets.clear();
+  }
+
+
   void DxvkCommandList::endRecording() {
     TracyVkCollect(m_device->queues().graphics.tracyCtx, m_execBuffer);
+    this->recordQueryResets();
 
     if (m_vkd->vkEndCommandBuffer(m_execBuffer) != VK_SUCCESS
      || m_vkd->vkEndCommandBuffer(m_initBuffer) != VK_SUCCESS
@@ -337,6 +354,7 @@ namespace dxvk {
     // Less important stuff
     m_signalTracker.reset();
     m_statCounters.reset();
+    m_queryResets.clear();
   }
 
 

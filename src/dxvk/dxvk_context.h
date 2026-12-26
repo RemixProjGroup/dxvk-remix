@@ -26,6 +26,8 @@
 #include "dxvk_cmdlist.h"
 #include "dxvk_context_state.h"
 #include "dxvk_data.h"
+#include "dxvk_perf_counters.h"
+#include <array>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -330,6 +332,23 @@ namespace dxvk {
             VkDeviceSize          offset,
             VkDeviceSize          length,
             uint32_t              value);
+
+    // Fills a range of a buffer that no command of this command list has used yet, before all of its commands. Unlike
+    // clearBuffer it does not end the render pass. The barrier after the fill makes it visible to the buffer's stages
+    // for any access, also shader writes, which DXVK does not track for a buffer without VK_ACCESS_SHADER_WRITE_BIT.
+    void initBuffer(
+      const Rc<DxvkBuffer>&       buffer,
+            VkDeviceSize          offset,
+            VkDeviceSize          length,
+            uint32_t              value);
+
+    // Ends the render pass, if one is active, and makes shader writes of all earlier draws visible to the given stages
+    // and accesses. Use it before reading a buffer that shaders wrote without DXVK tracking the writes, which happens
+    // for buffers created without VK_ACCESS_SHADER_WRITE_BIT. A transfer or dispatch after a draw ends the render pass
+    // anyway, so before those it adds no render pass break.
+    void emitBarrierAfterDraws(
+            VkPipelineStageFlags  dstStages,
+            VkAccessFlags         dstAccess);
 	
     /**
      * \brief Clears a buffer view
@@ -672,6 +691,22 @@ namespace dxvk {
             uint32_t          instanceCount,
             uint32_t          firstVertex,
             uint32_t          firstInstance);
+
+    /**
+     * \brief Names the kind of the GPU work recorded from here on
+     *
+     * With rtx.profile.detailedLogging, the GPU work of a frame before
+     * injectRTX is timed per kind (RtxContext). A plain context ignores it.
+     */
+    virtual void setGpuWork(perf::GpuWork work) { }
+
+    /**
+     * \brief Names the kind of the next command in the init command buffer
+     *
+     * That buffer runs before all other commands of the list. With rtx.profile.detailedLogging
+     * its commands are counted and timed per kind (RtxContext). A plain context ignores it.
+     */
+    virtual void onInitWork(perf::GpuWork work, VkDeviceSize bytes) { }
     
     /**
      * \brief Indirect draw call
@@ -812,6 +847,22 @@ namespace dxvk {
       const Rc<DxvkBuffer>&           buffer,
       const DxvkBufferSliceHandle&    slice);
     
+    /**
+     * \brief Replaces a buffer's backing resource for a while
+     *
+     * As \ref invalidateBuffer, but the previous backing
+     * resource is not freed. The caller gives it back to
+     * the buffer with \ref invalidateBuffer, which then
+     * frees the one set here.
+     * \param [in] buffer The buffer
+     * \param [in] slice New buffer slice handle
+     * \returns The previous buffer slice handle, whose
+     *          contents stay as they are until then
+     */
+    DxvkBufferSliceHandle replaceBufferSlice(
+      const Rc<DxvkBuffer>&           buffer,
+      const DxvkBufferSliceHandle&    slice);
+
     /**
      * \brief Updates push constants
      * 
@@ -1087,6 +1138,41 @@ namespace dxvk {
       const DxvkRasterizerState& rs);
     
     /**
+     * \brief Turns pixel work off for the draws until endNoPixels
+     *
+     * With keepDepth false the rasterizer is off, so only the vertex shader runs.
+     * With keepDepth true only colour writes are off, and depth, stencil and
+     * the fragment shader's discards still apply. The state set before is kept
+     * and comes back with endNoPixels.
+     * \param [in] keepDepth Whether depth and stencil are still written
+     */
+    void beginNoPixels(bool keepDepth);
+
+    /**
+     * \brief Restores the state that beginNoPixels changed
+     */
+    void endNoPixels();
+
+    /**
+     * \brief Feeds one vertex attribute from a buffer of its own until restoreVertexAttribute
+     *
+     * Every vertex reads the buffer's first element. A location the input
+     * layout does not have leaves the layout as it is.
+     * \param [in] location The attribute's location
+     * \param [in] format The element's format
+     * \param [in] buffer The buffer that holds the element
+     */
+    void replaceVertexAttribute(
+            uint32_t              location,
+            VkFormat              format,
+      const DxvkBufferSlice&      buffer);
+
+    /**
+     * \brief Restores the input layout that replaceVertexAttribute changed
+     */
+    void restoreVertexAttribute();
+    
+    /**
      * \brief Sets multisample state
      * \param [in] ms New state object
      */
@@ -1173,9 +1259,11 @@ namespace dxvk {
     /**
      * \brief Writes to a timestamp query
      * \param [in] query The timestamp query
+     * \param [in] cmdBuffer Command buffer of the current list that writes it
      */
     void writeTimestamp(
-      const Rc<DxvkGpuQuery>&   query);
+      const Rc<DxvkGpuQuery>&   query,
+            DxvkCmdBuffer       cmdBuffer = DxvkCmdBuffer::ExecBuffer);
     
     /**
      * \brief Queues a signal
@@ -1325,6 +1413,22 @@ namespace dxvk {
     DxvkContextFlags        m_flags;
     DxvkContextState        m_state;
     DxvkContextFeatures     m_features;
+
+    // The state beginNoPixels replaced, while it is in effect.
+    struct NoPixelsSaved {
+      bool active = false;
+      DxvkRsInfo rs;
+      std::array<DxvkOmAttachmentBlend, DxvkLimits::MaxNumRenderTargets> omBlend;
+    } m_noPixelsSaved;
+
+    // The input layout replaceVertexAttribute changed, while the change is in effect.
+    struct VertexAttributeSaved {
+      bool active = false;
+      uint32_t index = 0;
+      DxvkIlInfo il;
+      DxvkIlAttribute attribute;
+      DxvkIlBinding binding;
+    } m_vertexAttributeSaved;
 
     DxvkBarrierSet          m_sdmaAcquires;
     DxvkBarrierSet          m_sdmaBarriers;

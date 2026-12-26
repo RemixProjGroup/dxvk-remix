@@ -23,6 +23,7 @@
 
 #include "rtx_constants.h"
 #include "rtx_accel_size_cache.h"
+#include "rtx_blas_refit.h"
 #include "rtx_utils.h"
 #include "rtx_materials.h"
 #include "rtx_hashing.h"
@@ -371,6 +372,8 @@ struct RaytraceGeometry {
   RaytraceBuffer texcoordBuffer;
   // The second texture coordinate set, in the same buffer as the first. The Surface stores its offset from the first.
   RaytraceBuffer texcoord1Buffer;
+  // A texture cutout's terms, in the same buffer as the texcoords. The Surface stores their offset from the texcoords.
+  RaytraceBuffer cutoutTermsBuffer;
   RaytraceBuffer color0Buffer;
   RaytraceBuffer indexBuffer;
 
@@ -576,9 +579,24 @@ struct SceneDraw {
 
   bool isUsingRaytracedRenderTarget = false;
 
+  // A texture cutout, with its streams in the geometry. Null without one.
+  std::shared_ptr<const OpacityCutoutDesc> cutout;
+
+  // The albedo the frontend's shader mixes from several textures (documentation/ShaderLayers.md). Null without one.
+  std::shared_ptr<const LayeredSurfaceDesc> layers;
+
+  // The frontend's key of the mesh (frontend::SceneInstanceDesc::identityKey). 0: not logged.
+  uint64_t identityKey = 0;
+
+  // Where the vertex shader places the mesh, and whether the vertices belong to other objects than the last
+  // description's (frontend::SceneInstanceDesc).
+  Matrix4 vertexPlacement;
+  bool otherVertices = false;
   // Camera rays skip the instance, PSR and indirect rays see it (remixapi_InstanceInfoRayVisibilityEXT,
   // secondary_rays in rtx_host_particles.h).
   bool secondaryRaysOnly = false;
+  // The meshes the vertices hold, for scene captures (frontend::SceneInstanceDesc::placedMeshes).
+  std::shared_ptr<const PlacedMeshes> placedMeshes;
 
   // The draw's geometry is new every frame, as the particle system's output is. Its instance is collected the first
   // frame it is not drawn, whatever rtx.numFramesToKeepInstances is.
@@ -724,6 +742,10 @@ struct PooledBlas : public RcObject {
   // unchanged, the GPU build can be skipped entirely.
   XXH64_hash_t contentHash = kEmptyHash;
 
+  // The hidden-set key of the positions last written into this BLAS (blasRefitAllowed). For a merged BLAS it combines
+  // the keys of its geometries that can hide vertices. 0 when unknown.
+  uint64_t hiddenSetKey = 0;
+
   // Number of UPDATE (refit) builds since this BLAS was last fully built.
   // See rtx.maxBlasRefitsBeforeRebuild.
   uint32_t refitCount = 0;
@@ -775,6 +797,9 @@ struct BlasEntry {
   // Frame when the vertex data of this geometry was last updated, used to detect static geometries
   uint32_t frameLastUpdated = kInvalidFrameIndex;
 
+  // The frames with a vertex update as AccelManager saw them (rtx.opacityMicromap.changingGeometryFrames).
+  ChangeHistory vertexChanges;
+
   // Frames when any instance of this geometry last moved, or was hidden or shown from outside
   // the draw path. A merged BLAS bakes its instances' transforms and membership, so such an
   // instance dirties its whole bucket; the accel manager gives recently moved / toggled
@@ -789,6 +814,10 @@ struct BlasEntry {
   // with other index / vertex counts or index data.
   bool deforming = false;
   uint32_t frameTopologyChanged = kInvalidFrameIndex;
+
+  // The entry holds a model that never changes and stands in many places (frontend::SceneInstanceDesc::sharedModel).
+  // It always gets its own BLAS, built once for fast tracing and compacted.
+  bool sharedModel = false;
 
   // Skinned geometry: the bone hash of the last skinning dispatch into modifiedGeometryData, and the skinning batch
   // that dispatch was recorded into (RtxGeometryUtils::pendingSkinningBatch). Read by the rtx.scene.selfCheckFrames

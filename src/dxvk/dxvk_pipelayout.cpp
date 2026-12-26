@@ -242,6 +242,7 @@ namespace dxvk {
     m_vkd->vkDestroyPipelineLayout(
       m_vkd->device(), m_pipelineLayout, nullptr);
     
+    DxvkDescriptorPool::noteSetLayoutDestroyed();
     m_vkd->vkDestroyDescriptorSetLayout(
       m_vkd->device(), m_descriptorSetLayout, nullptr);
   }

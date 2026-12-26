@@ -92,12 +92,42 @@ struct RasterGeometry {
   // Used by replacements mostly, to force the cull bit to that set by the geometry data
   bool forceCullBit = false;
 
+  // The vertex buffers were written by a vertex shader, as a vertex capture's are. DXVK does not track those writes,
+  // so whatever copies the vertices first needs a barrier after the draws (DxvkContext::emitBarrierAfterDraws).
+  bool shaderWrittenVertices = false;
+
+  // The positions are world positions a vertex shader computed (a world-space capture). boundingBox still holds the
+  // bounds of the shader's input, so it does not say where the geometry is.
+  bool worldSpacePositions = false;
+
+  // The capture marks vertices the game's shader hides, which makes their triangles inactive in the acceleration
+  // structure, and the set of hidden vertices can differ between captures. Such geometry is rebuilt instead of refit
+  // (blasRefitAllowed).
+  bool hiddenSetMayChange = false;
+  // With hiddenSetMayChange: the key of everything that decides which vertices the capture hides (the vertices, the
+  // indices, the shader and the constants its position's w reads), or 0 when it is unknown. Two captures with the same
+  // nonzero key hide the same vertices, so the second may refit a structure built from the first (blasRefitAllowed).
+  XXH64_hash_t hiddenSetKey = 0;
+
+  // How the smooth normals generator treats this geometry. The defaults give the plain sum of the unit face normals at
+  // a position; world-space capture sets its own.
+  struct GeneratedNormals {
+    bool angleWeighted = false;
+    float creaseDegrees = 180.f;
+    // Upright faces that share a vertex with others across a hard edge leave its normal to them (SmoothNormalsArgs::
+    // uprightAxis).
+    bool uprightFacesYield = false;
+  } generatedNormals;
+
   RasterBuffer positionBuffer;
   RasterBuffer normalBuffer;
   RasterBuffer texcoordBuffer;
   // The second texture coordinate set. The ray tracing geometry keeps it only when it is interleaved with the
   // positions, as remixapi_MeshInfoSecondaryTexcoordEXT gives it.
   RasterBuffer texcoord1Buffer;
+  // A texture cutout's two half-float terms (R16G16_SFLOAT), interleaved with the texcoords. Defined only with a
+  // cutout, whose mask coordinates are the second texture coordinate set. See documentation/OpacityCutout.md.
+  RasterBuffer cutoutTermsBuffer;
   RasterBuffer color0Buffer;
   RasterBuffer indexBuffer;
   RasterBuffer blendWeightBuffer;

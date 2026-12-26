@@ -257,13 +257,13 @@ constexpr bool isHashedOnlyWhenSet(std::string_view name) {
 #define WRITE_CONSTANT_MEMBER_FUNC(name, usd_attr, type, minVal, maxVal, defaultVal) \
       type& get##name() { return m_##name; } \
       const type& get##name() const { return m_##name; } \
-      void set##name(const type value) { m_##name = value; m_dirty.set(size_t(DirtyFlags::k_##name)); sanitizeData(); updateCachedHash(); } \
+      void set##name(const type value) { m_##name = value; m_dirty.set(size_t(DirtyFlags::k_##name)); finishEdit(); } \
       static pxr::TfToken get##name##Token() { return pxr::TfToken("inputs:"#usd_attr); }
 
 #define WRITE_TEXTURE_MEMBER_FUNC(name, usd_attr, type, minVal, maxVal, defaultVal) \
       type& get##name() { return m_##name; } \
       const type& get##name() const { return m_##name; } \
-      void set##name(const type value) { m_##name = value; m_dirty.set(size_t(DirtyFlags::k_##name)); sanitizeData(); updateCachedHash(); } \
+      void set##name(const type value) { m_##name = value; m_dirty.set(size_t(DirtyFlags::k_##name)); finishEdit(); } \
       static pxr::TfToken get##name##Token() { return pxr::TfToken("inputs:"#usd_attr); }
 
 #define WRITE_CONSTANT_DESERIALIZER(name, usd_attr, type, minVal, maxVal, defaultVal) \
@@ -355,6 +355,16 @@ struct name##Data {                                                             
     updateCachedHash();                                                                              \
   }                                                                                                  \
                                                                                                      \
+  /* Setters called between beginEdits and endEdits leave the range checks and the hash to endEdits. */\
+  void beginEdits() {                                                                                \
+    m_editing = true;                                                                                \
+  }                                                                                                  \
+                                                                                                     \
+  void endEdits() {                                                                                  \
+    m_editing = false;                                                                               \
+    finishEdit();                                                                                    \
+  }                                                                                                  \
+                                                                                                     \
   const LAYERS& getLayers() const {                                                                  \
     return m_layers;                                                                                 \
   }                                                                                                  \
@@ -395,6 +405,13 @@ private:                                                                        
     X_CONSTANTS(WRITE_CONSTANT_RANGES)                                                               \
   };                                                                                                 \
                                                                                                      \
+  void finishEdit() {                                                                                \
+    if (!m_editing) {                                                                                \
+      sanitizeData();                                                                                \
+      updateCachedHash();                                                                            \
+    }                                                                                                \
+  }                                                                                                  \
+                                                                                                     \
   /* Note: Ensures the data falls within the desired valid ranges in */                              \
   /*       case its source was malformed (e.g. manual USD editing).  */                              \
   void sanitizeData() {                                                                              \
@@ -427,6 +444,7 @@ private:                                                                        
   XXH64_hash_t m_cachedHash { 0 };                                                                   \
   Rc<DxvkSampler> m_samplerOverride = nullptr;                                                       \
   bool m_ignoreAlphaChannelOverride = false;                                                         \
+  bool m_editing = false;                                                                            \
 };
 
 namespace dxvk {

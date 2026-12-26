@@ -26,7 +26,7 @@
 // d3d9.dll, the server to the server log in .trex. bridge.conf "perfLogIntervalFrames = N" adds the full breakdown every
 // N frames. Only the device bridge is counted; the module bridge (IDirect3D9 calls) is start-up traffic.
 //
-// Cost: two QueryPerformanceCounter calls and a few relaxed atomic adds per command, one atomic add per state record,
+// Cost: two reads of the time stamp counter and a few relaxed atomic adds per command, one atomic add per state record,
 // and a copy of the counters (about 28 KB) and one QueryThreadCycleTime call per line. The server, which counts on its
 // device thread only, uses plain relaxed loads and stores for its per-command counters instead of locked adds.
 
@@ -58,10 +58,14 @@ namespace bridge_util {
     // Called once from Bridge<Device>::init with bridge.conf perfLogIntervalFrames.
     void init(uint32_t intervalFrames);
 
-    // QueryPerformanceCounter ticks.
+    // QueryPerformanceCounter ticks, for what happens a few times per frame. Under Wine a call is a system call.
     int64_t now();
 
-    // One command sent (client) or processed (server), with the data-ring words it carried and its duration.
+    // The time stamp counter, for the thousands of commands of a frame. Its rate is measured for each log line.
+    int64_t commandTicks();
+
+    // One command sent (client) or processed (server), with the data-ring words it carried and its duration in
+    // commandTicks().
     void noteCommand(uint16_t command, uint32_t dataWords, int64_t ticks);
 
     // Client: a setter not sent because the server already has its value (A3a, client.dropRedundantState).

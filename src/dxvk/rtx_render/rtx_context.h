@@ -119,6 +119,25 @@ namespace dxvk {
     void rasterizeSky(const frontend::RasterDrawInfo& info, const std::function<void(const frontend::RasterPass&)>& draw);
     void bakeTerrain(const frontend::RasterDrawInfo& info, const std::function<void(const frontend::RasterPass&)>& draw,
                      frontend::RasterResult& result);
+    // Also restores the blend and depth state of the first render target and the push constant bank.
+    void probeMaterial(const frontend::RasterDrawInfo& info, const std::function<void(const frontend::RasterPass&)>& draw);
+
+    // The state an off-screen replay of a game draw changes: render targets, viewports, colour target 0's blend, depth
+    // and stencil, and the push constant bank. saveRasterState takes it, restoreRasterState puts it back.
+    struct RasterStateSnapshot {
+      DxvkRenderTargets targets;
+      uint32_t viewportCount = 0;
+      DxvkViewportState viewports;
+      DxvkOmAttachmentBlend blend;
+      DxvkDsInfo depth;
+      DxvkDsStencilOp front;
+      DxvkDsStencilOp back;
+      DxvkPushConstantBank bank = DxvkPushConstantBank::D3D9;
+    };
+    RasterStateSnapshot saveRasterState() const;
+    void restoreRasterState(const RasterStateSnapshot& snapshot);
+    // Blending, depth test, depth writes and stencil off, for passes that write a draw's raw output.
+    void setRawOutputState();
     void commitExternalGeometryToRT(std::unique_ptr<ExternalDrawState> state);
     void commitRetainedExternalGeometry(const Vector3& sceneOrigin);
     // Applies every retained command queued by the API threads, in order; a frame marker
@@ -129,6 +148,14 @@ namespace dxvk {
 
     // The bound of the next injectRTX drain, taken on the thread that emitted the injection.
     void setInjectionSceneCommandBound(uint64_t bound) { m_injectionSceneCommandBound = bound; }
+
+    // The colour (gamma) camera rays show where they leave the scene, and its emissive intensity in w.
+    // An intensity of 0 shows the sky.
+    void setBackdrop(const Vector4& backdrop) { m_backdrop = backdrop; }
+
+    // Injections that ran but put no ray traced image into the game's picture (no camera, shaders still compiling, ray
+    // tracing off), so far. A repeated injection in the same frame is not counted. Read on the CS thread only.
+    uint64_t getUntracedInjections() const { return m_untracedInjections; }
 
     // An image handed over from another API was written with barriers that
     // did not name ray tracing. The next frame emits one barrier for all.
@@ -154,6 +181,9 @@ namespace dxvk {
     void setGpuScreenOverlayLayers(std::vector<GpuScreenOverlaySource>&& layers);
 
     static void blitImageHelper(Rc<DxvkContext> ctx, const Rc<DxvkImage>& srcImage, const Rc<DxvkImage>& dstImage, VkFilter filter);
+
+    // Stretches the composite into the final output, for a frame whose upscaler did not write it.
+    static void stretchCompositeToOutput(Rc<DxvkContext> ctx, const Resources::RaytracingOutput& rtOutput);
 
     virtual void flushCommandList() override;
 
@@ -196,6 +226,50 @@ namespace dxvk {
     // Labels must outlive the delayed query readback.
     void recordGpuStageTiming(const char* label);
 
+    // A span of GPU work recorded outside injectRTX's timed sequence, such as the ground bake, timed on the frames whose
+    // GPU stages are sampled. Its time is summed per label and listed with the stages, but is not part of the sequence's
+    // measured total. Without rtx.profile.serializeGpuStageTimestamps a span can include overlapping earlier work.
+    // Labels must outlive the delayed query readback.
+    class GpuSpan {
+    public:
+      GpuSpan(RtxContext& ctx, const char* label) : m_ctx(ctx), m_index(ctx.beginGpuSpan(label)) { }
+      ~GpuSpan() {
+        m_ctx.endGpuSpan(m_index);
+      }
+      GpuSpan(const GpuSpan&) = delete;
+      GpuSpan& operator=(const GpuSpan&) = delete;
+    private:
+      RtxContext& m_ctx;
+      int m_index;
+    };
+    // Returns the span's index, or -1 when this frame is not sampled.
+    int beginGpuSpan(const char* label);
+    void endGpuSpan(int index);
+
+    // rtx.profile.detailedLogging: names the kind of the GPU work recorded from here on until injectRTX, so the
+    // BeforeInject stage is split into BeforeInject.<kind> parts on the sampled frames. Cheap when the kind is the same.
+    void setGpuWork(perf::GpuWork work) override;
+    // Counts the init commands of the sampled frame's lists and stamps where their kind changes.
+    void onInitWork(perf::GpuWork work, VkDeviceSize bytes) override;
+    // Marks the end of the command list being recorded as the start of a gap between lists (BeforeInject.WaitForCpu).
+    // Returns the kind the next list starts with, which the caller passes to markGpuListStart after beginRecording.
+    perf::GpuWork markGpuListEnd();
+    // Charges the list's init commands, which run before all its others, to BeforeInject.ListInit.
+    void markGpuListStart(perf::GpuWork listWork);
+    // Charges the last gap between lists to the present, whose command list was submitted in it.
+    void chargeGapToPresent();
+    // Sets a kind for its lifetime and puts the kind before it back.
+    class GpuWorkScope {
+    public:
+      GpuWorkScope(RtxContext& ctx, perf::GpuWork work) : m_ctx(ctx), m_previous(ctx.m_gpuWork) { ctx.setGpuWork(work); }
+      ~GpuWorkScope() { m_ctx.setGpuWork(m_previous); }
+      GpuWorkScope(const GpuWorkScope&) = delete;
+      GpuWorkScope& operator=(const GpuWorkScope&) = delete;
+    private:
+      RtxContext& m_ctx;
+      perf::GpuWork m_previous;
+    };
+
     // This frame's feature mask, computed once right after updateRaytraceArgsConstantBuffer. The slim
     // selectors of the G-buffer, direct and indirect passes read it (rtx_fork_frame_features.h).
     const RtFrameFeatures& getFrameFeatures() const { return m_frameFeatures; }
@@ -229,6 +303,10 @@ namespace dxvk {
   private:
     // SceneCommandQueue::issued() when the next injectRTX was emitted (setInjectionSceneCommandBound).
     uint64_t m_injectionSceneCommandBound = 0;
+    // The game's clear colour as a backdrop (setBackdrop).
+    Vector4 m_backdrop = Vector4(0.f);
+    // Injections without a ray traced image so far (getUntracedInjections).
+    uint64_t m_untracedInjections = 0;
     // The highest drain bound applied so far; a drain never goes below it.
     uint64_t m_sceneCommandsApplied = 0;
     // Device frame of the last retained frame marker applied, and how many it applied: one per device frame, two when
@@ -270,6 +348,17 @@ namespace dxvk {
 
     void beginGpuStageTiming();
     void endGpuStageTiming();
+    // Picks the next frame's GPU stage sample at the end of this frame, and stamps where its GPU work starts, so the
+    // work before injectRTX is timed as the BeforeInject span.
+    void armGpuStageTiming();
+    // Picks a free sample slot when this frame is to be sampled.
+    // Returns -1 otherwise.
+    int pickGpuStageSlot(uint32_t samplePeriod);
+    // Returns false when nothing reads GPU stage samples. Otherwise sets the sampling period in frames.
+    bool gpuStageSampling(uint32_t& samplePeriod);
+    static constexpr uint32_t kMaxGpuSpans = 128;
+    // Changes of the GPU work kind timed per frame. The last one is Untracked and takes the rest.
+    static constexpr uint32_t kMaxGpuWorkMarks = 4096;
     // The most GPU stage timestamps one frame records. The readback arrays use the same size.
     static constexpr size_t kMaxGpuStageStamps = 80;
     struct GpuStageFrame {
@@ -278,12 +367,47 @@ namespace dxvk {
       uint32_t count = 0;
       uint32_t frameId = 0;
       bool pending = false;
+      // Spans: a begin and an end query each (beginGpuSpan). The frame start query opens BeforeInject.
+      std::array<Rc<DxvkGpuQuery>, 2 * kMaxGpuSpans> spanQueries;
+      std::array<const char*, kMaxGpuSpans> spanLabels = {};
+      uint32_t spanCount = 0;
+      bool spanOpen = false;
+      Rc<DxvkGpuQuery> frameStart;
+      bool hasFrameStart = false;
+      // The GPU work kinds before injectRTX (setGpuWork): a timestamp where each kind starts. The work before the
+      // first one is Other, and the last kind runs up to injectRTX.
+      std::vector<Rc<DxvkGpuQuery>> workQueries;
+      std::array<perf::GpuWork, kMaxGpuWorkMarks> workKinds = {};
+      uint32_t workCount = 0;
+      std::array<perf::InitWorkCount, uint32_t(perf::GpuWork::Count)> initWork = {};
+      bool workTimed = false;
     };
     // 16 slots: samples are read back 8+ frames late, and rtx.profile.detailedLogging samples every 1-2 frames.
     std::array<GpuStageFrame, 16> m_gpuStageFrames;
     uint32_t m_gpuStageSampleCounter = 0;
     uint32_t m_gpuStageNextSlot = 0;
     int m_gpuStageSlot = -1;
+    // The slot armed for the next injectRTX, between the end of the last frame and that injectRTX (armGpuStageTiming).
+    int m_gpuStageArmedSlot = -1;
+    // The GPU work kind being recorded (setGpuWork), and whether the armed frame times the kinds.
+    perf::GpuWork m_gpuWork = perf::GpuWork::Other;
+    bool m_gpuWorkTiming = false;
+    // The command list and its work command count when the last kind mark was written.
+    const DxvkCommandList* m_gpuWorkMarkList = nullptr;
+    uint64_t m_gpuWorkMarkCommands = 0;
+    uint32_t m_gpuWorkMarkIndex = 0;
+    // The sampled frame's slot while a list of its is recorded, and the kind of that list's init commands.
+    int m_gpuInitSlot = -1;
+    perf::GpuWork m_gpuInitWork = perf::GpuWork::ListInit;
+    void writeGpuWorkMark(GpuStageFrame& frame, perf::GpuWork work, DxvkCmdBuffer cmdBuffer);
+    // Turns the CPU work scopes of the recording thread into GPU work kinds (perf::GpuWorkSink).
+    struct GpuWorkTracker final : perf::GpuWorkSink {
+      RtxContext* ctx = nullptr;
+      std::array<perf::GpuWork, 16> saved = {};
+      uint32_t depth = 0;
+      void enterWork(perf::Work work) override;
+      void leaveWork(perf::Work work) override;
+    } m_gpuWorkTracker;
 
     // The always-on [Perf] window: about 30 s of ray traced frames (rtx_context.cpp, recordPerfWindow).
     struct PerfWindow {
@@ -303,6 +427,7 @@ namespace dxvk {
       uint64_t csExecStart = 0;
       uint64_t textureCountStart = 0;
       uint64_t buildStart[8] = {};
+      perf::WorkSnapshot workStart;
       struct Stage { const char* label; double ms; };
       std::vector<Stage> stages;
       uint32_t stageSamples = 0;
@@ -357,6 +482,8 @@ namespace dxvk {
                              frontend::RasterPass& pass);
     // The sky matte and probe formats from the bound render target, and the probe's views.
     void initSkyTargets();
+    // Turns the game's sky, as this frame's draws left it, into linear light (rtx.skyGammaEncoded).
+    void decodeSkyPictures();
 
 
     InternalUpscaler getCurrentFrameUpscaler();
@@ -375,6 +502,8 @@ namespace dxvk {
     bool m_skyClearDirty = false;
     // Set by rasterizeSky, and cleared when the frame's composite reads it.
     bool m_gameSkyRasterized = false;
+    // Set by rasterizeSky, and cleared by decodeSkyPictures.
+    bool m_skyPicturesEncoded = false;
     SkyMode m_lastSkyMode = SkyMode::SkyboxRasterization;
 
     bool shouldUseDLSS() const;
@@ -397,6 +526,9 @@ namespace dxvk {
     // rtx.profile.detailedLogging
     RtxPerfLog m_perfLog;
     RtxPerfLog::CpuFrame m_perfCpu;
+    // The work counters at the last detailed-log frame; unset until that log's first frame.
+    perf::WorkSnapshot m_perfWorkLast;
+    bool m_perfWorkLastSet = false;
     bool m_perfCpuActive = false;
     bool m_importedImageBarrierPending = false;
     uint64_t m_cachedReflexFrameId = 0;

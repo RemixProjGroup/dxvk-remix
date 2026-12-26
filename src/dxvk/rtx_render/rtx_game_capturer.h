@@ -73,6 +73,7 @@
 
 #include "rtx_game_capturer_utils.h"
 #include "rtx_options.h"
+#include "rtx_placed_meshes.h"
 
 #include "../../lssusd/game_exporter_types.h"
 #include "../../util/rc/util_rc_ptr.h"
@@ -82,8 +83,10 @@
 #include "../../util/xxHash/xxhash.h"
 #include "../imgui/dxvk_imgui.h"
 
+#include <optional>
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 #include <mutex>
 
 namespace dxvk 
@@ -144,6 +147,14 @@ public:
                 "instance prim per placement, so modders can see where its replacements will appear. This limits the "
                 "prims per such draw, keeping the placements nearest the camera. 0 captures every placement. "
                 "Replacements apply to all placements either way.");
+  RTX_OPTION("rtx.capture", bool, meshesInOwnSpace, false,
+                "Writes each mesh of a game that uses rtx.worldSpaceCapture in its own space, with an instance at every "
+                "place the game draws it. Without this option such a mesh is written where it stands in the world and its "
+                "instances have no place of their own. Turn it on before capturing a scene to build replacements for "
+                "rtx.worldSpaceCapture.placeMeshReplacements and rtx.worldSpaceCapture.replaceTableCopies, wait a few "
+                "seconds, and turn it off again afterwards, since the game runs slower with it. Each mesh has the hash its "
+                "replacement is found under, also the plants a game draws several of in one draw. A mesh whose parts move "
+                "apart, by bones, blend shapes or a shader that bends it, is written as without this option.");
 
   GameCapturer(DxvkDevice* const pDevice, SceneManager& sceneManager, AssetExporter& exporter);
   ~GameCapturer();
@@ -151,6 +162,10 @@ public:
   void step(const Rc<DxvkContext> ctx, const HWND hwnd);
   void triggerNewCapture() {
     m_bTriggerCapture = true;
+  }
+  // The capture folder is checked once at startup.
+  bool isCaptureDirWritable() const {
+    return m_captureDirWritable;
   }
   
   // Instance Flags
@@ -219,7 +234,22 @@ private:
     XXH64_hash_t     matHash;
     MeshSync         meshSync;
     AtomicOriginCalc originCalc;
+    // The draw a mesh written in its own space is a part of, and which part. Null for a mesh written as it was drawn.
+    std::shared_ptr<const PlacedMeshes> pPlaced;
+    uint32_t         placedIndex = 0;
+
+    // What takes the drawn vertices to the mesh's own space. Unset for a mesh written as it was drawn.
+    std::optional<OwnSpace> ownSpace() const {
+      return pPlaced != nullptr ? std::optional<OwnSpace>(pPlaced->meshes[placedIndex].objectToWorld) : std::nullopt;
+    }
   };
+  // One of the meshes an instance's draw holds (rtx.capture.meshesInOwnSpace).
+  struct PlacedMesh {
+    const RtInstance* pInstance = nullptr;
+    uint32_t          index = 0;
+  };
+  // By mesh hash, the draw each mesh in its own space is written from.
+  using PlacedSources = std::unordered_map<XXH64_hash_t, PlacedMesh>;
 
   struct Instance {
     lss::Instance lssData;
@@ -240,9 +270,19 @@ private:
   void captureInstances(const Rc<DxvkContext> ctx);
   void newInstance(const Rc<DxvkContext> ctx, const RtInstance& rtInstance);
   // instanceKey: the capture's instance id (the RtInstance id, or one per host placement).
-  void newInstance(const Rc<DxvkContext> ctx, const RtInstance& rtInstance, const XXH64_hash_t instanceKey);
+  // pSource: the draw to write the instance's mesh from, in the mesh's own space. Null: the instance itself, as it was drawn.
+  void newInstance(const Rc<DxvkContext> ctx, const RtInstance& rtInstance, const XXH64_hash_t instanceKey,
+                   const PlacedMesh* pSource = nullptr);
   // A draw GPU-instanced by the host: one captured instance per placement (see maxHostInstancesPerDraw).
   void captureHostInstances(const Rc<DxvkContext> ctx, const RtInstance& rtInstance, const uint8_t instanceFlags);
+  // True when the scene holds the instance this frame.
+  static bool isCaptured(const RtInstance& rtInstance);
+  // The draws to write the meshes from that rtx.capture.meshesInOwnSpace writes in their own space. Empty without it.
+  PlacedSources findPlacedSources() const;
+  // Captures an instance for each mesh the draw holds, at the place the game draws the mesh.
+  void capturePlacedMeshes(const Rc<DxvkContext> ctx, const RtInstance& rtInstance, const PlacedSources& sources);
+  // Returns true, and logs it once, when the instance's mesh is written in its own space but its own place is not known.
+  bool lacksPlace(const RtInstance& rtInstance, const PlacedSources& sources);
   pxr::GfMatrix4d instanceXformCorrection() const;
   void captureMaterial(const Rc<DxvkContext> ctx, const RtInstance& rtInstance, const XXH64_hash_t runtimeMaterialHash, const LegacyMaterialData& materialData, const bool bEnableOpacity);
   void captureMesh(const Rc<DxvkContext> ctx,
@@ -346,6 +386,7 @@ private:
   // State
   bool m_bTriggerCapture = false;
   State m_state;
+  bool m_captureDirWritable = false;
 
   // Handles
   DxvkDevice* const m_pDevice;
@@ -375,6 +416,8 @@ private:
     HWND hwnd;
   };
   std::unique_ptr<Capture> m_pCap;
+  // Meshes logged by lacksPlace.
+  std::unordered_set<XXH64_hash_t> m_loggedUnplaced;
 };
 
 }

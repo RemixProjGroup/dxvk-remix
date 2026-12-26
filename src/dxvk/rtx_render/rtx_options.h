@@ -333,7 +333,7 @@ namespace dxvk {
     RTX_OPTION("rtx", fast_unordered_set, smoothNormalsTextures, {},
                   "Textures on draw calls whose geometry should have smooth normals generated on the GPU.\n"
                   "This is useful for older D3D9 games where the geometry may be missing smooth normals, especially when using the VertexShader Capture mechanism.\n"
-                  "When a draw call matches, area-weighted smooth normals will be computed from the triangle mesh and used for ray tracing.");
+                  "When a draw call matches, smooth normals will be computed from the triangle mesh and used for ray tracing.");
     
   public:
     RTX_OPTION("rtx", bool, showRaytracingOption, true, "Enables or disables the option to toggle ray tracing in the UI. When set to false the ray tracing checkbox will not appear in the Remix UI.");
@@ -476,6 +476,16 @@ namespace dxvk {
                  "Uses a view model's previous-position buffer only on frames where its geometry was updated. Fixes "
                  "wrong motion vectors on animated, skinned view models (first-person weapons and hands), which "
                  "otherwise compute motion from positions two updates old.");
+      RTX_OPTION("rtx.viewModel", bool, passSeeThroughLayers, false,
+                 "Lets camera rays pass the see-through layers of a view model without evaluating each as a full surface, "
+                 "for example the crosshair, dark edge and shadow in front of a scope's lens. Only layers that are empty at "
+                 "the hit point or that reflect nothing are passed, and what they emit and darken stays the same. It acts "
+                 "with ray query primary rays while particles are resolved once per pixel (a slim G-buffer level).");
+      RTX_OPTION("rtx.viewModel", float, minLightDistance, 0.0f,
+                 "A light closer to a view model than this, in the game's units, lights it only as strongly as from this distance. "
+                 "A lamp the player carries is so close to the held weapon that it would turn it white, while many games light the "
+                 "weapon and the ground alike. The height of the player's eyes is a good value. A lamp at the camera lights the dust and "
+                 "smoke around the player by the same limit. 0 turns the limit off.");
       RTX_OPTION("rtx.viewModel", float, maxZThreshold, 0.0f, "If a draw call's viewport has max depth less than or equal to this threshold, then assume that it's a view model.");
     } viewModel;
 
@@ -622,7 +632,8 @@ namespace dxvk {
       RTX_OPTION("rtx.underwater", bool, enable, false,
                  "Renders an underwater look on primary surfaces that are seen through water, or when the camera is "
                  "inside a medium: direct light dimmed by rtx.underwater.sunScale, procedural caustics, and murk that "
-                 "deepens below rtx.underwater.surfaceHeight. Costs nothing while off.");
+                 "deepens below rtx.underwater.surfaceHeight. The game value __water.fog switches it on too while the camera "
+                 "is under water. Costs nothing while off.");
       RTX_OPTION("rtx.underwater", float, surfaceHeight, 0.0f,
                  "The height of the water surface in world units, along the up axis. A host sets it when the water body "
                  "under the camera changes. The murk depth of a surface is this height minus the surface's height.");
@@ -656,6 +667,21 @@ namespace dxvk {
                  "was not flagged for, which means a slim shader variant would have left out code the frame needed. "
                  "Costs the savings of the slim variants while on. Run it once per game to check the slim variants are "
                  "safe.");
+    };
+
+    // Albedo mixed from several textures. The D3D9 frontend makes such materials, and the shader prewarm prepares for them.
+    struct ShaderLayers {
+      RTX_OPTION("rtx.worldSpaceCapture", bool, shaderLayers, false,
+                 "Shades opaque world-space captured surfaces whose pixel shader mixes several of the game's textures, such as "
+                 "terrain, lot ground, roads and distant lot pictures, with that mix: the paints, their shares and the detail "
+                 "texture are read from the shader and evaluated at every ray hit at the hit's own sharpness. Ground the mix is "
+                 "found for leaves the ground bake. Blended passes over such ground are mixed into it or shown as decals. "
+                 "Shaders without a recognised mix keep their material. See documentation/ShaderLayers.md.");
+      RTX_OPTION("rtx.worldSpaceCapture", bool, layersFromVertexWeights, false,
+                 "With rtx.worldSpaceCapture.shaderLayers, also shades ground whose vertices hold a weight for each of up to seven "
+                 "textures with those textures, instead of baking it into a texture of limited sharpness. The ground also shows the "
+                 "game's normal maps, and each texture can have a replacement material of its own. Turn it on for games whose "
+                 "terrain looks blurry near the camera.");
     };
 
     // Material census (rtx_fork_material_census.h) and core material record checks (rtx_fork_core_material.h).
@@ -1225,7 +1251,11 @@ namespace dxvk {
                     args.flags = RtxOptionFlags::InvalidatesDrawcallTranslation);
     RTX_OPTION_ARGS("rtx", bool, enableAlphaTest, true, "Enable rendering alpha tested geometry, used for cutout style opacity in some games.",
                     args.flags = RtxOptionFlags::InvalidatesDrawcallTranslation);
-    RTX_OPTION("rtx", bool, enableCulling, true, "Enable front/backface culling for opaque objects. Objects with alpha blend or alpha test are not culled.");
+    RTX_OPTION("rtx", bool, enableCulling, true, "Enable front/backface culling for opaque objects. Objects with alpha blend are not culled unless rtx.enableCullingOfBlendedObjects is on.");
+    RTX_OPTION("rtx", bool, enableCullingOfBlendedObjects, false,
+               "Hides the back faces of alpha blended objects from the camera when the game draws them one-sided, as triangle culling does for solid objects.\n"
+               "Turn it on when stains, posters or other see-through layers show from behind in places where the original game hides them.\n"
+               "Needs triangle culling. Objects that the game draws two-sided keep both sides.");
     RTX_OPTION("rtx", bool, enableCullingInSecondaryRays, false, "Enable front/backface culling for opaque objects. Objects with alpha blend or alpha test are not culled.  Only applies in secondary rays, defaults to off.  Generally helps with light bleeding from objects that aren't watertight.");
     RTX_OPTION("rtx", bool, enableEmissiveBlendModeTranslation, true, "Treat incoming semi/additive D3D blend modes as emissive.");
     RTX_OPTION("rtx", bool, enableEmissiveBlendEmissiveOverride, true, "Override typical material emissive information on draw calls with any emissive blending modes to emulate their original look more accurately.");
@@ -1244,6 +1274,20 @@ namespace dxvk {
     RTX_OPTION("rtx", float, wboitEnergyLossCompensation, 4.f, "Multiplier for the coverage term in the weighted blended OIT imlementation - allows for some configuration to recover energy loss from the technique.  This is non physical, be careful overtuning ");
     RTX_OPTION("rtx", float, wboitDepthWeightTuning, 2.f, "Allows for tuning the weighted blended OIT depth weight - which can be used to fine tune blending for various circumstances.  This control has a side effect, larger numbers here can adversely affect brightness of emissive blended materials.");
     RTX_OPTION("rtx", bool, wboitEnabled, true, "Enables the new rendering mode for handling alpha blended objects.  Changing this will trigger a shader recompile.  The new mode improves rendering accuracy, especially in cases where there are many layers of transparent things being rendered.");
+    RTX_OPTION("rtx", bool, wboitAdditiveBlending, false,
+      "Blends additive effects, such as fire, sparks, light shafts and rain streaks, by adding their light and leaving what "
+      "is behind them as it is. Without it such an effect also covers what is behind it by its brightness times its "
+      "opacity, so a faint effect in front of a bright background darkens it. Turn it on when rain, dust or glows look "
+      "dark against the sky. Effects that overlap add up, so dense fire can get brighter. Only applies while "
+      "rtx.wboitEnabled is on.");
+    RTX_OPTION_ARGS("rtx", float, wboitAdditiveBackgroundLevel, 0.0f,
+      "With rtx.wboitAdditiveBlending: how bright the picture behind an additive effect usually is on screen (gamma "
+      "encoded, 1 = white). A game adds such effects to its finished, gamma encoded picture, where a faint effect "
+      "brightens a bright sky far more than the same amount of light does. With a level above 0 the effect also "
+      "brightens what is behind it by the share the game would at that level, so rain, sparks and fire stay visible by "
+      "day, while a dark background stays dark. Lower levels make the effects stronger. 0.5 suits a scene with auto "
+      "exposure. Only the camera's own picture changes, not shadows or bounced light. 0 = off.",
+      args.minValue = 0.0f, args.maxValue = 1.0f);
     RTX_OPTION("rtx.unorderedResolve", bool, skipTransparentHits, false,
                "Makes particles and other alpha-blended effects cheaper to ray trace. Each place a ray crosses a particle first checks how see-through the particle is there, "
                "and skips the lighting and fog work for spots that add nothing to the image, such as the empty corners and soft edges of smoke sprites.\n"
@@ -1653,12 +1697,17 @@ namespace dxvk {
     RTX_OPTION("rtx", uint32_t, accelIncrementalSelfCheckFrames, 0,
                "Diagnostic for the incremental acceleration-structure options (rtx.incrementalBucketBookkeeping, "
                "rtx.parallelDynamicBlasPass, rtx.ommHoldBoundMicromaps and others): every this many frames, rebuilds "
-               "their state from scratch and compares it with the incremental state. Mismatches are logged as "
-               "[AccelIncCheck], [DynamicEmitCheck] or [OmmBindingCheck]. 0 = off.");
+               "their state from scratch and compares it with the incremental state, including the surface, material and "
+               "point instancer tables on the GPU. This keeps a second copy of those tables, so it is slow with many "
+               "instances. Mismatches are logged as [AccelIncCheck], [DynamicEmitCheck], [OmmBindingCheck], "
+               "[SurfaceUploadCheck], [SurfaceMaterialCheck], [PointInstancerCheck] or [PointInstancerUploadCheck]. 0 = off.");
     RTX_OPTION("rtx", uint32_t, accelDirtyLogTopN, 0,
                "Diagnostic, with rtx.accelMemoryLogIntervalFrames: adds an [AccelDirty] log line naming the meshes that "
-               "dirtied the most merged buckets, with the reasons, and an [AccelSpatial] line with the merged buckets' "
-               "extent and overlap. Costs CPU time while on. 0 = off, otherwise the number of meshes to list.");
+               "dirtied the most merged buckets, with the reasons, an [AccelBuilt] line naming the color textures of the "
+               "geometry whose own BLASes were fully built most often, and an [AccelSpatial] line with the merged buckets' "
+               "extent and overlap. With rtx.profile.detailedLogging: adds an [OmmMissing] line naming the color textures with "
+               "the most triangles that are traced without an opacity micromap. Costs CPU time while on. 0 = off, otherwise "
+               "the number of meshes to list.");
     RTX_OPTION("rtx", uint32_t, ownBlasForChronicallyDirtyFrames, 3,
                "Gives geometry its own BLAS when its instance changes on this many consecutive frames, such as a view "
                "model or small skinned geometry, so it stops rebuilding the merged bucket it shares every frame. It "
@@ -1671,8 +1720,8 @@ namespace dxvk {
                "Reduces CPU cost: only BLASes that are built or refit this frame register their input buffers for "
                "lifetime tracking, instead of every BLAS every frame. Needs rtx.batchBlasInputBarriers.");
     RTX_OPTION("rtx", bool, parallelSurfaceUpload, true,
-               "Reduces CPU cost: builds and compares the per-frame surface table on worker threads in one pass, and "
-               "uploads only what changed. The uploaded data is the same.");
+               "Reduces CPU cost: builds and compares the per-frame surface table on worker threads. The uploaded data "
+               "is the same.");
     RTX_OPTION("rtx", bool, incrementalSurfaceMaterialUpload, true,
                "Reduces CPU cost and upload bandwidth: keeps the per-surface material table across frames, fills it on "
                "worker threads and uploads only the parts that changed, as rtx.incrementalSurfaceUpload does for "
@@ -1749,8 +1798,8 @@ namespace dxvk {
                "How many frames a BLAS must go without a build or refit before rtx.compactStableBlas compacts it.");
     RTX_OPTION("rtx", bool, incrementalSurfaceUpload, true,
                "Uploads only the parts of the per-surface GPU buffer (256 bytes per surface) that changed since the "
-               "last upload, instead of the whole buffer every frame. Falls back to a full upload when the buffer is "
-               "reallocated or GPU point-instancer culling writes it. The data on the GPU is the same.");
+               "last upload, instead of the whole buffer every frame. A new buffer is always uploaded in full. The data "
+               "on the GPU is the same.");
 
     // Store the computed value separately from the user preference.  This enables changing it immediately when needed,
     // and lets us store the final value to be used by the game.
@@ -1780,6 +1829,17 @@ namespace dxvk {
                "Enables or disables enhanced material replacements.\n"
                "Requires replacement assets in general to be enabled to have any effect.",
                args.flags = RtxOptionFlags::UserSetting);
+    RTX_OPTION("rtx", bool, replacementMeshVertexColor, false,
+               "Multiplies the albedo of a replacement mesh that has a material of its own by the mesh's vertex colors, such as the "
+               "tints of single leaves. When off, the vertex colors only count where the game's own draw used vertex colors, and "
+               "then often without their brightness (see rtx.vertexColorIsBakedLighting).\n"
+               "Objects that are already in the scene change once they are drawn anew.");
+    RTX_OPTION_ARGS("rtx", float, replacementFoliageColorVariation, 0.f,
+               "How much the color of replacement plants differs from place to place, from 0 (not at all) to 1. It applies to "
+               "replacement meshes whose material lets light through as a thin leaf does, moves them between yellow green and blue "
+               "green, and darkens some.\n"
+               "Objects that are already in the scene change once they are drawn anew.",
+               args.minValue = 0.f, args.maxValue = 1.f);
     RTX_OPTION("rtx", bool, enableReplacementInstancerMeshRendering, true,
                "Enables or disables rendering GeomPointInstancer meshes using an optimized path.\n"
                "Requires reloading replacement assets.");
@@ -1968,6 +2028,8 @@ namespace dxvk {
 
     RTX_OPTION("rtx", float, skyBrightness, 1.f, "");
     RTX_OPTION("rtx", bool, skyForceHDR, false, "By default sky will be rasterized in the color format used by the game. Set the checkbox to force sky to be rasterized in HDR intermediate format. This may be important when sky textures replaced with HDR textures.");
+    RTX_OPTION("rtx", bool, skyGammaEncoded, false, "Reads the game's original sky as gamma encoded color when the game draws it into a floating-point target.\n"
+               "Enable it for a game that shades in gamma space, as most games of the Direct3D 9 era do, when its original sky looks washed out. An 8-bit target is always read this way.");
     RTX_OPTION("rtx", uint32_t, skyProbeSide, 1024, "Resolution of the skybox for indirect illumination (rough reflections, global illumination etc).");
     RTX_OPTION_FLAG("rtx", uint32_t, skyUiDrawcallCount, 0, RtxOptionFlags::NoSave, "");
     RTX_OPTION("rtx", uint32_t, skyDrawcallIdThreshold, 0, "It's common in games to render the skybox first, and so, this value provides a simple mechanism to identify those early draw calls that are untextured (textured draw calls can still use the Sky Textures functionality.");
@@ -2054,6 +2116,10 @@ namespace dxvk {
       RTX_OPTION_FLAG_ENV("rtx.automation", bool, enableTestTrace, false, RtxOptionFlags::NoSave, "RTX_TEST_TRACE",
                           "Enables opt-in frame trace artifacts for automation-driven image tests.\n"
                           "When enabled, Remix records a bounded frame window around the configured screenshot frame, writes frame_trace.jsonl, and appends dxvk_trace_* summary fields to metrics.txt.");
+      RTX_OPTION_FLAG_ENV("rtx.automation", bool, writeShaderStatus, false, RtxOptionFlags::NoSave, "RTX_AUTOMATION_WRITE_SHADER_STATUS",
+                          "Keeps the file shader-status.txt in the log folder while the game runs. It says \"compiling\" with the number of pipelines left, or \"ready\".\n"
+                          "A test script waits for \"ready\" before it takes a picture or measures speed, because until then parts of the image can be missing and frames can be slow.\n"
+                          "Covers the shaders compiled at startup, in the background, after a settings change and on first use. Takes effect after a restart.");
     };
 
   public:
@@ -2149,9 +2215,14 @@ namespace dxvk {
     // When FSR was picked here and then cannot start, replaces it with XeSS, then TAA-U. An FSR the user picked stays.
     static void replaceUnsupportedUpscaler(DxvkDevice* device);
 
-    // Replaces DLSS (or DLSS-RR) after it failed at runtime, with FSR, then XeSS, then TAA-U, as for an unsupported DLSS.
-    // failedName names the upscaler in the log line.
-    static void replaceFailedDlss(DxvkDevice* device, const char* failedName);
+    // Replaces an upscaler that failed at runtime.
+    // DLSS (or DLSS-RR) is replaced with FSR, then XeSS, then TAA-U, as for an unsupported DLSS. XeSS is replaced with TAA-U.
+    // The replacement runs from the next frame, and the menu and the log say why.
+    // failed must be DLSS or XeSS.
+    // failedName must be a string literal. It is the name the user reads.
+    // hadStarted is false when the feature could not start, and true when it stopped working later.
+    // outOfVideoMemory is true when the upscaler's library itself reported that as the cause.
+    static void replaceFailedUpscaler(DxvkDevice* device, UpscalerType failed, const char* failedName, bool hadStarted, bool outOfVideoMemory);
 
     // The layer that runtime fallbacks write to: the Quality layer, which no menu saves. It outranks the user's
     // settings, and an edit in the user menu clears it there, so the user can select the failed feature again.

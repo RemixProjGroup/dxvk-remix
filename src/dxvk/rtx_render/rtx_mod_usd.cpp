@@ -46,6 +46,7 @@
 #include "../../lssusd/usd_include_begin.h"
 #include <pxr/base/gf/matrix4f.h>
 #include <pxr/base/gf/rotation.h>
+#include <pxr/base/gf/vec3f.h>
 #include <pxr/base/tf/notice.h>
 #include <pxr/base/tf/weakBase.h>
 #include <pxr/base/tf/weakPtr.h>
@@ -1397,6 +1398,16 @@ bool explicitlyNoReferences(const pxr::UsdPrim& prim) {
   return false;
 }
 
+// Returns the mean vertex color a mesh replacement says it was made for (documentation/MeshReplacementTints.md).
+uint32_t processMadeForVertexColor(const pxr::UsdPrim& prim) {
+  static const pxr::TfToken kMadeForVertexColorToken("remix_made_for_vertex_color");
+  pxr::GfVec3f color;
+  if (!prim.HasAttribute(kMadeForVertexColorToken) || !prim.GetAttribute(kMadeForVertexColorToken).Get(&color)) {
+    return vertex_color_tint::kUnknown;
+  }
+  return vertex_color_tint::pack({ color[0], color[1], color[2] });
+}
+
 bool UsdMod::Impl::processReplacement(Args& args) {
   ScopedCpuProfileZone();
   
@@ -1415,6 +1426,11 @@ bool UsdMod::Impl::processReplacement(Args& args) {
     args.meshes[0].particleSystem = particleSystem;
   }
   processReplacementRecursive(args, args.rootPrim, true);
+
+  const uint32_t madeForVertexColor = processMadeForVertexColor(args.rootPrim);
+  for (AssetReplacement& replacement : args.meshes) {
+    replacement.madeForVertexColor = madeForVertexColor;
+  }
 
   // construct a map of the usdpathHash to the index within the replacements vector.
   // This is used to let graphs reference the runtime instances that are created from specific prims.

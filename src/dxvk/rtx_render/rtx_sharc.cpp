@@ -253,6 +253,16 @@ namespace dxvk {
     const uint32_t frame = m_device->getCurrentFrameId();
 
     const float scale = std::clamp(finiteOr(gridScale(), 50.0f), 1.0f, 1000.0f);
+    if (scale != m_loggedGridScale) {
+      // A cell at a distance d from the camera is 2 to the whole part of log2(d), divided by the grid scale, and the
+      // level is at least 1 (HashGridGetLevel and HashGridGetVoxelSize in the SDK): the same share of the distance in
+      // any unit.
+      m_loggedGridScale = scale;
+      const float unitsPerMeter = RtxOptions::getMeterToWorldUnitScale();
+      Logger::report(str::format("[Sharc] cells are 1/", scale, " to 2/", scale, " of their distance from the camera, at least ",
+                                 2.f / scale, " world units (", 2.f / scale / unitsPerMeter, " m at sceneScale ",
+                                 RtxOptions::sceneScale(), ") within 4 world units"));
+    }
     const float roughnessClamp = std::clamp(finiteOr(updateRoughnessClamp(), 0.0f), 0.0f, 1.0f);
     const float emissiveLimit = std::max(finiteOr(maxEmissiveLuminance(), 0.0f), 0.0f);
     const uint32_t sampleFloor = uint32_t(std::clamp(minSampleCount(), 0, 32));
@@ -332,9 +342,6 @@ namespace dxvk {
     } else {
       m_args.updateInterval = 1u;
     }
-    // A pixel sparse rendering did not shade holds an older frame's continuation,
-    // so the update tiles of performance mode pick a shaded pixel instead.
-    m_args.updatePicksActivePixel = PtPerformance::active();
 
     m_compatibilityFlags = compatibilityFlags;
     m_lastFrame = frame;

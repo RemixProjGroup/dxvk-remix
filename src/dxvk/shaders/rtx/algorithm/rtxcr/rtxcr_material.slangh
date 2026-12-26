@@ -208,7 +208,8 @@ SssDiffusionProfileResult evalSssDiffusionProfile(
       rtxdiLightSampleValid = sampleLightRTXDI(
         samplePixelCoordinate,
         sssTracingResult.sssMinimalSurfaceInteraction,
-        sssLightSample, inverseSelectionPdf, sampledTransportPortalIndex, lightIdx);
+        sssLightSample, inverseSelectionPdf, sampledTransportPortalIndex, lightIdx,
+        geometryFlags.isViewModel ? CUSTOM_INDEX_IS_VIEW_MODEL : 0);
     }
     else
     {
@@ -216,7 +217,8 @@ SssDiffusionProfileResult evalSssDiffusionProfile(
       risLightSampleValid = sampleLightRIS(
         randomState,
         sssTracingResult.sssMinimalSurfaceInteraction, opaqueSurfaceMaterialInteraction, minimalRayInteraction.viewDirection,
-        sssLightSample, inverseSelectionPdf, lightIdx);
+        sssLightSample, inverseSelectionPdf, lightIdx,
+        geometryFlags.isViewModel ? CUSTOM_INDEX_IS_VIEW_MODEL : 0);
     }
 
     if ((!rtxdiLightSampleValid && !risLightSampleValid) || all(sssLightSample.radiance == 0.0f))
@@ -361,7 +363,8 @@ float3 evalSingleScatteringTransmission(
         randomState,
         transmissionTracingResult.sssMinimalSurfaceInteraction, opaqueSurfaceMaterialInteraction,
         minimalRayInteraction.viewDirection,
-        transmissionLightSample, inverseSelectionPdf, lightIdx);
+        transmissionLightSample, inverseSelectionPdf, lightIdx,
+        geometryFlags.isViewModel ? CUSTOM_INDEX_IS_VIEW_MODEL : 0);
 
       if (!risLightSampleValid)
       {
@@ -458,7 +461,8 @@ float3 evalSingleScatteringTransmission(
         randomState,
         singleScatteringTracingResult.sssMinimalSurfaceInteraction, opaqueSurfaceMaterialInteraction,
         minimalRayInteraction.viewDirection,
-        singleScatteringLightSample, singleScatteringInverseSelectionPdf, singleScatteringLightIdx);
+        singleScatteringLightSample, singleScatteringInverseSelectionPdf, singleScatteringLightIdx,
+        geometryFlags.isViewModel ? CUSTOM_INDEX_IS_VIEW_MODEL : 0);
 
       if (!risLightSampleValid)
       {

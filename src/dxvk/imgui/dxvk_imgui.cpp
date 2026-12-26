@@ -103,6 +103,7 @@
 #include "rtx_render/rtx_session_log.h"
 #include "rtx_render/rtx_numos_ui.h"
 #include "rtx_render/rtx_sky_ui.h"
+#include "../rtx_render/rtx_depth_check.h"
 #include "../rtx_render/rtx_sharc.h"
 #include "../rtx_render/rtx_pt_performance.h"
 #include "../dxvk_instance.h"
@@ -2049,10 +2050,16 @@ namespace dxvk {
       RemixGui::Checkbox("Detailed Performance Logging", &RtxPerfLog::detailedLoggingObject());
       RemixGui::Checkbox("Write All Repeated Log Lines", &RtxSessionLog::writeAllRepeatsObject());
       RemixGui::SetTooltipToLastRow("Off: a kind of repeated diagnostic line is written for its first 10 lines, then at most once every 5 minutes with a count of the lines held back. On while Detailed Performance Logging is on.");
+      RemixGui::DragInt("Log Size Limit (MB, 0 = no limit)", &RtxSessionLog::maxSizeMBObject(), 1.f, 0, 100000);
+      RemixGui::Checkbox("Check Path Traced Depth Against the Game's", &DepthCheck::enableObject());
+      RemixGui::InputText("Name the Surface at These Pixels (x,y;x,y)", &InstanceManager::pickPixelsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+      RemixGui::DragFloat("Seconds Between Pixel Picks", &InstanceManager::pickIntervalSecondsObject(), 0.1f, 0.1f, 600.f);
+      RemixGui::SetTooltipToLastWidgetOnHover("At this size the log keeps only errors and status lines for the rest of the session. 0 writes everything.");
       RemixGui::DragInt("Log Interval (frames)", &RtxPerfLog::detailedLogIntervalFramesObject(), 1.f, 10, 100000);
       RemixGui::DragInt("GPU Timestamp Sample Every N Frames", &RtxPerfLog::detailedGpuSamplePeriodObject(), 1.f, 1, 120);
       RemixGui::Checkbox("Serialize GPU Stage Timestamps (exact attribution)", &RtxPerfLog::serializeGpuStageTimestampsObject());
       RemixGui::Checkbox("Split GBuffer Stage (sub-pass timings)", &RtxPerfLog::splitGBufferStagesObject());
+      RemixGui::Checkbox("Split Sky Stages (pass group timings)", &RtxPerfLog::splitSkyStagesObject());
       RemixGui::DragFloat("Spike Threshold (ms)", &RtxPerfLog::spikeThresholdMsObject(), 1.f, 1.f, 10000.f, "%.0f");
       RemixGui::DragFloat("Spike x Rolling Median (0 = off)", &RtxPerfLog::spikeMedianMultiplierObject(), 0.1f, 0.f, 20.f, "%.1f");
       RemixGui::DragInt("Max Spike Lines per Interval", &RtxPerfLog::spikeMaxPerIntervalObject(), 1.f, 0, 1000);
@@ -2077,6 +2084,9 @@ namespace dxvk {
       RemixGui::DragInt("Gap Fill: Early Submit Point (0 off, 1 TLAS, 2 +atmosphere, 3 +volumetrics, 4 +G-buffer)##pacing", &RtxPerfLog::presentWaitPreGateFlushObject(), 0.05f, 0, 4);
       RemixGui::DragInt("Pre-Gate Guard: Max BLAS Builds per Frame (0 = no limit)##pacing", &RtxPerfLog::presentWaitPreGateMaxBlasBuildsObject(), 0.2f, 0, 10000);
       RemixGui::DragInt("Pre-Gate Guard: Max OMM Micro-Triangles per Frame (thousands, 0 = no limit)##pacing", &RtxPerfLog::presentWaitPreGateMaxOmmKTrisObject(), 1.f, 0, 1000000);
+      RemixGui::Checkbox("Send the Game's Draws to the GPU in One Piece##pacing", &RtxPerfLog::holdGameSubmitsObject());
+      RemixGui::DragInt("Command Lists Queued Ahead of the GPU (0 = 18)##pacing", &RtxPerfLog::maxQueuedCommandListsObject(), 0.2f, 0, 256);
+      RemixGui::SetTooltipToLastWidgetOnHover("How many command lists the processor may queue before it waits for the GPU. Raise it to 32 to 64 when a frame is split into many lists and the frame rate judders.");
       RemixGui::DragInt("Queue Global Priority (0 = unset, 1 LOW, 2 MEDIUM, 3 HIGH, 4 REALTIME) (restart required)##pacing", &RtxPerfLog::queueGlobalPriorityObject(), 0.05f, 0, 4);
       RemixGui::Checkbox("Disable NVIDIA Present Layer (restart required)##pacing", &RtxPerfLog::disableNvPresentLayerObject());
       RemixGui::Checkbox("Per-Present Trace CSV (remix-present-trace.csv; pair with PresentMon --qpc_time_ms)##pacing", &RtxPerfLog::traceCsvObject());
@@ -3404,6 +3414,8 @@ namespace dxvk {
 
       RemixGui::Checkbox("Enable Enhanced Materials", &RtxOptions::enableReplacementMaterialsObject());
       RemixGui::Checkbox("Enable Enhanced Meshes", &RtxOptions::enableReplacementMeshesObject());
+      RemixGui::Checkbox("Vertex Colors of Enhanced Meshes", &RtxOptions::replacementMeshVertexColorObject());
+      RemixGui::SliderFloat("Color Variation of Enhanced Plants", &RtxOptions::replacementFoliageColorVariationObject(), 0.0f, 1.0f);
       RemixGui::Checkbox("Enable Enhanced Lights", &RtxOptions::enableReplacementLightsObject());
       RemixGui::DragInt("Max Lights per Instanced Draw (0 = all)", &RtxOptions::maxReplacementLightsPerInstancedDrawObject(), 4.f, 0, 65536);
 
@@ -3675,6 +3687,37 @@ namespace dxvk {
 
       frontend_ui::drawPanels(frontend_ui::Group::TuningSections);
 
+      if (RemixGui::CollapsingHeader("Material Probe", collapsingHeaderClosedFlags)) {
+        ImGui::Indent();
+        RemixGui::Checkbox("Find Colour Textures by Measuring Shader Draws", &MaterialProbe::enableObject());
+        RemixGui::Checkbox("Guess the Colour Texture Until a Draw Is Measured", &MaterialProbe::guessPaintObject());
+        RemixGui::Checkbox("Guess It for Ground That Blends Several Textures Too", &MaterialProbe::guessGroundPaintObject());
+        RemixGui::Checkbox("Bake Measured Ground Without Its Lighting", &MaterialProbe::bakeGroundObject());
+        RemixGui::DragFloat("Smallest Ground Surface (world units squared)", &MaterialProbe::groundMinFootprintObject(), 0.1f, 0.f, 10000.f);
+        RemixGui::DragFloat("Height of the Vertical Strips at the Edges of Ground Tiles (meters, 0 = not left out)", &MaterialProbe::groundSkirtHeightObject(), 0.01f, 0.f, 10.f);
+        RemixGui::DragFloat("Gap Above Other Ground That Keeps a Surface's Own Material (meters)", &MaterialProbe::groundStackGapObject(), 0.01f, 0.f, 100.f);
+        RemixGui::Checkbox("Measure That Gap Between Triangles Instead of Boxes", &MaterialProbe::groundStackByTrianglesObject());
+        RemixGui::Checkbox("Bake Ground Only Where an Opaque Pass Drew It", &MaterialProbe::groundNeedsOpaqueBaseObject());
+        RemixGui::DragInt("Frames a Ground Decision Must Hold Before It Shows (0 = at once)", &MaterialProbe::groundFlipDelayFramesObject(), 1.f, 0, 600);
+        RemixGui::Checkbox("Keep Baked Ground Baked While Its Answer or the Camera Is Missing", &MaterialProbe::groundKeepsRouteObject());
+        RemixGui::Checkbox("Also Bake Ground Whose Shader Paints One Texture Over Another", &MaterialProbe::groundFromShaderLayersObject());
+        RemixGui::Checkbox("Bake Such Ground at Once, Before It Is Measured", &MaterialProbe::groundBeforeAnswerObject());
+        RemixGui::Checkbox("Bake Ground Painted by a Weight Map as Layers", &MaterialProbe::groundWeightedPaintsObject());
+        RemixGui::Checkbox("Bake Ground Painted by Vertex Weights as Layers", &MaterialProbe::groundVertexWeightsObject());
+        RemixGui::Checkbox("Bake All Pieces of a Ground Tile, Also Steep Ones and Ones With One Texture", &MaterialProbe::groundWholeMeshObject());
+        RemixGui::Checkbox("Make Named Emission Maps Glow by Their Measured Strength", &MaterialProbe::measureEmissionObject());
+        RemixGui::Checkbox("Also Measure Small and Distant Lit Things", &MaterialProbe::measureSmallEmissionObject());
+        RemixGui::Checkbox("Light Up Only the Parts the Emission Map Marks", &MaterialProbe::emissionPatternObject());
+        RemixGui::Combo("Baked Ground Shows (for debugging)", &MaterialProbe::groundDebugOutputObject(),
+                        "Surface Colour\0Plain Pass\0Colour Textures White\0Colour Textures Black\0White Minus Black\0Which Surface Wrote Last\0");
+        RemixGui::Checkbox("Log How Draws Were Decided", &MaterialProbe::logCensusObject());
+        RemixGui::Checkbox("Log Ground Tiles Outside the Bake", &MaterialProbe::logGroundOutsideObject());
+        if (MaterialProbe::enable()) {
+          ImGui::TextWrapped("%s", m_device->getCommon()->metaMaterialProbe().summary().c_str());
+        }
+        ImGui::Unindent();
+      }
+
       if (RemixGui::CollapsingHeader("View Model", collapsingHeaderClosedFlags)) {
         ImGui::Indent();
         RemixGui::Checkbox("Enable View Model", &RtxOptions::ViewModel::enableObject());
@@ -3683,6 +3726,8 @@ namespace dxvk {
         RemixGui::Checkbox("Perspective Correction", &RtxOptions::ViewModel::perspectiveCorrectionObject());
         RemixGui::DragFloat("Scale", &RtxOptions::ViewModel::scaleObject(), 0.01f, 0.01f, 2.0f);
         RemixGui::Checkbox("Gate Stale Previous Positions", &RtxOptions::ViewModel::gatePreviousPositionsObject());
+        RemixGui::Checkbox("Pass See-Through Layers Quickly", &RtxOptions::ViewModel::passSeeThroughLayersObject());
+        RemixGui::DragFloat("Minimum Light Distance", &RtxOptions::ViewModel::minLightDistanceObject(), 1.0f, 0.0f, 10000.0f);
         ImGui::Unindent();
       }
 
@@ -4844,6 +4889,8 @@ namespace dxvk {
 
       RtxOptions::replaceUnsupportedUpscaler(ctx->getDevice().ptr());
 
+      fork_hooks::showUpscalerFailure(ctx);
+
       if (RtxOptions::isRayReconstructionEnabled()) {
         dlssProfileCombo.getKey(&RtxOptions::qualityDLSSObject());
         rayReconstruction.showRayReconstructionImguiSettings(false);
@@ -5234,6 +5281,7 @@ namespace dxvk {
             ImGui::Indent();
             ImGui::PushID("SHARC");
             common->metaSharc().showImguiSettings();
+            common->metaPathtracerIntegrateIndirect().showSplitQueryImguiSettings();
             ImGui::PopID();
             ImGui::Unindent();
           }
@@ -5331,6 +5379,10 @@ namespace dxvk {
         ImGui::BeginDisabled(!RtxOptions::wboitEnabled());
         RemixGui::SliderFloat("Energy Compensation", &RtxOptions::wboitEnergyLossCompensationObject(), 1.f, 10.f);
         RemixGui::SliderFloat("Depth Weight Tuning", &RtxOptions::wboitDepthWeightTuningObject(), 0.01f, 10.f);
+        RemixGui::Checkbox("Additive Blending", &RtxOptions::wboitAdditiveBlendingObject());
+        ImGui::BeginDisabled(!RtxOptions::wboitAdditiveBlending());
+        RemixGui::SliderFloat("Additive Background Level", &RtxOptions::wboitAdditiveBackgroundLevelObject(), 0.f, 1.f);
+        ImGui::EndDisabled();
         ImGui::EndDisabled();
       }
       common->metaComposite().showStochasticAlphaBlendImguiSettings();
@@ -5440,6 +5492,7 @@ namespace dxvk {
       ImGui::Indent();
 
       RemixGui::Checkbox("Enable Triangle Culling (Globally)", &RtxOptions::enableCullingObject());
+      RemixGui::Checkbox("Enable Triangle Culling (Alpha Blended Objects)", &RtxOptions::enableCullingOfBlendedObjectsObject());
       RemixGui::Checkbox("Enable Triangle Culling (Override Secondary Rays)", &RtxOptions::enableCullingInSecondaryRaysObject());
       RemixGui::Separator();
       RemixGui::DragInt("Min Prims in Dynamic BLAS", &RtxOptions::minPrimsInDynamicBLASObject(), 1.f, 100, 0);
@@ -5451,6 +5504,7 @@ namespace dxvk {
         ImGui::Indent();
         RemixGui::DragInt("Share Small BLAS at N Instances (0 = off)", &RtxOptions::minInstancesToShareSmallBlasObject(), 1.f, 0, 4096);
         RemixGui::DragInt("BLAS Build Scratch Budget (MB, 0 = unlimited)", &RtxOptions::maxBlasBuildScratchMBObject(), 1.f, 0, 16384);
+        RemixGui::Checkbox("Log Every Particle in the Ray Tracing Scene Each Frame", &AccelManager::logParticlesObject());
         RemixGui::DragInt("Min Frames Between OMM Rebinds (0 = next frame)", &RtxOptions::ommRebindIntervalFramesObject(), 1.f, 0, 600);
         RemixGui::DragInt("Own BLAS for Moved Geometry, Frames (0 = off)", &RtxOptions::ownBlasForMovedInstancesFramesObject(), 1.f, 0, 100000);
         RemixGui::DragInt("Own BLAS for Hidden/Shown Geometry, Frames (0 = off)", &RtxOptions::ownBlasForToggledInstancesFramesObject(), 1.f, 0, 100000);
@@ -5522,6 +5576,7 @@ namespace dxvk {
       } else {
         RemixGui::Checkbox("Grazing Reflection Follows Material F0", &OpaqueMaterialOptions::grazingFollowsBaseReflectivityObject());
       }
+      RemixGui::SliderFloat("Dark Paint Turns Matte Below Base Color", &OpaqueMaterialOptions::fullReflectivityAlbedoObject(), 0.0f, 0.2f, "%.3f");
       RemixGui::Checkbox("Material Dielectric Specular", &RtxOptions::HostImport::enableMaterialDielectricSpecularObject());
       RemixGui::Checkbox("Material Dielectric Specular: Highlights Only Where Declared", &RtxOptions::HostImport::enableDielectricSpecularDirectOnlyObject());
       RemixGui::Checkbox("Specular Occlusion", &SpecularOcclusionOptions::enableObject());

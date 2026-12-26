@@ -26,6 +26,7 @@
 
 #include "rtx_resources.h"
 #include "rtx_option.h"
+#include "rtx_split_sharc_query_choice.h"
 #include "rtx/pass/raytrace_args.h"
 #include "rtx/pass/pt_performance_counters.h"
 
@@ -65,10 +66,9 @@ namespace dxvk {
                "forces the full shaders. The image is the same.");
     RTX_OPTION("rtx.integrateIndirect", bool, sharcUpdateSerWithPom, false,
                "Uses the TraceRay and SER SHARC update on frames with displacement while "
-               "rtx.displacement.enableIndirectHit is off. Update hits on displaced surfaces then skip the displacement "
-               "march, as SHARC query hits already do, and the launch from the primary surface keeps its displacement "
-               "attenuation. Saves GPU time in IndirectSharcUpdate. Cached radiance on displaced surfaces can differ "
-               "slightly. Needs SER, the deferred flush and the full update shaders, so "
+               "rtx.displacement.enableIndirectHit is off. The launch from the primary surface keeps its displacement "
+               "attenuation, and hits on displaced surfaces take no displacement march, as in the inline update. "
+               "Saves GPU time in IndirectSharcUpdate. Needs SER, the deferred flush and the full update shaders, so "
                "rtx.integrateIndirect.slimKeepPom keeps the inline update.");
 
     RTX_OPTION("rtx.integrateIndirect", bool, rayQueryComputeKernel, false,
@@ -79,6 +79,14 @@ namespace dxvk {
                "same code does not, and SHARC runs through its ray tracing pipelines. Other GPUs always run the compute "
                "kernels in Ray Query mode, and run SHARC as compute kernels in every indirect mode, which keeps SHARC "
                "off ray tracing pipelines on them.");
+
+    // No graphics preset sets this, because the image is the same either way.
+    RTX_OPTION("rtx.integrateIndirect", bool, splitSharcQuery, false,
+               "Runs the SHARC query in two passes where it runs as a compute shader, as on GPUs other than NVIDIA. A small "
+               "first pass finishes the pixels whose indirect ray ends in the sky or at a surface the cache answers for, and "
+               "the full shader then runs for the other pixels only. The image is the same. It can save GPU time where many "
+               "indirect rays end early, and it costs time where few do, because the full shader starts those pixels over. "
+               "Uses 4 bytes of video memory per rendered pixel.");
     explicit DxvkPathtracerIntegrateIndirect(DxvkDevice* device);
     ~DxvkPathtracerIntegrateIndirect() = default;
 
@@ -108,6 +116,11 @@ namespace dxvk {
     PtPerformanceCounters takePtPerformanceCounters();
     // The counters of recent frames, each read back frame weighted 0.9 times the next, for the performance mode settings.
     const std::array<double, PT_PERFORMANCE_COUNTER_SLOTS>& getRecentPtPerformanceCounters() const { return m_ptPerformanceCounterRecent; }
+
+    // The share of the pixels that the split SHARC query left to the full query shader a few frames ago, or a negative value
+    // when the query is not split.
+    float getSplitQueryListedShare() const;
+    void showSplitQueryImguiSettings();
 
   private:
     struct AssemblyResources;
@@ -140,6 +153,7 @@ namespace dxvk {
     static Rc<DxvkShader> getSharcUpdateComputeShader(const bool depth4, const bool wboitEnabled, const bool deferredFlush,
                                                       const SlimLevel slimLevel = SlimLevel::Full);
     static Rc<DxvkShader> getSharcQueryComputeShader(const bool wboitEnabled, const SlimLevel slimLevel = SlimLevel::Full);
+    static Rc<DxvkShader> getSharcCachePassShader();
     void prewarmSharcShaders(DxvkPipelineManager& pipelineManager) const;
     // compute: the SHARC update and query run as compute shaders (sharcUsesCompute), which have Full and
     // LeanLightSampler only.
@@ -161,6 +175,16 @@ namespace dxvk {
     static SlimLevel selectAssemblySlimLevel(RtxContext* ctx, const RaytraceArgs& args);
     static Rc<DxvkShader> getAssemblyShader(const bool nrcEnabled, const bool restirGiEnabled, const SlimLevel slimLevel);
     void dispatchSharc(RtxContext* ctx, const Resources::RaytracingOutput& rtOutput, const VkExtent3D& rayDims, const bool serEnabled, const bool ommEnabled, const bool includePortals, const bool pomEnabled, const bool wboitEnabled);
+    // Runs the SHARC query as a compute shader over every pixel, in one dispatch or split (splitSharcQuery).
+    void dispatchSharcQueryCompute(RtxContext* ctx, const Resources::RaytracingOutput& rtOutput, const VkExtent3D& rayDims, const Rc<DxvkShader>& queryShader);
+    // Decides whether this frame splits the query, and creates the pixel list if it does.
+    SplitSharcQueryChoice::Result prepareSplitQuery(RtxContext* ctx, const Resources::RaytracingOutput& rtOutput, const VkExtent3D& rayDims);
+    // Sizes the pixel list and marks it used this frame. Returns false if it could not be allocated.
+    bool prepareSplitList(const uint32_t pixelCount, const uint32_t frameId);
+    // Frees the pixel list once no frame has used it for a while.
+    void releaseIdleSplitList(const uint32_t frameId);
+    // Copies this frame's number of listed pixels to host memory and reads that of an earlier frame.
+    void readBackSplitListCount(RtxContext* ctx, const uint32_t pixelCount);
     void logIntegrateIndirectMode();
 
     // Which slim level each indirect pass bound, logged as [IntegrateIndirect] when it changes.
@@ -179,6 +203,20 @@ namespace dxvk {
     std::array<int32_t, (uint32_t) SlimPass::Count> m_frameSlimLevels = { -1, -1, -1 };
     std::array<int32_t, (uint32_t) SlimPass::Count> m_loggedSlimLevels = { -1, -1, -1 };
     uint32_t m_lastSlimLogFrame = UINT32_MAX;
+
+    // How this frame ran the SHARC compute query, on the [IntegrateIndirect] line. Off while no compute query ran.
+    SplitSharcQueryChoice::Result m_splitQueryResult = SplitSharcQueryChoice::Result::Off;
+    SplitSharcQueryChoice::Result m_loggedSplitQueryResult = SplitSharcQueryChoice::Result::Off;
+    Rc<DxvkBuffer> m_splitList;
+    uint32_t m_splitListLastUseFrame = 0;
+    VkDeviceSize m_splitListFailedSize = 0;
+    // A host-visible ring of listed pixel counts, read several frames after the GPU wrote them.
+    static constexpr uint32_t kSplitListReadbackSlots = 8;
+    Rc<DxvkBuffer> m_splitListReadback;
+    // How many frames in a row the query was split, so that counts of an earlier stretch are not read.
+    uint32_t m_splitListReadbackFrames = 0;
+    uint32_t m_splitListedPixels = 0;
+    uint32_t m_splitListedOfPixels = 0;
 
     // The performance mode counters of earlier frames, copied to host memory and read kPtPerformanceCounterLatency frames later.
     static constexpr uint32_t kPtPerformanceCounterLatency = 3;

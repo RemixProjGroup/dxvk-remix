@@ -45,8 +45,9 @@ struct SccrWallProjection
 
 // The wall projection is compiled only into the camera-ray G-buffer shading, not into the debug-view variants, which hold
 // several copies of the march and the material interaction and are the nearest to the SPIR-V ID bound. With a debug view
-// on, the walls are shaded as with the option off.
-#if defined(RAY_TRACING_PRIMARY_RAY) && !(defined(GBUFFER_FEATURE_DEBUG_VIEW) && GBUFFER_FEATURE_DEBUG_VIEW)
+// on, the walls are shaded as with the option off. Kernels with a `relief` twin compile it out as well
+// (OPAQUE_MATERIAL_RELIEF_EXTRAS, shared_constants.h).
+#if defined(RAY_TRACING_PRIMARY_RAY) && OPAQUE_MATERIAL_RELIEF_EXTRAS && !(defined(GBUFFER_FEATURE_DEBUG_VIEW) && GBUFFER_FEATURE_DEBUG_VIEW)
 #define SCCR_WALL_PROJECTION_ENABLED 1
 #else
 #define SCCR_WALL_PROJECTION_ENABLED 0

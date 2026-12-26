@@ -257,6 +257,9 @@ private:
   HRESULT internalGetDeviceCaps(D3DCAPS9* pCaps);
 
   void initImplicitObjects(const D3DPRESENT_PARAMETERS& presParam);
+  // D3D9 sets both to the whole of a new first render target.
+  void resetViewportAndScissor(const D3DSURFACE_DESC& target);
+  Direct3DVertexDeclaration9_LSS* getFvfDeclaration(DWORD fvf);
   void initImplicitSwapchain(const D3DPRESENT_PARAMETERS& presParam);
   void initImplicitRenderTarget();
   void initImplicitDepthStencil();

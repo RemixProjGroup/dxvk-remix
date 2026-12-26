@@ -174,6 +174,30 @@ namespace dxvk {
         "\n  usage: ", info.usage));
     }
 
+    try {
+      allocBufferMemory(handle, info, category);
+    } catch (...) {
+      vkd->vkDestroyBuffer(vkd->device(), handle.buffer, nullptr);
+      throw;
+    }
+
+    // The device-loss diagnostics match a faulting address to the buffer that holds it.
+    if (GpuBreadcrumbs* breadcrumbs = m_device->gpuBreadcrumbs();
+        breadcrumbs != nullptr && breadcrumbs->tracksAddresses() && (info.usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT)) {
+      VkBufferDeviceAddressInfo addressInfo { VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO };
+      addressInfo.buffer = handle.buffer;
+      handle.address = vkd->vkGetBufferDeviceAddress(vkd->device(), &addressInfo);
+      handle.size = info.size;
+      breadcrumbs->noteBufferCreated(handle.address, handle.size, m_diagnosticName.c_str());
+    }
+
+    return handle;
+  }
+
+
+  void DxvkBuffer::allocBufferMemory(DxvkBufferHandle& handle, const VkBufferCreateInfo& info, DxvkMemoryStats::Category category) const {
+    const auto& vkd = m_device->vkd();
+
     VkMemoryDedicatedRequirements dedicatedRequirements;
     dedicatedRequirements.sType                       = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS;
     dedicatedRequirements.pNext                       = VK_NULL_HANDLE;
@@ -251,18 +275,6 @@ namespace dxvk {
     if (vkd->vkBindBufferMemory(vkd->device(), handle.buffer,
         handle.memory.memory(), handle.memory.offset()) != VK_SUCCESS)
       throw DxvkError("DxvkBuffer: Failed to bind device memory");
-
-    // The device-loss diagnostics match a faulting address to the buffer that holds it.
-    if (GpuBreadcrumbs* breadcrumbs = m_device->gpuBreadcrumbs();
-        breadcrumbs != nullptr && breadcrumbs->tracksAddresses() && (info.usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT)) {
-      VkBufferDeviceAddressInfo addressInfo { VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO };
-      addressInfo.buffer = handle.buffer;
-      handle.address = vkd->vkGetBufferDeviceAddress(vkd->device(), &addressInfo);
-      handle.size = info.size;
-      breadcrumbs->noteBufferCreated(handle.address, handle.size, m_diagnosticName.c_str());
-    }
-
-    return handle;
   }
 
 

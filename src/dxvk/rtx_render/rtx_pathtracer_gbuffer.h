@@ -128,5 +128,6 @@ namespace dxvk {
     uint32_t m_compactPsrCapacity = 0;
     uint32_t m_compactPsrFailedPixelCount = 0;
     bool m_loggedDeferParticles = false; // The last logged state of the deferred unordered particle resolve.
+    bool m_loggedPassViewModelLayers = false; // The last logged state of rtx.viewModel.passSeeThroughLayers.
   };
 }

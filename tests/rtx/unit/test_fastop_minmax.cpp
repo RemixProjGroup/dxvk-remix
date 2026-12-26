@@ -21,6 +21,8 @@
 */
 #include <cstring>
 #include <random>
+#include <string>
+#include <vector>
 #include "../../test_utils.h"
 #include "../../../src/util/util_timer.h"
 
@@ -75,10 +77,12 @@ public:
     std::cout << std::endl << "Begin test (16-bit)" << std::endl;
     test_smoke<uint16_t>();
     test_correctness<uint16_t>();
+    test_everyValue<uint16_t>();
 
     std::cout << std::endl << "Begin test (32-bit)" << std::endl;
     test_smoke<uint32_t>();
     test_correctness<uint32_t>();
+    test_everyValue<uint32_t>();
   }
   
 private:
@@ -121,6 +125,33 @@ private:
       throw dxvk::DxvkError("Min/Max not matching correctness check 2");
 
     std::cout << "Min/Max fast ops successfully tested for correctness" << std::endl;
+  }
+
+  template<typename T>
+  static void test_everyValue() {
+    const auto check = [](const std::vector<T>& data, const uint32_t min, const uint32_t max, const bool expected, const char* what) {
+      if (fast::usesEveryValue<T>(uint32_t(data.size()), data.data(), min, max) != expected) {
+        throw dxvk::DxvkError(std::string("usesEveryValue is wrong for ") + what);
+      }
+    };
+    check({ 5, 6, 7, 7, 6, 8 }, 5, 8, true, "a quad that starts at 5");
+    check({ 5, 6, 8, 8, 6, 9 }, 5, 9, false, "a gap at 7");
+    check({ 0, 1, 9 }, 0, 9, false, "a range larger than the number of indices");
+    check({ 4, 4, 4 }, 4, 4, true, "one value");
+    check({}, 0, 0, false, "no indices");
+
+    // A range over several 64-bit words, whole and with one value missing at a word's edge.
+    std::vector<T> data;
+    for (uint32_t i = 0; i < 1000; i++) {
+      data.push_back(T(1000 + (i * 7) % 1000));
+    }
+    check(data, 1000, 1999, true, "1000 values out of order");
+    for (T& value : data) {
+      value = value == T(1064) ? T(1063) : value;
+    }
+    check(data, 1000, 1999, false, "1000 values without the 65th");
+
+    std::cout << "usesEveryValue successfully tested" << std::endl;
   }
 
   template<typename T>

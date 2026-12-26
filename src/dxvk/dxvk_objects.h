@@ -69,6 +69,7 @@
 #include "rtx_render/rtx_frame_generation_status.h"
 #include "rtx_render/rtx_fork_pom_cone_map.h"
 #include "rtx_render/rtx_fork_sccr_shell.h"
+#include "rtx_render/rtx_material_probe.h"
 #include "rtx_render/rtx_gpu_crash.h"
 #include "rtx_render/rtx_neural_uplift.h"
 
@@ -401,6 +402,10 @@ namespace dxvk {
       return m_sccrShell.get(m_device);
     }
 
+    MaterialProbe& metaMaterialProbe() {
+      return m_materialProbe.get(m_device);
+    }
+
     void onDestroy();
 
     void setWindowHandle(const HWND hwnd) {
@@ -496,6 +501,7 @@ namespace dxvk {
     Lazy<RtxRasterFirstHit>                  m_rasterFirstHit;
     Lazy<PomConeMapManager>                  m_pomConeMaps;
     Lazy<SccrShellManager>                   m_sccrShell;
+    Lazy<MaterialProbe>                      m_materialProbe;
 
     std::atomic<HWND>                       m_lastKnownWindowHandle;
   };

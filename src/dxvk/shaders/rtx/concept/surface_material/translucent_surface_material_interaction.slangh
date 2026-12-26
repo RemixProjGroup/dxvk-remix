@@ -212,7 +212,7 @@ TranslucentSurfaceMaterialInteraction translucentSurfaceMaterialInteractionCreat
   translucentSurfaceMaterialInteraction.flags = translucentSurfaceMaterial.flags;
 
 #ifdef RAY_TRACING_PRIMARY_RAY
-  storeSamplerFeedback(translucentSurfaceMaterial.samplerFeedbackStamp, surfaceInteraction);
+  storeSamplerFeedback(translucentSurfaceMaterial.samplerFeedbackStamp, surfaceInteraction.textureGradientX, surfaceInteraction.textureGradientY);
 #endif
 
   return translucentSurfaceMaterialInteraction;

@@ -31,9 +31,10 @@ namespace dxvk {
   // Indicates that an option with the InvalidatesDrawcallTranslation flag has been changed since the last frame.
   // This should only ever be modified or read on the dxvk-cs thread.
   bool RtxOptionManager::s_drawcallTranslationInvalid = false;
-  uint32_t RtxOptionManager::s_valueChangeGeneration = 0;
+  std::atomic<uint32_t> RtxOptionManager::s_valueChangeGeneration = 0;
   std::vector<std::string> RtxOptionManager::s_changedOptionNames;
   uint32_t RtxOptionManager::s_changedOptionsUnnamed = 0;
+  std::vector<std::pair<RtxOptionImpl*, std::string>> RtxOptionManager::s_earlyUserValues;
 
   // Thread-local: each thread tracks its own active RtxOptionInvalidationScope independently.
   thread_local uint32_t RtxOptionInvalidationScope::s_requiredFlags = 0;
@@ -69,6 +70,8 @@ namespace dxvk {
     float blendStrength, float blendThreshold,
     bool isSystemLayer, const Config* config) {
     
+    // Lock order: the option mutex first, as in the callers that hold it while they add or release a layer.
+    std::lock_guard<RtxOptionMutex> optionLock(RtxOptionImpl::getUpdateMutex());
     std::lock_guard<std::mutex> lock(s_layerMutex);
     
     auto& layerMap = getLayerRegistry();
@@ -160,7 +163,7 @@ namespace dxvk {
   void RtxOptionManager::applyPendingValues(DxvkDevice* device, bool forceOnChange) {
     // First, process all pending layer changes (blend strength requests, enable/disable)
     {
-      std::unique_lock<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+      std::unique_lock<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
 
       // Resolve pending requests and apply changes for each layer
       for (auto& [layerKey, optionLayerPtr] : getLayerRegistry()) {
@@ -175,7 +178,7 @@ namespace dxvk {
 
     // Iteratively resolve dirty options, invoke callbacks, repeat until none left
     while (numResolves < maxResolves) {
-      std::unique_lock<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+      std::unique_lock<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
 
       auto& dirtyOptions = getDirtyOptionMap();
 
@@ -205,7 +208,7 @@ namespace dxvk {
         }
       }
       if (anyValueChanged) {
-        ++s_valueChangeGeneration;
+        s_valueChangeGeneration.fetch_add(1, std::memory_order_release);
       }
       dirtyOptions.clear();
       lock.unlock();
@@ -221,10 +224,14 @@ namespace dxvk {
       numResolves++;
 
       // If callbacks didn't generate any dirtied options, bail
+      // A host can set an option from another thread at any time, so the map is only used under the mutex.
+      lock.lock();
       if (dirtyOptions.empty()) {
         break;
       }
     }
+
+    std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
 
 #if RTX_OPTION_DEBUG_LOGGING
     const bool unresolvedChanges = numResolves == maxResolves && !getDirtyOptionMap().empty();
@@ -237,11 +244,16 @@ namespace dxvk {
     }
 #endif
 
-    // Don't let dirty options persist across frames
-    getDirtyOptionMap().clear();
+    // Options that callbacks keep changing don't persist across frames. Otherwise the list is empty, or holds what
+    // another thread changed since the loop ended, which the next call takes.
+    if (numResolves == maxResolves) {
+      getDirtyOptionMap().clear();
+    }
+    RtxOptionImpl::releaseReplacedValues();
   }
 
   std::string RtxOptionManager::takeChangedOptionNames() {
+    std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
     std::string names;
     for (const std::string& name : s_changedOptionNames) {
       names += names.empty() ? name : ", " + name;
@@ -284,7 +296,7 @@ namespace dxvk {
   }
 
   void RtxOptionManager::markOptionsWithCallbacksDirty() {
-    std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+    std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
     
     auto& globalRtxOptions = RtxOptionImpl::getGlobalOptionMap();
     for (auto& [hash, optionPtr] : globalRtxOptions) {
@@ -300,7 +312,7 @@ namespace dxvk {
       return 0;
     }
 
-    std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+    std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
     
     size_t removedCount = 0;
     auto& globalRtxOptions = RtxOptionImpl::getGlobalOptionMap();
@@ -340,6 +352,33 @@ namespace dxvk {
       auto& impl = *pPair.second;
       impl.writeOption(options, layer, changedOptionsOnly);
     }
+  }
+
+  namespace {
+    void readUserValue(RtxOptionImpl& option, const std::string& value) {
+      Config config;
+      config.setOption(option.getFullName(), value);
+      // A NoSave option goes to the Derived layer, so the runtime's own menus, which write there too, can still change it.
+      option.readOption(config, option.getTargetLayer(RtxOptionLayer::getUserLayer()));
+    }
+  }
+
+  void RtxOptionManager::writeUserValue(RtxOptionImpl& option, const std::string& value) {
+    // The CS thread reads and clears the layer values and the dirty-option map under this mutex in applyPendingValues().
+    std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
+    if (RtxOptionLayer::getUserLayer() == nullptr) {
+      s_earlyUserValues.emplace_back(&option, value);
+    } else {
+      readUserValue(option, value);
+    }
+  }
+
+  void RtxOptionManager::applyEarlyUserValues() {
+    std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
+    for (const auto& [option, value] : s_earlyUserValues) {
+      readUserValue(*option, value);
+    }
+    s_earlyUserValues.clear();
   }
 
   void RtxOptionManager::loadAllEnvironmentVariables() {
@@ -521,6 +560,7 @@ This file is auto-generated by RTX Remix. To regenerate it, run Remix with `DXVK
       return;
     }
     
+    std::lock_guard<RtxOptionMutex> optionLock(RtxOptionImpl::getUpdateMutex());
     std::lock_guard<std::mutex> lock(s_layerMutex);
     
     // Find the layer in the registry to ensure it exists

@@ -1,3 +1,4 @@
+#include <array>
 #include <iostream>
 #include <stdexcept>
 
@@ -65,6 +66,66 @@ int main() {
             "A screen multiply effect was rewritten as a world material.");
     require(surface.observe(false, true, ShaderPassBlend::Opaque, true, true) == ShaderPassAction::Keep,
             "An ordinary textured surface was changed.");
+    require(surface.observe(false, true, ShaderPassBlend::Modulate, true, false) == ShaderPassAction::Keep,
+            "A shadow multiplied over a textured surface became its material.");
+
+    // A lighting base another rule found, such as a pass whose only colour is a glow.
+    ShaderMaterialPasses painted;
+    require(!painted.awaitsPaint(), "A surface without a lighting base waits for its texture.");
+    painted.noteLightingBase();
+    require(painted.awaitsPaint(), "A noted lighting base does not wait for its texture.");
+    require(painted.observe(true, false, ShaderPassBlend::Additive, true, false) == ShaderPassAction::LightingOnly,
+            "A lamp's pass over a noted lighting base became a surface.");
+    require(painted.observe(false, true, ShaderPassBlend::Modulate, true, false) == ShaderPassAction::DiffuseMaterial,
+            "The texture over a noted lighting base was not recovered.");
+    require(!painted.awaitsPaint(), "A painted surface still waits for its texture.");
+    require(painted.observe(false, true, ShaderPassBlend::Modulate, true, false) == ShaderPassAction::Keep,
+            "A second multiplying pass replaced the surface's texture.");
+    require(painted.observe(true, false, ShaderPassBlend::Additive, true, false) == ShaderPassAction::LightingOnly,
+            "A highlight over the painted surface became a surface.");
+
+    // A mesh the game keeps writing: the first four contents, then every third, fifth and so on up to every 65th.
+    RemeasurePace pace;
+    uint32_t measured = 0;
+    const auto run = [&](uint32_t contents) {
+      for (uint32_t i = 0; i < contents; ++i) {
+        if (pace.due()) {
+          pace.measured(measured != 0, 0);
+          ++measured;
+        }
+      }
+    };
+    run(4);
+    require(measured == 4, "A rewritten mesh was not measured until its result was steady.");
+    run(2);
+    require(measured == 4, "A steady mesh was measured again at once.");
+    run(1);
+    require(measured == 5, "A steady mesh was never measured again.");
+    run(4000);
+    require(measured > 60 && measured < 75, "The time between two measurements did not level off at 64 contents.");
+    while (!pace.due()) {
+    }
+    pace.measured(false, 0);
+    require(pace.due(), "A different result did not start the measurements over.");
+
+    // Meshes that came into view together, such as the bodies of a crowd.
+    std::array<RemeasurePace, 40> crowd;
+    uint32_t most = 0, all = 0;
+    for (uint32_t content = 0; content < 4000; ++content) {
+      uint32_t due = 0;
+      for (uint32_t mesh = 0; mesh < crowd.size(); ++mesh) {
+        if (crowd[mesh].due()) {
+          crowd[mesh].measured(true, (mesh + 1) * 0x9e3779b97f4a7c15ull >> 20);
+          ++due;
+        }
+      }
+      if (content >= 400) {
+        most = std::max(most, due);
+        all += due;
+      }
+    }
+    require(most < crowd.size() / 4, "Meshes that came into view together were measured in the same frames.");
+    require(all < crowd.size() * 3600 / 32, "The spread made measurements much more frequent.");
   } catch (const std::exception& error) {
     std::cerr << error.what() << std::endl;
     return 1;

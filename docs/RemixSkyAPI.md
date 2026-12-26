@@ -33,7 +33,7 @@ Keys an integration typically pushes:
 | Key | Use |
 |---|---|
 | `rtx.skyMode` | `1` = NUMOS sky (`0` = the game's skybox) |
-| `rtx.atmosphere.sunElevation`, `sunRotation` | the sun from the game clock, degrees (or `timeCycleEnable` + `timeOfDayHours` to let NUMOS run the clock) |
+| `rtx.atmosphere.sunElevation`, `sunRotation` | the sun from the game clock, degrees (or `timeCycleEnable` + `timeOfDayHours` to let NUMOS run the clock). While the D3D9 frontend reads the sun from the game's own shader constants (`rtx.gameSky.enable`, [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)), that direction places the sun instead and these two keep their values. |
 | `rtx.atmosphere.unitsPerMeter` | game units per real meter: a measurement of the game (Gamebryo engines about 70, centimeter engines 100) |
 | `rtx.atmosphere.worldScale` | the sky's size relative to the game's world (default 1). NUMOS renders everything at full scale in its own metres; one NUMOS metre is `unitsPerMeter x worldScale` game units. Below 1 shrinks the whole sky (clouds, haze, fog, lamp glow, lightning) together; settings in metres/km are NUMOS metres and shrink with it, settings in world units do not |
 | `rtx.atmosphere.groundLevelAuto` | default on: altitude zero (cloud bases, height fog, sky) is the measured ground under the player, from rays against the scene's TLAS, low-passed over `groundSmoothingMeters` (NUMOS metres, default 4000). Off: `groundLevelWorldUnits` |
@@ -178,7 +178,7 @@ blended through its weather transitions) can report the NUMOS settings that foll
 
 | Key | Value |
 | :-- | :-- |
-| `__sky.settings` | `"key=value;key=value;..."`: NUMOS setting names (section 1, with or without `rtx.atmosphere.`) and values in config syntax, such as `"fogVisibilityMeters=420;fogAlbedo=0.8;sunIlluminance=1.1, 0.8, 0.6"`. `key=base` takes the user's own value back from the presets (for a preset look the game's values replace). `key*=value` (one factor, or one per channel for a color) multiplies what the presets show instead, for a game quantity that is relative, such as how the sunlight's color shifts through the day. Set it whenever a value changes (every frame is fine); an empty value reports nothing. |
+| `__sky.settings` | `"key=value;key=value;..."`: NUMOS setting names (section 1, with or without `rtx.atmosphere.`) and values in config syntax, such as `"fogVisibilityMeters=420;fogAlbedo=0.8;sunIlluminance=1.1, 0.8, 0.6"`. `key=base` takes the user's own value back from the presets (for a preset look the game's values replace). `key*=value` (one factor, or one per channel for a color) multiplies what the presets show instead, for a game quantity that is relative, such as how the sunlight's color shifts through the day. `key+=value` adds to what they show, for a quantity in stops, such as `moonlightGainStops+=1.5`: the user's own setting for it still counts. Set it whenever a value changes (every frame is fine); an empty value reports nothing. |
 
 While `rtx.weather.gameSky` is on (default off; a game's `rtx.conf` turns it on), the reported settings are laid
 over what the weather presets show, every frame, and the presets fill in only the settings the game does not
@@ -213,6 +213,33 @@ A strike follows `rtx.atmosphere.lightningEnable` and the lightning settings lik
 | :-- | :-- | :-- |
 | `__sky.interior` | `"1"` or `"0"` | `"1"` while the player is in an interior cell. A game that keeps its last exterior weather indoors (so that leaving does not flash another weather) sets it, and NUMOS turns off what has no place in a room: cloud layer 2, a ground-hugging deck that would otherwise fill it as a grey band. The v3 haze switches to the indoor medium: an even fog (`rtx.atmosphere.hazeInteriorFogVisibilityMeters`, or the game's fog with `rtx.numos.gameFogInHaze`) with no outdoor atmosphere, and its ground level stays where the camera entered. The sun and the sky still light the haze where they come in through windows and doors, as Sun Shafts (`rtx.atmosphere.aerialPerspectiveSceneShadow`) measures them; with Sun Shafts off, or no scene to trace, the haze indoors gets no sun or sky. The weather itself is untouched, so the exterior look is back the frame the value returns to `"0"`. No value reads as `"0"`. |
 | `__sky.sealed` | `"1"` or `"0"` | Optional, read only while `__sky.interior` is `"1"`. `"1"` tells NUMOS that the plugin has verified the space has no openings to the outside (no windows, doors or holes that let daylight in), and the haze then gets no sun or sky light at all. Leave it unset when unsure: a wrong `"1"` darkens a room that has windows, while a missing one only leaves the measured light, which can leak through gaps in walls or geometry the game does not draw. No value reads as `"0"`. |
+
+## The game's original sky: `__sky.originalLight`, `__sky.originalFog`, `__sky.originalStops`, `__sky.originalExposureBias`
+
+With `rtx.skyMode` 0 the picture shows the sky, clouds and weather the game draws. That picture lights the scene as a
+sky does, but it has no sun or moon of its own. A game reports them through `SetGameValue`. The keys are read only in
+this mode and while `rtx.weather.gameSky` is on, so a game can set them all the time.
+
+| Key | Value | Effect |
+| :-- | :-- | :-- |
+| `__sky.originalLight` | `"<x> <y> <z> <r> <g> <b>"` | A distant light with the size of the sun. `x y z` points toward the sun or the moon in render space. `r g b` is what a white surface that faces it reflects, as linear color, where 1 is the white of the sky's picture. It takes the place of the fallback light. No value, a black light or a direction without a length gives no light. |
+| `__sky.originalFog` | `"<start> <end> <power> <r> <g> <b>"` | Fog over everything the camera sees except the sky, which has the game's own fog in its picture. It begins at `start` and is complete at `end`, in render space units along the view ray. In between, its share is the share of the way to the power of `power`. It is mixed in as a game's own shaders do it, in display color and not in linear light, so a thin fog does not lift the shadows. `r g b` is linear color with the scale of `__sky.originalLight`. It takes the place of the fog of the game's draws, needs `rtx.enableFog`, and has no effect while `rtx.volumetrics.enable` is on. An end that is not behind the start, or a power that is not positive, gives no fog. |
+| `__sky.originalStops` | `"<stops>"` | Makes the sky's picture, its light and its fog brighter or darker together, on top of `rtx.skyBrightness`, limited to +-16. A game's picture of the night is only a little darker than that of the day, so a game sends a lower value at night to give its lamps their weight. |
+| `__sky.originalExposureBias` | `"<stops>"` | An exposure bias on top of `rtx.tonemap.exposureBias` and `__sky.exposureBias`, limited to +-16. Auto exposure meters the sky's picture together with the ground, so a game whose original sky is bright beside its ground corrects the whole picture here. |
+
+The Remix menu for players shows the choice between the two skies under Sky Settings while `rtx.weather.gameSky` is on.
+
+## Under water: `__water.fog`
+
+A game sets `__water.fog` through `SetGameValue` while its camera is under water, and clears it (an empty value) when the
+camera leaves the water. It is read under both skies while `rtx.weather.gameSky` is on.
+
+| Key | Value | Effect |
+| :-- | :-- | :-- |
+| `__water.fog` | `"<start> <end> <power> <r> <g> <b> <surface>"` | The fog of the water around the camera. `start`, `end` and `power` work as in `__sky.originalFog`, and `start` may be negative, which fogs what is close to the camera too. `r g b` is the linear color of the exposed picture where the fog is complete, times `rtx.skyBrightness`, so the water looks the same at every exposure. `surface` is the height of the water's surface along the up axis in render space. As in a game's own shaders, the fog covers the whole view ray, also the part above the surface, and the sky. It takes the place of every other depth-based fog and of the aerial perspective, needs `rtx.enableFog`, and has no effect while `rtx.volumetrics.enable` is on. |
+
+The value also switches on the look of `rtx.underwater.*` (weaker sunlight, caustics and darkening with depth) for every
+surface below `surface`, whatever `rtx.underwater.enable` and `rtx.underwater.surfaceHeight` are set to.
 
 ## Other controls
 

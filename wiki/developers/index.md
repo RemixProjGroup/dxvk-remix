@@ -41,7 +41,7 @@ The rules that catch people most often:
 | [`tests/rtx/unit/`](../../tests/rtx/unit/) | Unit tests |
 | [`tests/rtx/apps/`](../../tests/rtx/apps/) | Small API test applications |
 | [`tools/`](../../tools/) | The API replay tool and test host, the register check, a crash-catching launcher, the mod ownership tool |
-| [`examples/`](../../examples/) | API and RemixFX examples |
+| [`examples/`](../../examples/) | API and RemixFX examples, and a template for a world-space capture proxy |
 | [`documentation/`](../../documentation/) | How features work |
 | [`docs/`](../../docs/) | The changelog, contribution rules, the upstream review log, and plans |
 | `submodules/`, `external/` | Third-party code and prebuilt dependencies. Never edit. |

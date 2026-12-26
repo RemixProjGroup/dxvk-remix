@@ -70,9 +70,27 @@ namespace dxvk {
 
     // Held while a pipeline is created with this cache. Writing the cache out holds it exclusively,
     // since some drivers (Intel) crash in vkGetPipelineCacheData while pipelines are being added.
-    std::shared_lock<std::shared_mutex> lockForCreate() const {
-      return std::shared_lock<std::shared_mutex>(m_useLock);
-    }
+    class CreateScope {
+    public:
+      explicit CreateScope(const DxvkPipelineCache& cache)
+        : m_count(cache.m_creationsInProgress) {
+        // Counted before the wait for the lock, since the caller waits for its pipeline from here on.
+        ++m_count;
+        m_lock = std::shared_lock<std::shared_mutex>(cache.m_useLock);
+      }
+      ~CreateScope() { --m_count; }
+
+      CreateScope(const CreateScope&) = delete;
+      CreateScope& operator=(const CreateScope&) = delete;
+
+    private:
+      std::atomic<uint32_t>& m_count;
+      std::shared_lock<std::shared_mutex> m_lock;
+    };
+    CreateScope lockForCreate() const { return CreateScope(*this); }
+
+    // Pipelines being created right now, on the shader compile threads and on every other thread.
+    uint32_t creationsInProgress() const { return m_creationsInProgress.load(); }
 
     // What happened to the saved file when the device was created.
     enum class LoadResult {
@@ -130,6 +148,7 @@ namespace dxvk {
   private:
 
     mutable std::shared_mutex m_useLock;
+    mutable std::atomic<uint32_t> m_creationsInProgress { 0 };
 
     struct Header;
 

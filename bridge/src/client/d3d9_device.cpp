@@ -147,6 +147,12 @@ void Direct3DDevice9Ex_LSS<EnableSync>::releaseInternalObjects(bool resetState) 
     m_state.vertexShader.reset(nullptr);
     m_state.pixelShader.reset(nullptr);
     m_state.vertexDecl.reset(nullptr);
+
+    for (auto& [fvf, pDeclaration] : m_fvfDeclarations) {
+      pDeclaration->Release();
+      --m_implicitRefCnt;
+    }
+    m_fvfDeclarations.clear();
   }
 
   for (uint32_t n = 0; n < implicitRefCnt; n++) {
@@ -461,6 +467,10 @@ HRESULT Direct3DDevice9Ex_LSS<EnableSync>::GetSwapChain(UINT iSwapChain, IDirect
   if (pSwapChain == nullptr) {
     return D3DERR_INVALIDCALL;
   }
+  *pSwapChain = nullptr;
+  if (iSwapChain >= GetNumberOfSwapChains()) {
+    return D3DERR_INVALIDCALL;
+  }
 
   {
     BRIDGE_DEVICE_LOCKGUARD();
@@ -620,6 +630,9 @@ template<bool EnableSync>
 HRESULT Direct3DDevice9Ex_LSS<EnableSync>::GetBackBuffer(UINT iSwapChain, UINT iBackBuffer, D3DBACKBUFFER_TYPE Type, IDirect3DSurface9** ppBackBuffer) {
   ZoneScoped;
   LogFunctionCall();
+  if (iSwapChain >= GetNumberOfSwapChains()) {
+    return D3DERR_INVALIDCALL;
+  }
   return m_pSwapchain->GetBackBuffer(iBackBuffer, Type, ppBackBuffer);
 }
 
@@ -1099,6 +1112,10 @@ template<bool EnableSync>
 HRESULT Direct3DDevice9Ex_LSS<EnableSync>::SetRenderTarget(DWORD RenderTargetIndex, IDirect3DSurface9* pRenderTarget) {
   ZoneScoped;
   LogFunctionCall();
+  if (RenderTargetIndex >= caps::MaxSimultaneousRenderTargets ||
+      (pRenderTarget == nullptr && RenderTargetIndex == 0)) {
+    return D3DERR_INVALIDCALL;
+  }
   auto* const pLssRenderTarget = bridge_cast<Direct3DSurface9_LSS*>(pRenderTarget);
   DeviceBridge::ResponseTransaction responseTransaction;
   UID currentUID = 0;
@@ -1120,8 +1137,9 @@ HRESULT Direct3DDevice9Ex_LSS<EnableSync>::SetRenderTarget(DWORD RenderTargetInd
       currentUID = c.get_uid();
       c.send_many(RenderTargetIndex, id);
     }
-    // D3D9 resets the viewport and scissor rect to the new target on index 0
+    // D3D9 resets the viewport and scissor rect to the new target on index 0, also while a state block is recorded.
     if (RenderTargetIndex == 0) {
+      resetViewportAndScissor(pLssRenderTarget->getDesc());
       m_sentState.invalidateViewportAndScissor();
     }
   }
@@ -1133,7 +1151,7 @@ HRESULT Direct3DDevice9Ex_LSS<EnableSync>::GetRenderTarget(DWORD RenderTargetInd
   ZoneScoped;
   LogFunctionCall();
 
-  if (ppRenderTarget == nullptr) {
+  if (ppRenderTarget == nullptr || RenderTargetIndex >= caps::MaxSimultaneousRenderTargets) {
     return D3DERR_INVALIDCALL;
   }
 
@@ -1154,8 +1172,8 @@ HRESULT Direct3DDevice9Ex_LSS<EnableSync>::GetRenderTarget(DWORD RenderTargetInd
     }
     WAIT_FOR_OPTIONAL_SERVER_RESPONSE("GetRenderTarget()", D3DERR_INVALIDCALL, currentUID);
   }
-  
-  return S_OK;
+
+  return D3DERR_NOTFOUND;
 }
 
 template<bool EnableSync>
@@ -1201,13 +1219,14 @@ HRESULT Direct3DDevice9Ex_LSS<EnableSync>::GetDepthStencilSurface(IDirect3DSurfa
     BRIDGE_DEVICE_LOCKGUARD();
     Direct3DSurface9_LSS* pLssDepthStencil = bridge_cast<Direct3DSurface9_LSS*>(*m_state.depthStencil);
     *ppZStencilSurface = pLssDepthStencil;
-    if (pLssDepthStencil) {
-      pLssDepthStencil->AddRef();
-      {
-        ClientMessage c(Commands::IDirect3DDevice9Ex_GetDepthStencilSurface, getId());
-        currentUID = c.get_uid();
-        c.send_data(pLssDepthStencil->getId());
-      }
+    if (pLssDepthStencil == nullptr) {
+      return D3DERR_NOTFOUND;
+    }
+    pLssDepthStencil->AddRef();
+    {
+      ClientMessage c(Commands::IDirect3DDevice9Ex_GetDepthStencilSurface, getId());
+      currentUID = c.get_uid();
+      c.send_data(pLssDepthStencil->getId());
     }
   }
   WAIT_FOR_OPTIONAL_SERVER_RESPONSE("GetDepthStencilSurface()", D3DERR_INVALIDCALL, currentUID);
@@ -2636,7 +2655,10 @@ HRESULT Direct3DDevice9Ex_LSS<EnableSync>::SetVertexDeclaration(IDirect3DVertexD
   const SetterLock setterLock;
   UID currentUID = 0;
   {
-    {
+    if (m_stateRecording) {
+      m_stateRecording->m_captureState.vertexDecl = MakeD3DAutoPtr(pLssVtxDecl);
+      m_stateRecording->m_dirtyFlags.vertexDecl = true;
+    } else {
       m_state.vertexDecl = MakeD3DAutoPtr(pLssVtxDecl);
     }
     if (!mustSend(Commands::IDirect3DDevice9Ex_SetVertexDeclaration,
@@ -2676,11 +2698,19 @@ template<bool EnableSync>
 HRESULT Direct3DDevice9Ex_LSS<EnableSync>::SetFVF(DWORD FVF) {
   ZoneScoped;
   LogFunctionCall();
+  // D3D9 ignores an empty vertex format and keeps the declaration.
+  if (FVF == 0) {
+    return S_OK;
+  }
+  auto* const pLssVtxDecl = getFvfDeclaration(FVF);
   const SetterLock setterLock;
   UID currentUID = 0;
   {
-    {
-      m_FVF = FVF;
+    if (m_stateRecording) {
+      m_stateRecording->m_captureState.vertexDecl = MakeD3DAutoPtr(pLssVtxDecl);
+      m_stateRecording->m_dirtyFlags.vertexDecl = true;
+    } else {
+      m_state.vertexDecl = MakeD3DAutoPtr(pLssVtxDecl);
     }
     if (!mustSend(Commands::IDirect3DDevice9Ex_SetFVF, [&](SentState& s) { return s.fvf(FVF); })) {
       return S_OK;
@@ -2705,9 +2735,26 @@ HRESULT Direct3DDevice9Ex_LSS<EnableSync>::GetFVF(DWORD* pFVF) {
 
   {
     BRIDGE_DEVICE_LOCKGUARD();
-    *pFVF = m_FVF;
+    const auto* const pLssVertexDecl = bridge_cast<Direct3DVertexDeclaration9_LSS*>(*m_state.vertexDecl);
+    *pFVF = pLssVertexDecl != nullptr ? pLssVertexDecl->getFvf() : 0;
   }
   return S_OK;
+}
+
+template<bool EnableSync>
+Direct3DVertexDeclaration9_LSS* Direct3DDevice9Ex_LSS<EnableSync>::getFvfDeclaration(DWORD fvf) {
+  BRIDGE_DEVICE_LOCKGUARD();
+  Direct3DVertexDeclaration9_LSS*& pDeclaration = m_fvfDeclarations[fvf];
+  if (pDeclaration == nullptr) {
+    const std::vector<D3DVERTEXELEMENT9> elements = Direct3DVertexDeclaration9_LSS::elementsFromFvf(fvf);
+    pDeclaration = trackWrapper(new Direct3DVertexDeclaration9_LSS(this, elements.data(), fvf));
+    m_implicitRefCnt++;
+    ClientMessage c(Commands::IDirect3DDevice9Ex_CreateVertexDeclaration, getId());
+    c.send_data(elements.size());
+    c.send_data(sizeof(D3DVERTEXELEMENT9) * elements.size(), (void*) elements.data());
+    c.send_data((uint32_t) pDeclaration->getId());
+  }
+  return pDeclaration;
 }
 
 template<bool EnableSync>
@@ -4088,30 +4135,18 @@ void Direct3DDevice9Ex_LSS<EnableSync>::initImplicitSwapchain(const D3DPRESENT_P
 
 template<bool EnableSync>
 void Direct3DDevice9Ex_LSS<EnableSync>::initImplicitRenderTarget() {
-  IDirect3DSurface9* pRenderTarget = nullptr;
-
-  // Creating a place-holder surface
-  D3DSURFACE_DESC desc;
-  desc.Width = GET_PRES_PARAM().BackBufferWidth;
-  desc.Height = GET_PRES_PARAM().BackBufferHeight;
-  desc.Format = GET_PRES_PARAM().BackBufferFormat;
-  desc.MultiSampleType = GET_PRES_PARAM().MultiSampleType;
-  desc.MultiSampleQuality = GET_PRES_PARAM().MultiSampleQuality;
-  desc.Usage = D3DUSAGE_RENDERTARGET;
-  desc.Pool = D3DPOOL_DEFAULT;
-  desc.Type = D3DRTYPE_SURFACE;
-
-  // Insert our own IDirect3DSurface9 interface implementation
-  Direct3DSurface9_LSS* pLssSurface = trackWrapper(new Direct3DSurface9_LSS(this, desc));
-  pRenderTarget = (IDirect3DSurface9*) pLssSurface;
-
-  m_pImplicitRenderTarget = bridge_cast<Direct3DSurface9_LSS*>(pRenderTarget);
-  {
-    ClientMessage c(Commands::IDirect3DDevice9Ex_LinkBackBuffer, getId());
-    c.send_many(0, m_pImplicitRenderTarget->getId());
-  }
+  // The first render target is the swap chain's back buffer, the same object GetBackBuffer returns.
+  IDirect3DSurface9* pBackBuffer = nullptr;
+  m_pSwapchain->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &pBackBuffer);
+  m_pImplicitRenderTarget = bridge_cast<Direct3DSurface9_LSS*>(pBackBuffer);
   m_state.renderTargets[0] = MakeD3DAutoPtr(m_pImplicitRenderTarget);
-  m_implicitRefCnt++;
+  resetViewportAndScissor(m_pImplicitRenderTarget->getDesc());
+}
+
+template<bool EnableSync>
+void Direct3DDevice9Ex_LSS<EnableSync>::resetViewportAndScissor(const D3DSURFACE_DESC& target) {
+  m_state.viewport = { 0, 0, target.Width, target.Height, 0.f, 1.f };
+  m_state.scissorRect = { 0, 0, LONG(target.Width), LONG(target.Height) };
 }
 
 template<bool EnableSync>
@@ -4145,10 +4180,8 @@ void Direct3DDevice9Ex_LSS<EnableSync>::initImplicitDepthStencil() {
 template<bool EnableSync>
 void Direct3DDevice9Ex_LSS<EnableSync>::destroyImplicitObjects() {
   // Release implicit RenderTarget
-  const auto rtRefCnt = m_pImplicitRenderTarget->Release();
-  assert(rtRefCnt == 0 && "Implicit RenderTarget has not been released!");
+  m_pImplicitRenderTarget->Release();
   m_pImplicitRenderTarget = nullptr;
-  --m_implicitRefCnt;
   m_state.renderTargets[0].reset(nullptr);
 
   // Release implicit DepthStencil

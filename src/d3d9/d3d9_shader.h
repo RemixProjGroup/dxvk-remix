@@ -6,6 +6,7 @@
 #include "d3d9_util.h"
 
 #include <array>
+#include <atomic>
 #include <memory>
 #include <mutex>
 
@@ -79,7 +80,9 @@ namespace dxvk {
     // NV-DXVK end
 
     // The capture's view of the shader, analyzed on the first call. Safe to call from any thread.
-    const D3D9ShaderCaptureInfo& GetCaptureInfo() const;
+    const D3D9ShaderCaptureInfo& GetCaptureInfo() const {
+      return m_captureInfo != nullptr && m_captureInfo->ready.load(std::memory_order_acquire) ? m_captureInfo->info : AnalyzeCaptureInfo();
+    }
 
     const DxsoSamplerRoles& GetSamplerRoles() const { return GetCaptureInfo().analysis.samplerRoles; }
     const DxsoShaderMath* GetMath() const { return &GetCaptureInfo().analysis.math; }
@@ -88,7 +91,27 @@ namespace dxvk {
       return separateLighting && analysis.litBaseColor.valid ? analysis.litBaseColor : analysis.baseColor;
     }
 
+    const DxsoSurfaceColour& GetSurfaceColour() const { return GetCaptureInfo().analysis.surfaceColour; }
+
+    const DxsoInputReach& GetInputReach() const { return GetCaptureInfo().analysis.inputReach; }
+
+    const DxsoSamplerTexcoord& GetSamplerTexcoord(uint32_t sampler) const { return GetCaptureInfo().analysis.samplerTexcoords[sampler]; }
+
     uint32_t GetTextureModulationScale() const { return GetCaptureInfo().analysis.textureModulationScale; }
+
+    // Reads the pixel shader's texkill cut test on the sampler. Not cached: the caller keeps the result.
+    DxsoCutout AnalyzeCutout(uint32_t sampler, const float* pConstants = nullptr, uint32_t constantCount = 0) const;
+    // Reads the pixel shader's texkill by a fade without a texture. Not cached: the caller keeps the result.
+    DxsoCutout AnalyzeFadeCut() const;
+    // What the draw's constants alone decide of the pixel shader's colour (dxso_colour_form.h). Not cached: the caller
+    // keeps the result.
+    DxsoColourForm AnalyzeColourForm() const;
+    // pConstants holds the draw's float constants, 4 floats per register (dxso_cutout.h).
+    DxsoAlphaOutput AnalyzeAlphaOutput(const float* pConstants = nullptr, uint32_t constantCount = 0) const;
+    // The vertex shader's code for running it on the CPU. Not cached: the caller keeps the result.
+    DxsoVertexProgram ExtractVertexProgram() const;
+    // The shader as formulas for evaluating it (DxsoModule::analyzeFullMath). Not cached: the caller keeps the result.
+    DxsoShaderMath AnalyzeFullMath() const;
 
     const DxsoShaderMetaInfo& GetMeta() const { return m_meta; }
     const DxsoDefinedConstants& GetConstants() const { return m_constants; }
@@ -134,9 +157,12 @@ namespace dxvk {
     // Copies of a shader (D3D9ShaderModuleSet hands them out by value) share one analysis.
     struct LazyCaptureInfo {
       std::once_flag        once;
+      // Set once info is complete. A draw reads info dozens of times.
+      std::atomic<bool>     ready { false };
       D3D9ShaderCaptureInfo info;
     };
     std::shared_ptr<LazyCaptureInfo> m_captureInfo;
+    const D3D9ShaderCaptureInfo& AnalyzeCaptureInfo() const;
 
     bool m_capturesNormal = false;
     DxsoUsage m_capturedNormalUsage = DxsoUsage::Normal;

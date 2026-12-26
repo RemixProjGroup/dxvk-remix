@@ -126,9 +126,16 @@ HRESULT Direct3DSurface9_LSS::GetDesc(D3DSURFACE_DESC* pDesc) {
 
 HRESULT Direct3DSurface9_LSS::LockRect(D3DLOCKED_RECT* pLockedRect, CONST RECT* pRect, DWORD Flags) {
   LogFunctionCall();
+  if (pLockedRect == nullptr) {
+    return D3DERR_INVALIDCALL;
+  }
   // Store locked rect pointer locally so we can copy the data on unlock
   {
     BRIDGE_PARENT_DEVICE_LOCKGUARD();
+    // D3D9 has one lock per surface at a time.
+    if (m_lock) {
+      return D3DERR_INVALIDCALL;
+    }
     if (!lock(*pLockedRect, pRect, Flags)) {
       std::stringstream ss;
       ss << "[Direct3DSurface9_LSS][LockRect] Failed!";
@@ -222,10 +229,10 @@ bool Direct3DSurface9_LSS::lock(D3DLOCKED_RECT& lockedRect, const RECT* pRect, c
       return false;
     }
     lockedRect.pBits = getBufPtr(lockedRect.Pitch, rect);
-    m_lockInfoQueue.push({ lockedRect, rect, flags, m_bufferId, discardBufId });
+    m_lock = LockInfo { lockedRect, rect, flags, m_bufferId, discardBufId };
   } else {
     if (!m_shadow) {
-      m_shadow.reset(new (std::nothrow) uint8_t[std::max<size_t>(surfaceSize, 1)]);
+      m_shadow = allocateImageShadow(surfaceSize);
       if (!m_shadow) {
         Logger::err(format_string("Surface lock failed to allocate %zu bytes in the bridge client.", size_t(surfaceSize)));
         return false;
@@ -240,18 +247,18 @@ bool Direct3DSurface9_LSS::lock(D3DLOCKED_RECT& lockedRect, const RECT* pRect, c
     const size_t byteOffset = bridge_util::calcImageByteOffset(lockedRect.Pitch, rect, m_desc.Format);
 
     lockedRect.pBits = m_shadow.get() + byteOffset;
-    m_lockInfoQueue.push({ lockedRect, rect, flags });
+    m_lock = LockInfo { lockedRect, rect, flags };
   }
   return true;
 }
 
 HRESULT Direct3DSurface9_LSS::unlock() {
   // Some game engines may attempt to Unlock a non-locked resource "just in case"
-  if (m_lockInfoQueue.empty()) {
+  if (!m_lock) {
     return S_OK;
   }
-  const auto lockInfo = m_lockInfoQueue.front();
-  m_lockInfoQueue.pop();
+  const LockInfo lockInfo = *m_lock;
+  m_lock.reset();
 
   // Earlier uploads keep their own snapshots, so the discarded buffer can be retired here.
   if (lockInfo.discardBufId != SharedHeap::kInvalidId) {
@@ -264,7 +271,7 @@ HRESULT Direct3DSurface9_LSS::unlock() {
 
   const HRESULT result = sendDataToServer(lockInfo);
   if (!bridge_util::Config::useTransientUploads() || FAILED(result) || m_isBackBuffer || m_keepClientCopy ||
-      m_bUseSharedHeap || !m_shadow || !m_lockInfoQueue.empty()) {
+      m_bUseSharedHeap || !m_shadow) {
     return result;
   }
 

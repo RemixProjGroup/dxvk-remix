@@ -30,6 +30,8 @@ Common shapes of a plugin:
   (`exposeRemixApi = True` in `bridge.conf`) and has a subset of the calls.
 - **A D3D9 wrapper.** A proxy `d3d9.dll` loads the Remix runtime (or the bridge) behind itself under another name. It
   decides per draw call what goes to Remix through the API and what stays plain D3D9, such as the HUD and menus.
+  A much smaller proxy can leave every draw to [world-space capture](../../documentation/WorldSpaceShaderCaptureGuide.md)
+  and only give the shaders their constant names back. See the [capture proxy guide](../../documentation/WorldSpaceCaptureProxyGuide.md).
 - **A D3D11 host.** A D3D11 game keeps its own device. The plugin registers it with `remixapi_RegisterD3D11Device`,
   imports the game's textures on the GPU, passes the UI as overlay layers and ends each frame with
   `remixapi_RenderD3D11`. The game must load the runtime's `d3d11.dll` and `dxgi.dll` forwarders, so the plugin's
@@ -77,6 +79,7 @@ the log. New Vegas RTX ships its own runtime and bridge build, so install them f
 | Program | What it shows |
 | :-- | :-- |
 | [`examples/remixapi/first_frame.c`](../../examples/remixapi/first_frame.c) | The plugin guide's complete example: one window, one material, one mesh, one light, `Startup` and `Present`. |
+| [`examples/world_space_capture_proxy/`](../../examples/world_space_capture_proxy/README.md) | A template for a world-space capture proxy: a `d3d9.dll` that loads Remix behind itself, adds constant names to shaders and logs what the game draws with. It keeps the game's shaders and does not convert draws to fixed function. |
 | [`tests/rtx/apps/RemixAPI_C/`](../../tests/rtx/apps/RemixAPI_C/) and [`tests/rtx/apps/RemixAPI/`](../../tests/rtx/apps/RemixAPI/) | Small hosts in C and in C++ with `remix.h`, built with the runtime. |
 | [`tools/remix_replay/remix_testhost.cpp`](../../tools/remix_replay/remix_testhost.cpp) | The conformance test host: API scenes (retained, per-frame, GPU-instanced, skinned, D3D11) and D3D9 scenarios. See [Testing](testing.md). |
 

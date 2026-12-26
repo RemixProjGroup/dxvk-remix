@@ -55,12 +55,16 @@ namespace dxvk {
   // a scalar option skips the global option mutex. The getter returns a reference into the resolved
   // value that every caller reads after the lock is released, so the lock never covered the read.
   inline std::atomic<bool> g_rtxOptionLockFreeScalarReads { true };
-  // Every other option type (the texture hash sets read per draw call, containsHash() included) is
-  // always read without the lock, for the same reason.
+  // Lists and strings (the texture hash sets read per draw call, containsHash() included) are read without the lock
+  // too. Their resolved value is never changed in place: resolving publishes a new object (RtxOptionImpl::publishValue)
+  // and keeps the old one for a while, so a reference a thread holds stays whole. Vectors of numbers change in place.
   // Bumped (release) every time an option's resolved value changes (RtxOptionImpl::resolveValue),
   // after the new value is in place. Caches derived from option values (rtx.textureCategoryCache)
   // compare it to know when to rebuild.
   inline std::atomic<uint64_t> g_rtxOptionResolveGeneration { 0 };
+  // The same without the options flagged SkyOnly, for caches of what draw calls and meshes were read as.
+  // A game or its host can move the sun through options many times per second.
+  inline std::atomic<uint64_t> g_rtxSceneOptionResolveGeneration { 0 };
   // rtx.profile.detailedLogging ([PerfD3D9] optionMutexLocks): count global option mutex
   // acquisitions made by option reads. Synced once per frame by RtxPerfLog::syncGlobals.
   inline std::atomic<bool> g_rtxOptionCountLocks { false };
@@ -75,6 +79,10 @@ namespace dxvk {
   // RtxOption refers to a serializable option, which can be of a basic type (i.e. int) or a class type (i.e. vector hash value)
   // On initialization, it retrieves a value from a Config object and add itself to a global list so that all options can be serialized 
   // into a file when requested.
+
+  // Guards every option's layer values, the list of changed options and the layer registry. A thread can take it again
+  // while it holds it, since changing a whole layer, as a reload does, is made of changes that each take it.
+  using RtxOptionMutex = std::recursive_mutex;
 
   union GenericValue {
     bool b;
@@ -110,8 +118,8 @@ namespace dxvk {
     // Static synchronization and initialization state
     // These use function-local statics to avoid static initialization order issues
     // (RtxOption<T> instances may be constructed before file-scope statics)
-    static std::mutex& getUpdateMutex() {
-      static std::mutex mutex;
+    static RtxOptionMutex& getUpdateMutex() {
+      static RtxOptionMutex mutex;
       return mutex;
     }
     static bool isInitialized() { return s_isInitialized; }
@@ -228,7 +236,13 @@ namespace dxvk {
     std::string getResolvedValueAsString() const;
 
     // Returns true when this option can read value, as text in .conf form.
+    // The parsers accept a number or a hash that is followed by other text.
+    bool canReadConfigValue(const std::string& value) const;
+    // Returns true when this option can read value and nothing in it is ignored.
     bool isValidConfigValue(const std::string& value) const;
+    // Returns true when config holds currentValue, which is a value in the form of genericValueToString.
+    // The text in config may be written differently, such as 1.0 for 1.
+    bool isSavedAs(const Config& config, const std::string& currentValue) const;
     const GenericValue& getResolvedValue() const { tagInvalidationScope(); return m_resolvedValue; }
     
     // Min/max values - public for documentation generation
@@ -300,7 +314,23 @@ namespace dxvk {
     }
 
 
+    // Frees the lists and strings that were replaced long enough ago that no thread reads them any more.
+    // Called once per frame under getUpdateMutex().
+    static void releaseReplacedValues();
+
   protected:
+    // True for the types that a thread reads while another resolves them, and that would break if they changed in place.
+    static bool isPublishedType(OptionType type) {
+      return type == OptionType::HashSet || type == OptionType::HashVector || type == OptionType::String || type == OptionType::VirtualKeys;
+    }
+    // Makes a copy of the value the resolved one. The object readers hold stays as it is until releaseReplacedValues.
+    void publishValue(const GenericValue& value);
+    // The resolved object of a type that is stored behind a pointer. Pairs with publishValue.
+    void* resolvedObject() const {
+      static_assert(sizeof(std::atomic<void*>) == sizeof(void*) && std::atomic<void*>::is_always_lock_free);
+      return reinterpret_cast<const std::atomic<void*>&>(m_resolvedValue.pointer).load(std::memory_order_acquire);
+    }
+
     // Protected constructor - only derived RtxOption<T> can construct
     RtxOptionImpl(XXH64_hash_t hash, const char* optionName, const char* optionCategory, OptionType optionType, const char* optionDescription) :
       m_hash(hash),
@@ -336,7 +366,8 @@ namespace dxvk {
     bool resolveValue(GenericValue& value, const RtxOptionLayer* excludeLayer = nullptr);
     void addWeightedValue(const GenericValue& source, const float weight, GenericValue& target);
 
-    void readValue(const Config& options, const std::string& fullName, GenericValue& value);
+    // Returns false if entries of a hash list were skipped because they are not hashes.
+    bool readValue(const Config& options, const std::string& fullName, GenericValue& value) const;
     void writeOption(Config& options, const RtxOptionLayer* layer, bool changedOptionOnly);
 
     void insertOptionLayerValue(const GenericValue& value, const RtxOptionLayer* layer);
@@ -409,7 +440,7 @@ namespace dxvk {
     // If layer is nullptr, uses the current target layer from RtxOptionLayerTarget.
     void setImmediately(const T& v, const RtxOptionLayer* layer = nullptr) {
       assert(RtxOptionImpl::isInitialized() && "Trying to access an RtxOption before the config files have been loaded."); 
-      std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+      std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
       
       const RtxOptionLayer* targetLayer = getTargetLayer(layer);
       if (!targetLayer) {
@@ -439,7 +470,7 @@ namespace dxvk {
     // If layer is nullptr, uses the current target layer from RtxOptionLayerTarget.
     template<typename U = T, typename = std::enable_if_t<std::is_same_v<U, fast_unordered_set>>>
     void addHash(const XXH64_hash_t& value, const RtxOptionLayer* layer = nullptr) {
-      std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+      std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
       
       const RtxOptionLayer* targetLayer = getTargetLayer(layer);
       if (!targetLayer) {
@@ -461,7 +492,7 @@ namespace dxvk {
     // If layer is nullptr, uses the current target layer from RtxOptionLayerTarget.
     template<typename U = T, typename = std::enable_if_t<std::is_same_v<U, fast_unordered_set>>>
     void removeHash(const XXH64_hash_t& value, const RtxOptionLayer* layer = nullptr) {
-      std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+      std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
       
       const RtxOptionLayer* targetLayer = getTargetLayer(layer);
       if (!targetLayer) {
@@ -483,7 +514,7 @@ namespace dxvk {
     // If layer is nullptr, uses the current target layer from RtxOptionLayerTarget.
     template<typename U = T, typename = std::enable_if_t<std::is_same_v<U, fast_unordered_set>>>
     void clearHash(const XXH64_hash_t& value, const RtxOptionLayer* layer = nullptr) {
-      std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+      std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
       
       const RtxOptionLayer* targetLayer = getTargetLayer(layer);
       if (!targetLayer) {
@@ -509,11 +540,11 @@ namespace dxvk {
     template<typename U = T, typename = std::enable_if_t<std::is_same_v<U, fast_unordered_set>>>
     bool containsHash(const XXH64_hash_t& value) const {
       tagInvalidationScope();
-      return m_resolvedValue.hashSet->count(value) > 0;
+      return static_cast<const HashSetLayer*>(resolvedObject())->count(value) > 0;
     }
 
     T& getDefaultValue() const {
-      std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+      std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
       const T* value = getValuePtr<T>(RtxOptionLayer::getDefaultLayer());
       // Default value is always set at construction, so this should never be null
       assert(value != nullptr);
@@ -570,7 +601,7 @@ namespace dxvk {
 
     template<typename U = T, typename = std::enable_if_t<RtxOption<U>::isClampable()>>
     void setMinValue(const T& v) {
-      std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+      std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
       
       bool changed = setMinMaxValueHelper(v, minValue);
       if (changed) {
@@ -580,13 +611,13 @@ namespace dxvk {
 
     template<typename U = T, typename = std::enable_if_t<RtxOption<U>::isClampable()>>
     std::optional<T> getMinValue() const {
-      std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+      std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
       return getMinMaxValueHelper(minValue);
     }
 
     template<typename U = T, typename = std::enable_if_t<RtxOption<U>::isClampable()>>
     void setMaxValue(const T& v) {
-      std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+      std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
       bool changed = setMinMaxValueHelper(v, maxValue);
       if (changed) {
         markDirty();
@@ -595,7 +626,7 @@ namespace dxvk {
 
     template<typename U = T, typename = std::enable_if_t<RtxOption<U>::isClampable()>>
     std::optional<T> getMaxValue() const {
-      std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+      std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
       return getMinMaxValueHelper(maxValue);
     }
 
@@ -685,7 +716,7 @@ namespace dxvk {
         return *getResolvedValuePtr<T>();
       }
       countRtxOptionLock();
-      std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+      std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
       assert(RtxOptionImpl::isInitialized() && "Trying to access an RtxOption before the config files have been loaded.");
       tagInvalidationScope();
 #if RTX_OPTION_DEBUG_LOGGING
@@ -705,7 +736,7 @@ namespace dxvk {
 
     template <typename U, std::enable_if_t<std::is_same_v<U, T>, bool> = true>
     void setValue(const U& v, const RtxOptionLayer* layer = nullptr) {
-      std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+      std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
       assert(RtxOptionImpl::isInitialized() && "Trying to access an RtxOption before the config files have been loaded.");
       
       const RtxOptionLayer* targetLayer = getTargetLayer(layer);
@@ -765,13 +796,13 @@ namespace dxvk {
     // Get pointer to resolved value for structs and classes (non-POD), except fast_unordered_set
     template <typename ClassType, std::enable_if_t<!std::is_pod_v<ClassType> && !std::is_same_v<ClassType, fast_unordered_set>, bool> = true>
     ClassType* getResolvedValuePtr() const {
-      return reinterpret_cast<ClassType*>(const_cast<RtxOption*>(this)->m_resolvedValue.pointer);
+      return static_cast<ClassType*>(resolvedObject());
     }
     
     // Special case for fast_unordered_set: return pointer to the positives member of the internal HashSetLayer
     template <typename ClassType, std::enable_if_t<std::is_same_v<ClassType, fast_unordered_set>, bool> = true>
     ClassType* getResolvedValuePtr() const {
-      return &const_cast<RtxOption*>(this)->m_resolvedValue.hashSet->m_positives;
+      return &static_cast<HashSetLayer*>(resolvedObject())->m_positives;
     }
 
     // Get pointer to basic types for a specific layer (read-only - returns nullptr if not present)

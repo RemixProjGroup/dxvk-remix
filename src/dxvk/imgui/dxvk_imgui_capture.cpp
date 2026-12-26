@@ -55,6 +55,13 @@ namespace dxvk {
     const bool disableCapture = RtxOptions::getEnableAnyReplacements();
     if(RemixGui::CollapsingHeader("USD Scene Capture", ImGuiTreeNodeFlags_DefaultOpen)) {
       ImGui::Indent();
+      if (!capturer->isCaptureDirWritable()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 32, 0, 255));
+        ImGui::TextWrapped("Remix cannot write to the capture folder, so captures will not be saved:\n%s\n"
+                           "Move the game to a folder you can write to, or set DXVK_CAPTURE_PATH to one and restart the game.",
+                           util::RtxFileSys::path(util::RtxFileSys::Captures).string().c_str());
+        ImGui::PopStyleColor();
+      }
       ImGui::Text(disableCapture ? "Disable enhanced assets to enable capturing." : "Ready to capture.");
       ImGui::BeginDisabled(disableCapture);
       showSceneCapture(ctx);
@@ -64,6 +71,7 @@ namespace dxvk {
       }
       RemixGui::Separator();
       RemixGui::Checkbox("Correct baked world transforms", &GameCapturer::correctBakedTransformsObject());
+      RemixGui::Checkbox("Write each captured mesh in its own space", &GameCapturer::meshesInOwnSpaceObject());
       RemixGui::DragFloat("Max instance distance (0 = all)", &GameCapturer::maxInstanceDistanceObject(), 64.f, 0.f, 1000000.f, "%.0f");
       RemixGui::DragFloat("Meters per world unit (0 = scene scale)", &GameCapturer::metersPerUnitObject(), 0.001f, 0.f, 1000.f, "%.4f");
       RemixGui::DragInt("Max placements per instanced draw (0 = all)", &GameCapturer::maxHostInstancesPerDrawObject(), 16.f, 0, 1000000);

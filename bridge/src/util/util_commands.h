@@ -98,6 +98,8 @@ namespace Commands {
     RemixApi_UpdateInstances,
     RemixApi_DestroyInstances,
     RemixApi_ImportD3D9TextureVNext,
+    // Waits: whether the runtime's API initialized when the server started, as a remixapi_ErrorCode.
+    RemixApi_GetInitializationStatus,
 
     Bridge_SharedHeap_AddSeg,
     Bridge_SharedHeap_Alloc,
@@ -111,7 +113,6 @@ namespace Commands {
     Bridge_UnlinkVolumeResource,
     // These are not actually official D3D9 API calls.
     IDirect3DDevice9Ex_LinkSwapchain,
-    IDirect3DDevice9Ex_LinkBackBuffer,
     IDirect3DDevice9Ex_LinkAutoDepthStencil,
 
 
@@ -573,6 +574,7 @@ namespace Commands {
     case RemixApi_UpdateInstances: return "RemixApi_UpdateInstances";
     case RemixApi_DestroyInstances: return "RemixApi_DestroyInstances";
     case RemixApi_ImportD3D9TextureVNext: return "RemixApi_ImportD3D9TextureVNext";
+    case RemixApi_GetInitializationStatus: return "RemixApi_GetInitializationStatus";
 
     case Bridge_SharedHeap_AddSeg: return "SharedHeap_AddSeg";
     case Bridge_SharedHeap_Alloc: return "SharedHeap_Alloc";
@@ -582,7 +584,6 @@ namespace Commands {
     case Bridge_UnlinkVolumeResource: return "Bridge_UnlinkVolumeResource";
 
     case IDirect3DDevice9Ex_LinkSwapchain: return "IDirect3DDevice9Ex_LinkSwapchain";
-    case IDirect3DDevice9Ex_LinkBackBuffer: return "IDirect3DDevice9Ex_LinkBackBuffer";
     case IDirect3DDevice9Ex_LinkAutoDepthStencil: return "IDirect3DDevice9Ex_LinkAutoDepthStencil";
 
     case IDirect3D9Ex_QueryInterface: return "IDirect3D9Ex_QueryInterface";

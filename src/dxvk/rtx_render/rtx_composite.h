@@ -89,6 +89,12 @@ namespace dxvk {
     // On the up-side this resource is only allocated when needed
     Resources::Resource m_accumulatedFinalOutput;
 
+    // How lately something see-through covered each sky pixel, one image per frame in turn.
+    // Allocated only while rtx.rayreconstruction.clearSkyHistoryBehindParticles is in use.
+    Resources::Resource m_skyCover[2];
+    bool m_clearSkyHistory = false;
+    void createSkyCover(Rc<DxvkContext>& ctx, const VkExtent3D& downscaledExtent);
+
     RTX_OPTION("rtx", bool, enableFog, true, "");
     RTX_OPTION("rtx", bool, fogApplyToSky, true,
       "Applies depth-based fog to sky pixels that show no authored sky, so the void past the level fades into the fog. "
@@ -119,6 +125,11 @@ namespace dxvk {
     RTX_OPTION("rtx", float, stochasticAlphaBlendNormalSimilarity, 0.9f, "Min normal similarity for a valid neighbor.");
     RTX_OPTION("rtx", float, stochasticAlphaBlendDepthDifference, 0.1f, "Max depth difference for a valid neighbor.");
     RTX_OPTION("rtx", float, stochasticAlphaBlendPlanarDifference, 0.2f, "Max planar difference for a valid neighbor.");
+    RTX_OPTION("rtx", float, stochasticAlphaBlendBackingDistance, 0.0f,
+               "Lights a blended surface like the solid surface right behind it when the gap between them is at most this many world units. "
+               "0: off.\n"
+               "Use it when stains on walls or second layers of skin look too dark or take the colour of the surrounding fog. "
+               "The value should cover the gap between such a layer and its surface, and stay below the distance from a window pane to what is behind it.");
     RTX_OPTION("rtx", bool, stochasticAlphaBlendUseRadianceVolume, true, "Get radiance from radiance volume.");
     RTX_OPTION("rtx", float, stochasticAlphaBlendRadianceVolumeMultiplier, 1.0, "Radiance volume multiplier.");
     RTX_OPTION("rtx", bool, stochasticAlphaBlendEnableFilter, true, "Filter samples to suppress noise.");

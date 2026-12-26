@@ -206,6 +206,11 @@ namespace dxvk {
     RTX_OPTION("rtx.particles", float, timeScale, 1.f, "Time modifier, can be used to slow/speed up time.");
     RTX_OPTION_ARGS("rtx.particles", float, minScreenSize, 2.f, "Particles smaller than this on screen are not drawn, in pixels of the render resolution, which upscalers such as DLSS lower. Lower values keep small particles (snow, rain, sparks) visible farther away, at more cost.", args.minValue = 0.0f);
     RTX_OPTION_ARGS("rtx.particles", float, skyAmbientScale, 1.f, "Strength of the sky light on sky-lit particle materials (USD materials with sky_lit_particle, Remix API materials with remixapi_MaterialInfoOpaqueSkyLitParticleEXT) while a sky provider such as NUMOS is active. 1 is the sky's own light, 0 turns the sky light on particles off.", args.minValue = 0.0f);
+    RTX_OPTION("rtx.particles", bool, skyLitGameParticles, false,
+               "The particles the game draws itself, such as dust and smoke, also take the sky's light, scaled by rtx.particles.skyAmbientScale. "
+               "Without it only lamps and the sun light them, so in the shade they are black. It counts in frames in which the game draws a sky, "
+               "so rooms without one stay as they are. Nothing blocks this light, so smoke inside a building in an open world takes it too. "
+               "Particles the game adds to the picture, such as fire and sparks, are light sources and never take it.");
 
     RTX_OPTION("rtx.particles", bool, enableDiscontinuityGuard, false, "ON: when an emitter's one-frame motion deviates from a moving average of its recent velocity (swap / teleport / loop restart), collapse the spawn prev transform to the current one to kill the spawn ghost trail. This may fix bugs where particles seems to blur across large distances for one frame. Option may be removed when instance tracking becomes more reliable.");
     RTX_OPTION_ARGS("rtx.particles", float, discontinuityFactor, 3.0f, "Multiplier on an emitter's recent velocity (plus the floor) above which a one-frame deviation is treated as a discontinuity (swap / teleport), collapsing the spawn context's prev transform to the current one. Higher = more tolerant before snapping. Only used when rtx.particles.enableDiscontinuityGuard is ON.", args.minValue = 1.0f);

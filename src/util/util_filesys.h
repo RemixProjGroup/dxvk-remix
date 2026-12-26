@@ -38,6 +38,7 @@ namespace dxvk::util {
 
 bool createDirectories(const std::filesystem::path& path);
 std::optional<std::ofstream> createDirectoriesAndOpenFile(const std::filesystem::path& filePath);
+bool isDirWritable(const std::filesystem::path& dir);
 
 class RtxFileSys {
 public:

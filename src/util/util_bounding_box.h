@@ -21,6 +21,8 @@
 */
 #pragma once
 
+#include <cfloat>
+
 #include "util_matrix.h"
 #include "util_vector.h"
 #include "xxHash/xxhash.h"

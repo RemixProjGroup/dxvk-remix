@@ -52,6 +52,7 @@ namespace dxvk {
         }
 
         RemixGui::Checkbox("Force HDR sky", &RtxOptions::skyForceHDRObject());
+        RemixGui::Checkbox("Gamma Encoded HDR Sky", &RtxOptions::skyGammaEncodedObject());
 
         static const char* exts[] = { "256 (1.5MB vidmem)", "512 (6MB vidmem)", "1024 (24MB vidmem)",
           "2048 (96MB vidmem)", "4096 (384MB vidmem)", "8192 (1.5GB vidmem)" };
@@ -101,5 +102,10 @@ namespace dxvk {
       ImGui::EndTabBar();
     }
     ImGui::PopID();
+  }
+
+  void showUserSkyChoice() {
+    skyModeCombo.getKey(&RtxOptions::skyModeObject());
+    RemixGui::SetTooltipToLastRow("Original game sky shows the sky, clouds and weather of the game and its mods. Numos atmosphere shows a realistic sky that follows the game's weather.");
   }
 }

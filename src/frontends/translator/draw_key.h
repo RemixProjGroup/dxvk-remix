@@ -29,6 +29,8 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
+#include <optional>
 
 #include "resource_stamp.h"
 #include "../../util/util_matrix.h"
@@ -122,8 +124,12 @@ namespace dxvk {
       XXH64_hash_t skinViewHash = 0;
       // A coarse-keyed draw's place for the instance matcher: the world position of its first vertex, or the world
       // translation when that cannot be read. A draw whose vertices are already in world space has an identity world
-      // matrix, so its translation does not tell its objects apart. Not part of any key.
+      // matrix, so its translation does not tell its objects apart: a world-space captured draw has the place its
+      // shader draws it at here, and every other draw that is not coarse-keyed its world translation. Not part of any key.
       Vector3 anchor;
+      // How far from its last place the draw can still be an object that stood still there (InstanceMatcher::Query::reach).
+      // Not part of any key.
+      float reach = std::numeric_limits<float>::infinity();
       // A kContent draw's size in world units: the diagonal of its vertices' box, or 0 when it is not known. Not part of
       // any key.
       float extent = 0.f;
@@ -266,7 +272,37 @@ namespace dxvk {
                                         texgenMode, extra, boneHash, skinViewHash };
         h = XXH3_64bits_withSeed(parts, sizeof(parts), h);
         h = XXH3_64bits_withSeed(&textureTransform, sizeof(textureTransform), h);
-        return includeWorld ? XXH3_64bits_withSeed(&objectToWorld, sizeof(objectToWorld), h) : h;
+        return includeWorld ? withWorld(h) : h;
+      }
+
+      // The inputs key with the world matrix, from the one without it.
+      XXH64_hash_t withWorld(XXH64_hash_t inputsNoWorld) const {
+        return XXH3_64bits_withSeed(&objectToWorld, sizeof(objectToWorld), inputsNoWorld);
+      }
+    };
+
+    // The hashes the frontend works out from a draw's inputs. A caller that hands over the same draw again keeps them, since
+    // the inputs outside every key (the anchor, the reach) do not change them.
+    struct DrawKeys {
+      XXH64_hash_t identity = 0;       // identityKey
+      XXH64_hash_t inputs = 0;         // inputsKey with the vertex constants and the world matrix
+      XXH64_hash_t inputsNoWorld = 0;  // the same without the world matrix
+      XXH64_hash_t pass = 0;           // passKey
+      XXH64_hash_t signature = 0;      // contentSignature
+      XXH64_hash_t reset = 0;          // resetSignature, or 0 for a draw with a coarse key
+      bool versioned = false;
+
+      // passMaterial is the material identity that merges passes, or empty when the draw is not merged.
+      static DrawKeys of(const DrawInputs& in, const std::optional<XXH64_hash_t>& passMaterial) {
+        DrawKeys keys;
+        keys.identity = in.identityKey();
+        keys.inputsNoWorld = in.inputsKey(true, false);
+        keys.inputs = in.withWorld(keys.inputsNoWorld);
+        keys.pass = passMaterial.has_value() ? in.passKey(*passMaterial) : 0;
+        keys.signature = in.contentSignature();
+        keys.reset = in.usesCoarseKey() ? 0 : in.resetSignature();
+        keys.versioned = in.versioned();
+        return keys;
       }
     };
 

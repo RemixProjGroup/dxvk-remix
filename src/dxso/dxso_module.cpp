@@ -30,13 +30,42 @@ namespace dxvk {
     DxsoCaptureAnalysis capture;
     capture.textureModulationScale = analyzeTextureModulation(m_header.info(), m_code.iter());
     capture.samplerRoles = analyzeSamplerRoles(m_header.info(), m_code.iter());
-    capture.baseColor = analyzeBaseColor(m_header.info(), m_code.iter());
+    capture.baseColor = analyzeBaseColor(m_header.info(), m_code.iter(), false, &capture.samplerTexcoords);
     capture.litBaseColor = analyzeBaseColor(m_header.info(), m_code.iter(), true);
     capture.math = analyzeShaderMath(m_header.info(), m_code.iter());
+    capture.inputReach = analyzeInputReach(m_header.info(), m_code.iter());
+    if (m_header.info().type() == DxsoProgramType::PixelShader) {
+      capture.surfaceColour = analyzeSurfaceColour(m_header.info(), m_code.iter());
+    }
     if (m_header.info().type() == DxsoProgramType::VertexShader) {
       capture.outputConstants = analyzeOutputConstants(m_header.info(), m_code.iter());
+      capture.positionW = extractPositionW(m_header.info(), m_code.iter());
     }
     return capture;
+  }
+
+  DxsoCutout DxsoModule::analyzeCutout(uint32_t sampler, const float* pConstants, uint32_t constantCount) const {
+    return dxvk::analyzeCutout(m_header.info(), m_code.iter(), sampler, pConstants, constantCount);
+  }
+
+  DxsoCutout DxsoModule::analyzeFadeCut() const {
+    return dxvk::analyzeFadeCut(m_header.info(), m_code.iter());
+  }
+
+  DxsoColourForm DxsoModule::analyzeColourForm() const {
+    return dxvk::analyzeColourForm(m_header.info(), m_code.iter());
+  }
+
+  DxsoAlphaOutput DxsoModule::analyzeAlphaOutput(const float* pConstants, uint32_t constantCount) const {
+    return dxvk::analyzeAlphaOutput(m_header.info(), m_code.iter(), pConstants, constantCount);
+  }
+
+  DxsoVertexProgram DxsoModule::extractVertexProgram() const {
+    return dxvk::extractVertexProgram(m_header.info(), m_code.iter());
+  }
+
+  DxsoShaderMath DxsoModule::analyzeFullMath() const {
+    return analyzeShaderMath(m_header.info(), m_code.iter(), true);
   }
 
   DxsoPermutations DxsoModule::compile(
@@ -58,7 +87,8 @@ namespace dxvk {
     // A vertex shader whose normal output is traced captures it as rtx.worldSpaceCapture.normalOutput would.
     DxsoModuleInfo info = moduleInfo;
     if (m_header.info().type() == DxsoProgramType::VertexShader && info.options.autoOutputNormal && !info.options.captureOutputNormal) {
-      info.options.captureOutputNormal = traceNormalOutput(info.options.outputNormalUsage, info.options.outputNormalUsageIndex);
+      info.options.captureOutputNormal = traceNormalOutput(info.options.meshNormals, info.options.meshNormalsOfPlacedCopies,
+        info.options.outputNormalUsage, info.options.outputNormalUsageIndex);
     }
     m_capturesNormal = m_header.info().type() == DxsoProgramType::VertexShader && info.options.captureOutputNormal;
     m_capturedNormalUsage = info.options.outputNormalUsage;
@@ -246,107 +276,15 @@ namespace dxvk {
     return kinds;
   }
 
-  bool DxsoModule::traceNormalOutput(DxsoUsage& usage, uint32_t& usageIndex) const {
-    std::vector<DxsoInstructionContext> code;
-    {
-      DxsoDecodeContext decoder(m_header.info());
-      DxsoCodeIter iter = m_code.iter();
-      while (decoder.decodeInstruction(iter)) {
-        code.push_back(decoder.getInstructionContext());
-      }
+  bool DxsoModule::traceNormalOutput(bool meshNormals, bool placedCopies, DxsoUsage& usage, uint32_t& usageIndex) const {
+    if (!meshNormals) {
+      return dxsoNormalOutput(m_header.info(), m_code.iter(), false, usage, usageIndex);
     }
-    const auto key = [](const DxsoRegisterId& id) { return (uint32_t(id.type) << 16) | id.num; };
-
-    // The normal input, and the semantic of each output register.
-    std::unordered_map<uint32_t, uint32_t> normal;
-    std::unordered_map<uint32_t, DxsoSemantic> outputs;
-    for (const DxsoInstructionContext& ctx : code) {
-      if (ctx.instruction.opcode != DxsoOpcode::Dcl) {
-        continue;
-      }
-      if (ctx.dst.id.type == DxsoRegisterType::Input && ctx.dcl.semantic.usage == DxsoUsage::Normal && ctx.dcl.semantic.usageIndex == 0) {
-        normal[key(ctx.dst.id)] = 0xFu;
-      }
-      if (ctx.dst.id.type == DxsoRegisterType::Output) {
-        outputs[key(ctx.dst.id)] = ctx.dcl.semantic;
-      }
-    }
-    if (normal.empty()) {
+    // Such copies in shader model 3 get their normals without this option too, so they keep them.
+    if (!placedCopies && m_header.info().majorVersion() < 3 && dxsoPlacesCopiesFromTable(m_header.info(), m_code.iter())) {
       return false;
     }
-
-    // Each register's components that hold the normal: carried by component-wise operations, and built one component at
-    // a time by dot products with a transform. A cross product mixes in another vector and is not followed.
-    std::unordered_map<uint32_t, uint32_t> outputMasks;
-    std::vector<uint32_t> outputOrder;
-    for (const DxsoInstructionContext& ctx : code) {
-      const DxsoOpcode op = ctx.instruction.opcode;
-      if (op == DxsoOpcode::Dcl || op == DxsoOpcode::Def || op == DxsoOpcode::DefI || op == DxsoOpcode::DefB) {
-        continue;
-      }
-      uint32_t written = 0;
-      for (uint32_t c = 0; c < 4; ++c) {
-        written |= ctx.dst.mask[c] ? (1u << c) : 0u;
-      }
-      const bool dot = op == DxsoOpcode::Dp3 || op == DxsoOpcode::Dp4;
-      const bool carries = op == DxsoOpcode::Mov || op == DxsoOpcode::Mul || op == DxsoOpcode::Mad || op == DxsoOpcode::Add ||
-                           op == DxsoOpcode::Nrm || dot || op == DxsoOpcode::M3x3 || op == DxsoOpcode::M4x3 || op == DxsoOpcode::M3x4;
-      uint32_t result = 0;
-      if (carries) {
-        for (uint32_t s = 0; s < std::min(ctx.srcCount, 3u); ++s) {
-          const DxsoRegister& source = ctx.src[s];
-          if (source.id.type == DxsoRegisterType::Const) {
-            continue;
-          }
-          const auto found = normal.find(key(source.id));
-          if (found == normal.end() || found->second == 0) {
-            continue;
-          }
-          if (dot || op == DxsoOpcode::M3x3 || op == DxsoOpcode::M4x3 || op == DxsoOpcode::M3x4 || op == DxsoOpcode::Nrm) {
-            // The whole vector goes into each written component.
-            uint32_t read = 0;
-            for (uint32_t c = 0; c < 3; ++c) {
-              read |= 1u << source.swizzle[c];
-            }
-            if ((found->second & read) == read) {
-              result |= written;
-            }
-          } else {
-            for (uint32_t c = 0; c < 4; ++c) {
-              if ((written & (1u << c)) && (found->second & (1u << source.swizzle[c]))) {
-                result |= 1u << c;
-              }
-            }
-          }
-        }
-      }
-      const uint32_t dst = key(ctx.dst.id);
-      if (ctx.dst.id.type == DxsoRegisterType::Output) {
-        if (result != 0) {
-          if (outputMasks.count(dst) == 0) {
-            outputOrder.push_back(dst);
-          }
-          outputMasks[dst] |= result;
-        }
-      } else if (ctx.dst.id.type == DxsoRegisterType::Temp) {
-        uint32_t& mask = normal[dst];
-        mask = (mask & ~written) | result;
-      }
-    }
-
-    for (const uint32_t output : outputOrder) {
-      const auto semantic = outputs.find(output);
-      if (semantic == outputs.end() || semantic->second.usage == DxsoUsage::Color ||
-          semantic->second.usage == DxsoUsage::Position || semantic->second.usage == DxsoUsage::PositionT) {
-        continue;
-      }
-      if ((outputMasks[output] & 0x7u) == 0x7u) {
-        usage = semantic->second.usage;
-        usageIndex = semantic->second.usageIndex;
-        return true;
-      }
-    }
-    return false;
+    return dxsoNormalOutput(m_header.info(), m_code.iter(), true, usage, usageIndex);
   }
 
   void DxsoModule::runAnalyzer(

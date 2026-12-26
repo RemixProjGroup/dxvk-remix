@@ -938,11 +938,27 @@
 //!>       INDIRECT_SLIM_NO_POM
 //!>       INDIRECT_SLIM_LEAN_VISIBILITY=1
 
+/* The cache pass of the split SHaRC query (rtx.integrateIndirect.splitSharcQuery). It leaves every surface that the query
+   variants handle differently to them, so one kernel serves them all. */
+
+//!variant integrate_indirect_sharc_query_cache_pass_rayquery.comp
+//!>       ENABLE_SHARC=1
+//!>       SHARC_QUERY=1
+//!>       INDIRECT_SHARC_CACHE_PASS=1
+//!>       NEE_CACHE_ENABLE=0
+//!>       UNORDERED_RESOLVE_WBOIT
+//!>       INDIRECT_SLIM_NO_POM
+
 //!variant integrate_indirect_rayquery_wboit_lean.comp
 //!>       NEE_CACHE_ENABLE=0
 //!>       UNORDERED_RESOLVE_WBOIT
 //!>       INDIRECT_SLIM_NO_POM
 //!>       INDIRECT_SLIM_LEAN_VISIBILITY=1
+
+// The ray query SHaRC kernels the default settings bind get an `unordered` twin: the variant itself compiles out the
+// particles along indirect rays (INDIRECT_UNORDERED_RESOLVE=0) and is bound while
+// rtx.enableUnorderedResolveInIndirectRays is off, as at Medium and Low (RtFrameFeatures::indirectUnordered).
+//!twin unordered INDIRECT_UNORDERED_RESOLVE=0 integrate_indirect_sharc_update?_rayquery_wboit*_df integrate_indirect_sharc_query_rayquery_wboit*
 
 // The kernels the default settings bind get a `layers` twin: the variant itself compiles out the BSDF layer code
 // (OPAQUE_MATERIAL_BSDF_LAYERS=0) and is bound until a material with layers exists (RtFrameFeatures::bsdfLayers). The other
@@ -950,7 +966,10 @@
 // Of the SHaRC update kernels, only those of the default deferred flush (_df) get a twin. Ray generation kernels that
 // shade in the closest hit shader (the SHaRC query and the SER update) do not change with the define and get none.
 // The ray query SHaRC kernels shade inline.
-//!twin layers OPAQUE_MATERIAL_BSDF_LAYERS=0 integrate_indirect_sharc_*_df !integrate_indirect_sharc_update?_ser_wboit*_df integrate_indirect_sharc_query_rayquery*
+//!twin layers OPAQUE_MATERIAL_BSDF_LAYERS=0 integrate_indirect_sharc_*_df !integrate_indirect_sharc_update?_ser_wboit*_df integrate_indirect_sharc_query_rayquery* integrate_indirect_sharc_*_df_unordered
+// Each of them also gets a `paints` twin: the variant itself also compiles out the albedo mixed from several textures
+// (OPAQUE_MATERIAL_SHADER_LAYERS=0) and is bound until a layered material exists (RtFrameFeatures::shaderLayers).
+//!twin paints OPAQUE_MATERIAL_SHADER_LAYERS=0 integrate_indirect_sharc_*_df !integrate_indirect_sharc_update?_ser_wboit*_df integrate_indirect_sharc_query_rayquery* integrate_indirect_sharc_*_df_unordered !*_layers
 //!end-variants
 #define ATMOSPHERE_AVAILABLE
 

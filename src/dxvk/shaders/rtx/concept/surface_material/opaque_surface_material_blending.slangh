@@ -233,7 +233,7 @@ void chooseTextureOperationColor(inout vec3 target, uint8_t textureOperation, ve
   case uint(DxvkRtTextureOperation::Force_Modulate2x):
     target = min(float(1), textureArg1 * textureArg2 * float(2.0)); break;
   case uint(DxvkRtTextureOperation::Add):
-    target = textureArg1 + textureArg2; break;
+    target = min(vec3(1.0), textureArg1 + textureArg2); break;
   }
 }
 

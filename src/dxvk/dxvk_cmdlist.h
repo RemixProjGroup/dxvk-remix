@@ -270,6 +270,13 @@ namespace dxvk {
      * the command list completes execution.
      */
     void reset();
+
+    // Counts the recorded commands that do GPU work: draws, dispatches, render passes, clears, copies, buffer updates,
+    // resolves, blits, ray tracing and acceleration structure work. It never goes down, also not on reset, so a profiler
+    // can tell whether anything was recorded into this list between two points (RtxContext::setGpuWork).
+    uint64_t workCommandCount() const {
+      return m_workCommands;
+    }
     
     void updateDescriptorSets(
             uint32_t                      descriptorWriteCount,
@@ -324,6 +331,7 @@ namespace dxvk {
     void cmdBeginRenderPass(
       const VkRenderPassBeginInfo*  pRenderPassBegin,
             VkSubpassContents       contents) {
+      ++m_workCommands;
       m_vkd->vkCmdBeginRenderPass(m_execBuffer,
         pRenderPassBegin, contents);
     }
@@ -413,6 +421,7 @@ namespace dxvk {
     }
     
     void cmdLaunchCuKernel(VkCuLaunchInfoNVX launchInfo) {
+      ++m_workCommands;
       m_vkd->vkCmdCuLaunchKernelNVX(m_execBuffer, &launchInfo);
     }
     
@@ -424,6 +433,7 @@ namespace dxvk {
             uint32_t                regionCount,
       const VkImageBlit*            pRegions,
             VkFilter                filter) {
+      ++m_workCommands;
       m_vkd->vkCmdBlitImage(m_execBuffer,
         srcImage, srcImageLayout,
         dstImage, dstImageLayout,
@@ -436,6 +446,7 @@ namespace dxvk {
       const VkClearAttachment*      pAttachments,
             uint32_t                rectCount,
       const VkClearRect*            pRects) {
+      ++m_workCommands;
       m_vkd->vkCmdClearAttachments(m_execBuffer,
         attachmentCount, pAttachments,
         rectCount, pRects);
@@ -448,6 +459,7 @@ namespace dxvk {
       const VkClearColorValue*      pColor,
             uint32_t                rangeCount,
       const VkImageSubresourceRange* pRanges) {
+      ++m_workCommands;
       m_vkd->vkCmdClearColorImage(m_execBuffer,
         image, imageLayout, pColor,
         rangeCount, pRanges);
@@ -460,6 +472,7 @@ namespace dxvk {
       const VkClearDepthStencilValue* pDepthStencil,
             uint32_t                rangeCount,
       const VkImageSubresourceRange* pRanges) {
+      ++m_workCommands;
       m_vkd->vkCmdClearDepthStencilImage(m_execBuffer,
         image, imageLayout, pDepthStencil,
         rangeCount, pRanges);
@@ -473,6 +486,7 @@ namespace dxvk {
             uint32_t                regionCount,
       const VkBufferCopy*           pRegions) {
       m_cmdBuffersUsed.set(cmdBuffer);
+      ++m_workCommands;
 
       m_vkd->vkCmdCopyBuffer(getCmdBuffer(cmdBuffer),
         srcBuffer, dstBuffer,
@@ -488,6 +502,7 @@ namespace dxvk {
             uint32_t                regionCount,
       const VkBufferImageCopy*      pRegions) {
       m_cmdBuffersUsed.set(cmdBuffer);
+      ++m_workCommands;
 
       m_vkd->vkCmdCopyBufferToImage(getCmdBuffer(cmdBuffer),
         srcBuffer, dstImage, dstImageLayout,
@@ -504,6 +519,7 @@ namespace dxvk {
             uint32_t                regionCount,
       const VkImageCopy*            pRegions) {
       m_cmdBuffersUsed.set(cmdBuffer);
+      ++m_workCommands;
 
       m_vkd->vkCmdCopyImage(getCmdBuffer(cmdBuffer),
         srcImage, srcImageLayout,
@@ -520,6 +536,7 @@ namespace dxvk {
             uint32_t                regionCount,
       const VkBufferImageCopy*      pRegions) {
       m_cmdBuffersUsed.set(cmdBuffer);
+      ++m_workCommands;
 
       m_vkd->vkCmdCopyImageToBuffer(getCmdBuffer(cmdBuffer),
         srcImage, srcImageLayout, dstBuffer,
@@ -545,6 +562,7 @@ namespace dxvk {
             uint32_t                x,
             uint32_t                y,
             uint32_t                z) {
+      ++m_workCommands;
       m_vkd->vkCmdDispatch(m_execBuffer, x, y, z);
     }
     
@@ -552,6 +570,7 @@ namespace dxvk {
     void cmdDispatchIndirect(
             VkBuffer                buffer,
             VkDeviceSize            offset) {
+      ++m_workCommands;
       m_vkd->vkCmdDispatchIndirect(
         m_execBuffer, buffer, offset);
     }
@@ -562,6 +581,7 @@ namespace dxvk {
             uint32_t                instanceCount,
             uint32_t                firstVertex,
             uint32_t                firstInstance) {
+      ++m_workCommands;
       m_vkd->vkCmdDraw(m_execBuffer,
         vertexCount, instanceCount,
         firstVertex, firstInstance);
@@ -573,6 +593,7 @@ namespace dxvk {
             VkDeviceSize            offset,
             uint32_t                drawCount,
             uint32_t                stride) {
+      ++m_workCommands;
       m_vkd->vkCmdDrawIndirect(m_execBuffer,
         buffer, offset, drawCount, stride);
     }
@@ -585,6 +606,7 @@ namespace dxvk {
             VkDeviceSize            countOffset,
             uint32_t                maxDrawCount,
             uint32_t                stride) {
+      ++m_workCommands;
       m_vkd->vkCmdDrawIndirectCountKHR(m_execBuffer,
         buffer, offset, countBuffer, countOffset, maxDrawCount, stride);
     }
@@ -596,6 +618,7 @@ namespace dxvk {
             uint32_t                firstIndex,
             uint32_t                vertexOffset,
             uint32_t                firstInstance) {
+      ++m_workCommands;
       m_vkd->vkCmdDrawIndexed(m_execBuffer,
         indexCount, instanceCount,
         firstIndex, vertexOffset,
@@ -608,6 +631,7 @@ namespace dxvk {
             VkDeviceSize            offset,
             uint32_t                drawCount,
             uint32_t                stride) {
+      ++m_workCommands;
       m_vkd->vkCmdDrawIndexedIndirect(m_execBuffer,
         buffer, offset, drawCount, stride);
     }
@@ -620,6 +644,7 @@ namespace dxvk {
             VkDeviceSize            countOffset,
             uint32_t                maxDrawCount,
             uint32_t                stride) {
+      ++m_workCommands;
       m_vkd->vkCmdDrawIndexedIndirectCountKHR(m_execBuffer,
         buffer, offset, countBuffer, countOffset, maxDrawCount, stride);
     }
@@ -632,6 +657,7 @@ namespace dxvk {
             VkDeviceSize            counterBufferOffset,
             uint32_t                counterOffset,
             uint32_t                vertexStride) {
+      ++m_workCommands;
       m_vkd->vkCmdDrawIndirectByteCountEXT(m_execBuffer,
         instanceCount, firstInstance, counterBuffer,
         counterBufferOffset, counterOffset, vertexStride);
@@ -674,7 +700,22 @@ namespace dxvk {
             VkDeviceSize            dstOffset,
             VkDeviceSize            size,
             uint32_t                data) {
+      ++m_workCommands;
       m_vkd->vkCmdFillBuffer(m_execBuffer,
+        dstBuffer, dstOffset, size, data);
+    }
+
+
+    void cmdFillBuffer(
+            DxvkCmdBuffer           cmdBuffer,
+            VkBuffer                dstBuffer,
+            VkDeviceSize            dstOffset,
+            VkDeviceSize            size,
+            uint32_t                data) {
+      m_cmdBuffersUsed.set(cmdBuffer);
+      ++m_workCommands;
+
+      m_vkd->vkCmdFillBuffer(getCmdBuffer(cmdBuffer),
         dstBuffer, dstOffset, size, data);
     }
     
@@ -724,8 +765,7 @@ namespace dxvk {
         // This workaround can be removed once upstream logic is integrated and verified to work correctly.
         m_cmdBuffersUsed.set(DxvkCmdBuffer::InitBuffer);
 
-        m_vkd->vkCmdResetQueryPool(
-          m_initBuffer, queryPool, queryId, 1);
+        m_queryResets.emplace_back(queryPool, queryId);
         // NV-DXVK end
       } else {
         m_cmdBuffersUsed.set(DxvkCmdBuffer::InitBuffer);
@@ -760,6 +800,7 @@ namespace dxvk {
             VkImageLayout           dstImageLayout,
             uint32_t                regionCount,
       const VkImageResolve*         pRegions) {
+      ++m_workCommands;
       m_vkd->vkCmdResolveImage(m_execBuffer,
         srcImage, srcImageLayout,
         dstImage, dstImageLayout,
@@ -774,6 +815,7 @@ namespace dxvk {
             VkDeviceSize            dataSize,
       const void*                   pData) {
       m_cmdBuffersUsed.set(cmdBuffer);
+      ++m_workCommands;
 
       m_vkd->vkCmdUpdateBuffer(getCmdBuffer(cmdBuffer),
         dstBuffer, dstOffset, dataSize, pData);
@@ -844,6 +886,7 @@ namespace dxvk {
         uint32_t                               width,
         uint32_t                               height,
         uint32_t                               depth) {
+        ++m_workCommands;
         m_vkd->vkCmdTraceRaysKHR(m_execBuffer, pRaygenShaderBindingTable, pMissShaderBindingTable, pHitShaderBindingTable, pCallableShaderBindingTable, width, height, depth);
     }
 
@@ -854,6 +897,7 @@ namespace dxvk {
         const VkStridedDeviceAddressRegionKHR* pHitShaderBindingTable,
         const VkStridedDeviceAddressRegionKHR* pCallableShaderBindingTable,
         VkDeviceAddress                        indirectDeviceAddress) {
+        ++m_workCommands;
         m_vkd->vkCmdTraceRaysIndirectKHR(m_execBuffer, pRaygenShaderBindingTable, pMissShaderBindingTable, pHitShaderBindingTable, pCallableShaderBindingTable, indirectDeviceAddress);
     }
     // NV-DXVK end
@@ -861,8 +905,10 @@ namespace dxvk {
     void cmdWriteTimestamp(
             VkPipelineStageFlagBits pipelineStage,
             VkQueryPool             queryPool,
-            uint32_t                query) {
-      m_vkd->vkCmdWriteTimestamp(m_execBuffer,
+            uint32_t                query,
+            DxvkCmdBuffer           cmdBuffer = DxvkCmdBuffer::ExecBuffer) {
+      m_cmdBuffersUsed.set(cmdBuffer);
+      m_vkd->vkCmdWriteTimestamp(getCmdBuffer(cmdBuffer),
         pipelineStage, queryPool, query);
     }
 
@@ -875,6 +921,7 @@ namespace dxvk {
         uint32_t                      infoCount,
         const VkMicromapBuildInfoEXT* pInfos) {
         m_perfInfo.micromapBuilds += infoCount;
+        ++m_workCommands;
         m_vkd->vkCmdBuildMicromapsEXT(m_execBuffer, infoCount, pInfos);
     }
 
@@ -884,6 +931,7 @@ namespace dxvk {
         const VkAccelerationStructureBuildRangeInfoKHR* const* ppBuildRangeInfos)
     {
         m_perfInfo.accelBuilds += infoCount;
+        ++m_workCommands;
         m_vkd->vkCmdBuildAccelerationStructuresKHR(m_execBuffer, infoCount, pInfos, ppBuildRangeInfos);
     }
 
@@ -894,6 +942,7 @@ namespace dxvk {
         const uint32_t* pIndirectStrides,
         const uint32_t* const* ppMaxPrimitiveCounts)
     {
+        ++m_workCommands;
         m_vkd->vkCmdBuildAccelerationStructuresIndirectKHR(m_execBuffer, infoCount, pInfos, pIndirectDeviceAddresses, pIndirectStrides, ppMaxPrimitiveCounts);
     }
 
@@ -906,18 +955,21 @@ namespace dxvk {
     void vkCmdCopyAccelerationStructureKHR(
         const VkCopyAccelerationStructureInfoKHR* pInfo)
     {
+        ++m_workCommands;
         m_vkd->vkCmdCopyAccelerationStructureKHR(m_execBuffer, pInfo);
     }
 
     void vkCmdCopyAccelerationStructureToMemoryKHR(
         const VkCopyAccelerationStructureToMemoryInfoKHR* pInfo)
     {
+        ++m_workCommands;
         m_vkd->vkCmdCopyAccelerationStructureToMemoryKHR(m_execBuffer, pInfo);
     }
 
     void vkCmdCopyMemoryToAccelerationStructureKHR(
         const VkCopyMemoryToAccelerationStructureInfoKHR* pInfo)
     {
+        ++m_workCommands;
         m_vkd->vkCmdCopyMemoryToAccelerationStructureKHR(m_execBuffer, pInfo);
     }
 
@@ -962,6 +1014,7 @@ namespace dxvk {
     VkSemaphore         m_sdmaSemaphore = VK_NULL_HANDLE;
     
     DxvkCmdBufferFlags  m_cmdBuffersUsed;
+    uint64_t            m_workCommands = 0;
     DxvkLifetimeTracker m_resources;
     DxvkDescriptorPoolTracker m_descriptorPoolTracker;
     DxvkSignalTracker   m_signalTracker;
@@ -970,6 +1023,10 @@ namespace dxvk {
     DxvkBufferTracker   m_bufferTracker;
     DxvkStatCounters    m_statCounters;
     PerfInfo            m_perfInfo;
+    // The queries this list uses first. recordQueryResets joins them to ranges at the end of the init buffer.
+    std::vector<std::pair<VkQueryPool, uint32_t>> m_queryResets;
+
+    void recordQueryResets();
 
     VkResult submitToQueue(
             VkQueue               queue,

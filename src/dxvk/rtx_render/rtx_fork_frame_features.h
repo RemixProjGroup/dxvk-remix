@@ -33,6 +33,8 @@ namespace dxvk {
       kSceneTranslucentDynamic   = 1u << 7,  // a translucent view-model / player-model instance
       kSceneUnorderedEmpty       = 1u << 8,  // the unordered TLAS is empty
       kSceneBsdfLayers           = 1u << 9,  // a material with BSDF layers, such as a clear coat (sticky); the G-buffer table does not read it
+      kSceneShaderLayers         = 1u << 10, // a material whose albedo is mixed from several textures (sticky); selects the `paints` twins
+      kSceneThinOpaqueShadows    = 1u << 11, // a thin-opaque material that shadow rays do not take as a cutout: not thin-walled
       // Material bits. The direct integrator's variant table reads the render-target,
       // legacy, eye and texture-ops bits.
       kSceneTranslucentInstance  = 1u << 16, // live count of instances bound to a translucent material
@@ -63,9 +65,10 @@ namespace dxvk {
       kModeSamplerBvh                 = 1u << 13,
       kModeBvhSelectPass              = 1u << 14,
       kModeAtmosphereNee              = 1u << 15,
-      // 1u << 16 is unused.
+      kModeReliefExtras               = 1u << 16, // SCCR with the shell march or the wall projection on
       kModeDebugView                  = 1u << 17,
-      // 1u << 18 and 1u << 19 are unused.
+      kModeIndirectUnordered          = 1u << 18, // indirect rays resolve particles and other unordered surfaces
+      // 1u << 19 is unused.
     };
 
     static constexpr uint32_t kLightTypeCount = 5; // sphere, rect, disk, cylinder, distant (light_types.h)
@@ -88,6 +91,7 @@ namespace dxvk {
       uint32_t translucent = 0;
       uint32_t raytracedRenderTarget = 0;
       bool stickyThinOpaque = false;
+      bool stickyThickThinOpaque = false;
       bool stickyThinFilm = false;
       bool stickyRayPortal = false;
       // Surfaces per core class (opaque, translucent, skin SSS, fallback) while the core table is current.
@@ -98,11 +102,23 @@ namespace dxvk {
     bool has(SceneBit bit) const { return (scene & bit) != 0; }
     // The kernels with the BSDF layer code are bound: the `layers` twins (docs/ShaderVariants.md, "Twins").
     bool bsdfLayers() const { return has(kSceneBsdfLayers); }
+    // The kernels with the layered albedo are bound: the `paints` twins, or the `layers` twins, which carry it too
+    // (documentation/ShaderLayers.md).
+    bool shaderLayers() const { return has(kSceneShaderLayers); }
+    // The displaced G-buffer kernels with the SCCR shell march and wall projection are bound: the `relief` twins.
+    bool reliefExtras() const { return hasMode(kModeReliefExtras); }
+    // The SHaRC kernels with the unordered resolve along indirect rays are bound: the `unordered` twins.
+    bool indirectUnordered() const { return hasMode(kModeIndirectUnordered); }
     bool hasMode(ModeBit bit) const { return (mode & bit) != 0; }
   };
 
   // Builds this frame's mask from `args` (this frame's RaytraceArgs) and the scene, accel and instance managers.
   RtFrameFeatures computeFrameFeatures(RtxContext& ctx, const RaytraceArgs& args);
+
+  // The options can turn RtFrameFeatures::reliefExtras on, once the scene has a displaced material.
+  bool reliefExtrasConfigured();
+  // The options turn RtFrameFeatures::indirectUnordered on.
+  bool indirectUnorderedConfigured();
 
   // [FrameFeatures] line: when the scene bits, mode bits, light-type presence or sticky flags change, at most once per
   // 60 frames (the settled state is still logged), while any slim-variant option, liveMaterialCounts or the material

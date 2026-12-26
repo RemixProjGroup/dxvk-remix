@@ -33,6 +33,7 @@
 #include "rtx_gpu_crash_recorder.h"
 #include "rtx_staging.h"
 #include "rtx_point_instancer_system.h"
+#include "rtx_slot_ranges.h"
 #include "../util/util_vector.h"
 #include "../util/util_matrix.h"
 #include "../util/util_struct_hash.h"
@@ -45,6 +46,33 @@ class ResourceCache;
 class CameraManager;
 class OpacityMicromapManager;
 class OmmRequest;
+
+// The surface table of a frame: one entry per run of slots (see rtx_slot_ranges.h), in slot order. An ordinary surface is a
+// run of one slot, and a point instancer is one run of a slot per placement.
+struct SurfaceTable {
+  slot_ranges::SlotLayout layout;
+  std::vector<RtInstance*> instances;
+  std::vector<uint32_t> firstIndexOffsets; // The index offset of a split (billboard) geometry, 0 otherwise.
+
+  uint32_t slotCount() const { return layout.slotCount(); }
+  size_t runCount() const { return instances.size(); }
+  const std::vector<slot_ranges::SlotRun>& runs() const { return layout.runs(); }
+
+  void clear() { resize(0, 0); }
+
+  void resize(size_t runCount, uint32_t slotCount) {
+    layout.resize(runCount, slotCount);
+    instances.resize(runCount);
+    firstIndexOffsets.resize(runCount);
+  }
+
+  // Returns the first slot of the new run.
+  uint32_t append(RtInstance* instance, uint32_t count = 1, uint32_t firstIndexOffset = 0) {
+    instances.push_back(instance);
+    firstIndexOffsets.push_back(firstIndexOffset);
+    return layout.append(count);
+  }
+};
 
 // AccelManager is responsible for maintaining the acceleration structures (BLAS and TLAS)
 class AccelManager : public CommonDeviceObject {
@@ -172,6 +200,10 @@ public:
              "every few frames otherwise moves between the static and the volatile buckets and rebuilds both, with all "
              "the static geometry they hold. The first upload of new geometry does not count. Volatile buckets fold back "
              "into their static cluster only while rtx.accel.clusterYoungFrames is above 0. 0 = off.");
+  RTX_OPTION("rtx.accel", bool, logParticles, false,
+             "Diagnostic: logs in every frame what the ray tracing scene holds of each particle instance: whether a TLAS has "
+             "it, its mask and flags, its place, its triangles, and the frames its geometry and its BLAS were last written. For "
+             "particles that vanish for single frames. Writes several lines per frame.");
 
   AccelManager(AccelManager const&) = delete;
   AccelManager& operator=(AccelManager const&) = delete;
@@ -185,11 +217,11 @@ public:
   const Rc<DxvkBuffer> getSurfaceMappingBuffer() const { return m_surfaceMappingBuffer; }
 
   const Rc<DxvkBuffer> getCurrentFramePrimitiveIDPrefixSumBuffer() const {
-    return m_primitiveIDPrefixSumBuffer;
+    return m_primitiveIdPrefixSums[m_currentPrefixSum].buffer;
   }
 
   const Rc<DxvkBuffer> getLastFramePrimitiveIDPrefixSumBuffer() const {
-    return m_primitiveIDPrefixSumBufferLastFrame;
+    return m_primitiveIdPrefixSums[m_currentPrefixSum ^ 1].buffer;
   }
 
   const Rc<DxvkBuffer> getBillboardsBuffer() const { return m_billboardsBuffer; }
@@ -213,6 +245,9 @@ public:
   // frame may still trace that frame's TLAS, which references them.
   void retireDynamicBlas(const Rc<DxvkContext>& ctx, BlasEntry& blasEntry);
 
+  // rtx.accel.logParticles.
+  void logParticleInstances(const InstanceManager& instanceManager) const;
+
   // Prepares instance buffers for rendering by the GPU
   void prepareSceneData(Rc<DxvkContext> ctx, class DxvkBarrierSet& execBarriers, InstanceManager& instanceManager);
 
@@ -233,10 +268,9 @@ public:
 
   // rtx.accelIncrementalSelfCheckFrames ([PointInstancerCheck]): the point-instancer batches, the surface
   // slots they write on the GPU and the surface / material slots the CPU leaves to them must agree. Run
-  // before dispatchPointInstancerCulling. materialSlotFlags: the per-slot flags of this frame's
-  // incremental material upload (null if it did not run), in which materialGpuOwnedFlag marks a slot left
-  // to the GPU.
-  void selfCheckPointInstancers(const std::vector<uint8_t>* materialSlotFlags, uint8_t materialGpuOwnedFlag);
+  // before dispatchPointInstancerCulling. materialRuns: the runs of this frame's surface material upload
+  // (null if it did not run), whose slots after the first are left to the GPU.
+  void selfCheckPointInstancers(const std::vector<slot_ranges::SlotRun>* materialRuns);
 
   void buildTlas(Rc<DxvkContext> ctx);
 
@@ -245,17 +279,15 @@ public:
   // Returns the number of live BLAS objects
   static uint32_t getBlasCount();
 
-  uint32_t getSurfaceCount() const { return m_reorderedSurfaces.size(); }
+  uint32_t getSurfaceCount() const { return m_surfaceTable.slotCount(); }
   // This frame's point-instancer batches. dispatchPointInstancerCulling resolves their TLAS instance byte offsets.
   const std::vector<PointInstancerBatch>& getPointInstancerBatches() const { return m_pointInstancerBatches; }
   // The TLAS instance records (VkAccelerationStructureInstanceKHR) of every TLAS type.
   const Rc<DxvkBuffer>& getInstanceBuffer() const { return m_vkInstanceBuffer; }
-  const std::vector<RtInstance*>& getOrderedInstances() const { return m_reorderedSurfaces; }
-  // Per surface slot, the index offset of a split (billboard) geometry, 0 otherwise.
-  const std::vector<uint32_t>& getOrderedInstanceFirstIndexOffsets() const { return m_reorderedSurfacesFirstIndexOffset; }
+  const SurfaceTable& getSurfaceTable() const { return m_surfaceTable; }
 
   // Returns true if the last mergeInstancesIntoBlas call took the fast-skip
-  // path (scene generation unchanged).  When true, m_reorderedSurfaces and
+  // path (scene generation unchanged).  When true, m_surfaceTable and
   // all BLAS/surface data are identical to the previous frame, so callers
   // can skip redundant GPU uploads (e.g. surface materials).
   bool wasSceneUnchangedThisFrame() const { return m_sceneUnchangedThisFrame; }
@@ -313,6 +345,21 @@ public:
   // allocates what it needs. Returns the size dropped.
   VkDeviceSize trimScratchBuffer();
 
+  // Why a geometry's own BLAS was fully built and not refit.
+  enum class BuildCause : uint32_t {
+    NewGeometry,    // it had no BLAS
+    OtherSize,      // the BLAS would have another size, as with other vertex or triangle counts
+    OtherTriangles, // the index data changed in place
+    OtherFlags,     // static geometry that starts to change, or changing geometry that came to rest
+    HiddenVertices,
+    MicromapBinding,
+    HadMicromap,    // a BLAS with a micromap is never refit
+    Compacted,
+    RefitLimit,
+    Particles,
+    Count
+  };
+
   // Build activity accumulated since the last takeBuildStats() call, for the [AccelMem] log.
   struct BuildStats {
     uint32_t frames = 0;
@@ -338,8 +385,12 @@ public:
     uint32_t clusterFolds = 0;          // aged young buckets folded into their cluster
     // Per-geometry (dynamic / shared) BLAS work
     uint32_t dynamicBuilt = 0;
+    uint32_t dynamicBuiltBy[uint32_t(BuildCause::Count)] = {};
     uint32_t dynamicRefit = 0;
     uint32_t refitLimitRebuilds = 0;    // rtx.maxBlasRefitsBeforeRebuild
+    uint32_t hiddenVertexRebuilds = 0;  // refits of geometry that can hide vertices, rebuilt instead
+    uint32_t hiddenVertexRefits = 0;    // refits of geometry that can hide vertices, taken because it hides the same ones
+    uint32_t changingWithoutOmm = 0;    // rtx.opacityMicromap.changingGeometryFrames
     uint32_t particleRebuilds = 0;      // rtx.rebuildParticleBlas
     uint32_t particleSpareReuses = 0;   // ... of which went into the geometry's spare BLAS
     uint32_t ommBlasRefitsAvoided = 0;  // rtx.mergedBlasNoRefitOfOmmBlas
@@ -409,6 +460,7 @@ public:
   // rtx.accelDirtyLogTopN: logs [AccelDirty] (top N meshes dirtying merged buckets since the
   // last call) and [AccelSpatial] (merged bucket extent / overlap), then resets the tally.
   void logDirtyAttribution(uint32_t topN, uint32_t frames, const std::vector<RtInstance*>& liveInstances);
+  static const char* buildCauseName(BuildCause cause);
 
 private:
   enum class DirtyReason : uint32_t { Move, Hide, Geometry, Omm, Relinked, KeyChange, Identity, Count };
@@ -421,37 +473,53 @@ private:
     bool skinned = false;
   };
   std::unordered_map<uint64_t, DirtyAttribution> m_dirtyAttribution;
+  // rtx.accelDirtyLogTopN: the full builds of geometry with a BLAS of its own, by color texture, since a new geometry
+  // has a new hash each time.
+  struct BuildAttribution {
+    uint32_t counts[uint32_t(BuildCause::Count)] = {};
+    uint32_t total = 0;
+    uint32_t prims = 0;
+    Vector3 samplePos;
+  };
+  std::unordered_map<uint64_t, BuildAttribution> m_buildAttribution;
   float m_lastMergedBucketCellSize = 0.f;
   // The first frame at which a cached young / volatile bucket can fold (UINT32_MAX = none).
   uint32_t m_nextClusterFoldFrame = UINT32_MAX;
   // rtx.accel.originTranslation: sum of origin-shift deltas so far (render = absolute + shift).
   double m_originShift[3] = { 0.0, 0.0, 0.0 };
   void noteDirtyInstance(const RtInstance& instance, DirtyReason reason);
+  void noteFullBuild(const RtInstance& instance, BuildCause cause);
 
-  struct SurfaceInfo {
-    uint32_t surfaceMaterialIndex;
+  // A run of surfaces that use unordered approximations, for rtx.trackParticleObjects.
+  struct ParticleSurfaces {
+    slot_ranges::SlotRun slots;
+    uint32_t surfaceMaterialIndex = 0;
     Vector3 worldPosition;
+    bool isCandidate = false; // The surface has geometry in an acceleration structure.
   };
 
-  // Persistent containers to reduce frame to frame reallocations in ::buildParticleSurfaceMapping()
-  struct {
-    std::vector<AccelManager::SurfaceInfo> surfaceInfoLists[2];   // Two containers for subsequent frames, ping-pong framed to frame
-    uint32_t currIndex = 0;
-    uint32_t prevIndex = 1;
-  } buildParticleSurfaceMappingFuncState;
+  // The unordered surfaces of this frame and of the previous one, in slot order.
+  std::vector<ParticleSurfaces> m_particleSurfaces;
+  std::vector<ParticleSurfaces> m_previousParticleSurfaces;
 
-  // Persistent containers to reduce frame to frame reallocations in ::uploadSurfaceData()
+  // A previous surface index and the surface index that holds the same surface now.
+  struct SurfaceMapping {
+    uint32_t previous;
+    uint32_t current;
+  };
+
+  // Persistent containers to reduce frame to frame reallocations in ::uploadSurfaceData(), with one entry per run.
   struct {
-    std::vector<unsigned char> surfacesGPUData;
-    std::vector<uint32_t> surfaceIndexMapping;
+    std::vector<uint32_t> previousIndices; // previous-frame index to map to the run, or SURFACE_INDEX_INVALID
+    std::vector<ParticleSurfaces> particles; // an empty run where the surface does not use unordered approximations
+    std::vector<SurfaceMapping> mappings;
     uint32_t previousFrameSurfaceCount = 0; // Tracks last frame's surface count for mapping coverage
-    std::vector<bool> gpuOwnedSurface;      // point-instancer slots written by the GPU culling pass
-    // rtx.parallelSurfaceUpload: per-surface results of the parallel pass.
-    std::vector<uint8_t> slotFlags;         // kSlot* bits
-    std::vector<uint32_t> slotPrevIndex;    // previous-frame index to map to this slot, or SURFACE_INDEX_INVALID
   } uploadSurfaceDataFuncState;
-  static constexpr uint8_t kSlotDirty = 1, kSlotGpuOwned = 2, kSlotParticle = 4;
-  void uploadSurfaceDataParallel(Rc<DxvkContext> ctx, std::vector<unsigned char>& surfacesGPUData, std::vector<uint32_t>& surfaceIndexMapping);
+  // Fills m_surfaceRecords, m_primitiveCounts and the mapping inputs. Returns the largest previous surface index.
+  uint32_t writeSurfaceRecords(uint64_t textureScrollTimeUs);
+  void collectSurfaceMappings();
+  void addParticleSurfaceMappings(uint32_t mappingSize);
+  void selfCheckSurfaceUpload(uint64_t textureScrollTimeUs, uint32_t mappingSize);
   uint32_t m_surfaceUploadCheckMismatches = 0;
 
   void buildBlases(Rc<DxvkContext> ctx, DxvkBarrierSet& execBarriers,
@@ -466,6 +534,36 @@ private:
   void addBlas(RtInstance* instance, BlasEntry* blasEntry, const Matrix4* instanceToObject, bool separateUnordered);
   void addPointInstancerBlas(RtInstance* rtInstance, BlasEntry* blasEntry);
 
+  // The surface slots of a point instancer, decided every frame by planPointInstancers.
+  struct PointInstancerPlacement {
+    std::shared_ptr<const std::vector<Matrix4>> boundsSource; // The placements the bounds were made from.
+    slot_ranges::PlacementBounds bounds;
+    bool outOfRange = false; // All its placements are beyond the culling radius.
+    uint32_t slotCount = 0; // 0 while it is left out of the frame.
+  };
+  std::unordered_map<const RtInstance*, PointInstancerPlacement> m_pointInstancerPlacements;
+  // The point instancers of the last rebuild that are not placed as zero-mask instances.
+  std::vector<RtInstance*> m_pointInstancers;
+  std::vector<slot_ranges::SlotRequest> m_slotRequestScratch;
+  uint32_t m_pointInstancerSlotBudget = 0;
+  // Decides how many slots each point instancer gets: none when the culling pass would hide all its copies, and otherwise
+  // as many as the limit of the surface table allows.
+  // Returns true when that differs from the last call.
+  bool planPointInstancers(const CameraManager& cameraManager);
+  uint32_t getPointInstancerSlots(const RtInstance* instance) const;
+  // The surfaces and copies that did not fit into the surface table.
+  struct DroppedSurfaces {
+    uint32_t ordinary = 0;
+    uint64_t copies = 0;
+    uint64_t allCopies = 0;
+    uint32_t instancers = 0;
+    uint32_t allInstancers = 0;
+  };
+  DroppedSurfaces m_droppedSurfaces;
+  DroppedSurfaces m_loggedDroppedSurfaces;
+  uint32_t m_droppedSurfacesLogFrame = 0;
+  void logDroppedSurfaces();
+
   void createBlasBuffersAndInstances(Rc<DxvkContext> ctx, 
                                      const std::vector<std::unique_ptr<BlasBucket>>& blasBuckets,
                                      std::vector<VkAccelerationStructureBuildGeometryInfoKHR>& blasToBuild,
@@ -478,17 +576,13 @@ private:
   bool chooseTlasRefit(Tlas::Type type, VkBuildAccelerationStructureFlagsKHR flags, uint32_t numInstances,
                        const DxvkAccelStructure* source);
 
-  void buildParticleSurfaceMapping(std::vector<uint32_t>& surfaceIndexMapping, bool infoGathered = false);
-  void fillPrimitiveCountsSerial();
-  void finishPrimitiveIdPrefixSum();
-  bool m_particleInfoGathered = false;
+  void uploadPrimitiveIdPrefixSum(const Rc<DxvkContext>& ctx);
 
   bool validateUpdateMode(const VkAccelerationStructureBuildGeometryInfoKHR& oldInfo, const VkAccelerationStructureBuildGeometryInfoKHR& newInfo);
 
-  std::vector<RtInstance*> m_reorderedSurfaces;
-  std::vector<uint32_t> m_reorderedSurfacesFirstIndexOffset;
-  std::vector<uint32_t> m_reorderedSurfacesPrimitiveIDPrefixSum;              // Exclusive prefix sum for this frame's surface primitive count array
-  std::vector<uint32_t> m_reorderedSurfacesPrimitiveIDPrefixSumLastFrame;     // Exclusive prefix sum for last frame's surface primitive count array
+  SurfaceTable m_surfaceTable;
+  // The number of primitive IDs each surface of a run takes (countPrimitiveIds), gathered by every uploadSurfaceData.
+  std::vector<uint32_t> m_primitiveCounts;
   std::vector<VkAccelerationStructureInstanceKHR> m_mergedInstances[Tlas::Count];
   AccelSizeCache m_tlasSizeCache[Tlas::Count];
   std::vector<Rc<PooledBlas>> m_blasPool;
@@ -536,12 +630,12 @@ private:
   // --- Dynamics-only rebuild cached state ---
   // Per-bucket cache from the last build.  Each entry corresponds to one merged
   // BLAS bucket and stores all the data needed to restore its portion of
-  // m_reorderedSurfaces and m_mergedInstances without re-running the bucket pipeline.
+  // m_surfaceTable and m_mergedInstances without re-running the bucket pipeline.
   struct CachedBucketState {
     // The instances that contributed geometry to this bucket (for dirty checking)
     std::vector<RtInstance*> instances;
     std::vector<uint64_t> instanceCacheIdentities;
-    // Surface data for m_reorderedSurfaces
+    // Surface data for m_surfaceTable
     std::vector<RtInstance*> surfaces;
     std::vector<uint32_t> indexOffsets;
     // The PooledBlas assigned to this bucket (kept alive via Rc)
@@ -681,6 +775,7 @@ private:
   // Per-group output counts / offsets of the parallel per-geometry emission.
   struct DynamicEmitCounts {
     uint32_t surfaces = 0;
+    uint32_t runs = 0;
     uint32_t tlas[Tlas::Count] = {};
     uint32_t piSlots[Tlas::Count] = {};
     uint32_t batches = 0;
@@ -697,9 +792,6 @@ private:
   };
   std::vector<ScanChunk> m_scanChunkScratch;
   std::vector<uint8_t> m_bucketScanScratch;
-  // rtx.parallelSurfaceUpload: the primitive-ID prefix sum is filled by the parallel surface pass
-  // (which already visits every surface) instead of a separate loop in mergeInstancesIntoBlas.
-  bool m_prefixSumDeferred = false;
   std::vector<VkTransformMatrixKHR> m_instanceTransformsScratch;
   std::vector<VkAccelerationStructureBuildGeometryInfoKHR> m_blasToBuildScratch;
   std::vector<VkAccelerationStructureBuildRangeInfoKHR*> m_blasRangesToBuildScratch;
@@ -708,10 +800,16 @@ private:
   Rc<DxvkBuffer> m_surfaceBuffer;
   Rc<DxvkBuffer> m_surfaceMappingBuffer;
   Rc<DxvkBuffer> m_transformBuffer;
-  Rc<DxvkBuffer> m_primitiveIDPrefixSumBuffer;
-  Rc<DxvkBuffer> m_primitiveIDPrefixSumBufferLastFrame;
+  slot_ranges::SlotValueTable m_surfaceMappingTable;
 
-  int getCurrentFramePrimitiveIDPrefixSumBufferID() const;
+  // The exclusive prefix sums of the surfaces' primitive counts, for this frame and for the previous one. The two swap
+  // roles every frame, so the previous frame's needs no upload.
+  struct PrimitiveIdPrefixSum {
+    Rc<DxvkBuffer> buffer;
+    slot_ranges::SlotValueTable table { 0 };
+  };
+  PrimitiveIdPrefixSum m_primitiveIdPrefixSums[2];
+  uint32_t m_currentPrefixSum = 0;
 
   Rc<PooledBlas> m_intersectionBlas;
   Rc<DxvkBuffer> m_aabbBuffer;
@@ -778,17 +876,16 @@ private:
     uint32_t frameIssued;
   };
   static constexpr uint32_t kCompactionQuerySlots = 128;
+  // A shared model (BlasEntry::sharedModel) was drawn since the start.
+  bool m_hasSharedModels = false;
   VkQueryPool m_compactionQueryPool = VK_NULL_HANDLE;
   std::vector<CompactionQuery> m_compactionQueries;
   std::vector<uint32_t> m_freeCompactionSlots;
   // The instances the previous frame's surface table held, by surface index. A previous -> current mapping entry is
   // accepted only when the table held the instance there, since the previous frame's TLAS resolves its hits through
   // these indices. Entries are compared by pointer only: an instance may have been freed since.
-  std::vector<RtInstance*> m_previousFrameSurfaces;
+  SurfaceTable m_previousSurfaceTable;
   uint32_t m_surfaceMappingCheckMismatches = 0;
-  bool previousSurfaceSlotHeldBy(uint32_t previousIndex, const RtInstance* instance) const {
-    return previousIndex < m_previousFrameSurfaces.size() && m_previousFrameSurfaces[previousIndex] == instance;
-  }
   void noteStaleSurfaceMappings(uint32_t count);
   std::vector<std::pair<Rc<DxvkAccelStructure>, uint32_t>> m_retiredAccelStructures;
   // The BLAS addresses the last built TLASes reference, kept while rtx.accelIncrementalSelfCheckFrames is on.
@@ -800,7 +897,7 @@ private:
   void relocateDrainingBlases(Rc<DxvkContext> ctx);
 
   // rtx.incrementalSurfaceUpload: what the surface buffer holds on the GPU.
-  std::vector<unsigned char> m_uploadedSurfaceData;
+  slot_ranges::SlotRecordTable m_surfaceRecords;
   Rc<DxvkBuffer> m_uploadedSurfaceBuffer;
 };
 

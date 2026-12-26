@@ -29,6 +29,7 @@
 namespace dxvk {
 
   class DxvkCommandList;
+  enum class DxvkCmdBuffer : uint32_t;
 
   class DxvkGpuQueryPool;
   class DxvkGpuQueryAllocator;
@@ -386,10 +387,12 @@ namespace dxvk {
      * Timestamp queries are not scoped.
      * \param [in] cmd Command list
      * \param [in] query Query to allocate
+     * \param [in] cmdBuffer Command buffer of the list that writes the time stamp
      */
     void writeTimestamp(
       const Rc<DxvkCommandList>&  cmd,
-      const Rc<DxvkGpuQuery>&     query);
+      const Rc<DxvkGpuQuery>&     query,
+            DxvkCmdBuffer         cmdBuffer);
 
     /**
      * \brief Begins queries of a given type

@@ -48,6 +48,8 @@
 #include "rtx_render/rtx_pt_performance.h"
 #include "rtx_render/rtx_neural_radiance_cache.h"
 #include "rtx_render/rtx_numos_ui.h"
+#include "rtx_render/rtx_numos_weather.h"
+#include "rtx_render/rtx_sky_ui.h"
 #include "rtx_render/rtx_option_layer_gui.h"
 #include "rtx_render/rtx_scene_manager.h"
 #include "rtx_render/rtx_screenshot.h"
@@ -451,10 +453,11 @@ namespace dxvk {
   }
 
   void ImGUI::showUserMenuHeader() const {
-    // The frame rate box and the memory bar start at the same distance from the line start.
+    // The frame rate box and the memory bar start at the same distance from the line start. ImGui counts it from the
+    // window's edge, so the window padding before the labels is part of it.
     const ImGuiStyle& style = ImGui::GetStyle();
     const float controlOffsetX = std::max(ImGui::CalcTextSize("Frame Rate Limit").x, ImGui::CalcTextSize("Video Memory").x) +
-                                 style.ItemSpacing.x * 3.0f;
+                                 style.WindowPadding.x + style.ItemSpacing.x * 2.0f;
 
     // The Donate button sits beside the settings, in the part of the window that never scrolls.
     if (hasDonateLink()) {
@@ -626,6 +629,8 @@ namespace dxvk {
     // Upscaling Settings
 
     sectionHeader("Upscaling Settings");
+
+    fork_hooks::showUpscalerFailure(ctx);
 
     {
       ImGui::BeginDisabled(disableNonPresetSettings);
@@ -913,10 +918,18 @@ namespace dxvk {
       RemixGui::Checkbox("Allow HDR Output (after restart)", &DxvkToneMapping::hdrEnabledObject());
     }
 
-    // The graphics presets do not set the haze and cloud settings.
+    // The graphics presets do not set the sky, haze and cloud settings.
     if (numosSky) {
       columns.nextColumn();
+    }
 
+    // Both skies work only when the game reports its weather and the light of its own sky.
+    if (NumosWeather::gameSky()) {
+      sectionHeader("Sky Settings");
+      showUserSkyChoice();
+    }
+
+    if (numosSky) {
       sectionHeader("Night Settings");
       showNumosUserNight(ctx.ptr());
 

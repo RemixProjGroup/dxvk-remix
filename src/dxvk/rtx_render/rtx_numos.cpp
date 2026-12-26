@@ -3,6 +3,7 @@
 #include "rtx_pre_exposure.h"
 #include "rtx_numos.h"
 #include "rtx_numos_game_fog.h"
+#include "rtx_numos_sun.h"
 
 #include <algorithm>
 #include <cstring>
@@ -447,6 +448,8 @@ namespace dxvk {
       ctx.clearBuffer(m_argsBuffer, 0, m_argsBuffer->info().size, 0);
       m_argsCleared = true;
     }
+    m_gameSkyState = GameSkyState();
+    m_gameSkyState.set = m_gameSky.has_value();
 
     const bool shadersLoaded = active();
     if (!shadersLoaded || !corePipelinesReady(ctx)) {
@@ -476,6 +479,32 @@ namespace dxvk {
     holdBackUncompiledPasses(ctx, settings);
     numos::FrameInputs in;
     readGameLightning(settings, in);
+    // The game's sky places NUMOS's sun in this frame's settings only. The time cycle, when on, keeps the sun. The
+    // game's sky never scales the sun's or the sky's light.
+    NumosSunAngles sun;
+    if (m_gameSky.has_value() && !settings.timeCycleEnable &&
+        numosSunAngles(m_gameSky->towardSun, RtxOptions::zUp(), settings.flipUpAxis, sun)) {
+      settings.sunElevation = sun.elevationDeg;
+      settings.sunRotation = sun.rotationDeg;
+      m_gameSkyState.applied = true;
+      m_gameSkyState.elevationDeg = sun.elevationDeg;
+      m_gameSkyState.rotationDeg = sun.rotationDeg;
+      m_gameSkyState.clockRunning = m_gameSky->clockRunning;
+      if (m_gameSky->timeOfDayHours.has_value()) {
+        settings.timeOfDayHours = *m_gameSky->timeOfDayHours;
+        m_gameSkyState.timeOfDayHours = m_gameSky->timeOfDayHours;
+      }
+      NumosSunAngles moon;
+      if (m_gameSky->moonIsDominant && m_gameSky->towardMoon.has_value() &&
+          numosSunAngles(*m_gameSky->towardMoon, RtxOptions::zUp(), settings.flipUpAxis, moon)) {
+        settings.moons[0].enabled = true;
+        settings.moons[0].elevation = moon.elevationDeg;
+        settings.moons[0].rotation = moon.rotationDeg;
+        m_gameSkyState.moonApplied = true;
+        m_gameSkyState.moonElevationDeg = moon.elevationDeg;
+        m_gameSkyState.moonRotationDeg = moon.rotationDeg;
+      }
+    }
     m_impl->renderer.setSettings(settings);
 
     Rc<DxvkContext> dxvkCtx = &ctx;
@@ -673,6 +702,14 @@ namespace dxvk {
       RtLight*& slot = m_impl->lights[i];
       const Vector3 radiance(std::max(emitted.radiance.x * invScale, 0.0f), std::max(emitted.radiance.y * invScale, 0.0f),
                              std::max(emitted.radiance.z * invScale, 0.0f));
+
+      if (logLights() && i != numos::FrameOutputs::kLightningLight && (emitted.active || m_impl->lights[i] != nullptr)) {
+        const bool sun = i == numos::FrameOutputs::kSunLight;
+        Logger::info(str::format("[NumosLight] frame ", ctx.getDevice()->getCurrentFrameId(), " ", sun ? "sun" : "moon",
+                                 " light ", i, " active ", emitted.active, " toward (", -emitted.direction.x, ", ",
+                                 -emitted.direction.y, ", ", -emitted.direction.z, ") radiance (", radiance.x, ", ", radiance.y,
+                                 ", ", radiance.z, ") cloud shadowed ", emitted.cloudShadowed));
+      }
 
       std::optional<RtLight> light;
       if (emitted.active) {

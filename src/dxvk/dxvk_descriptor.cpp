@@ -133,6 +133,19 @@ namespace dxvk {
 
   // NV-DXVK start: Adding global bindless resources
   VkDescriptorSet DxvkDescriptorPool::alloc(VkDescriptorSetLayout layout, const char *name, VkResult* result) {
+    dropSetsOfDestroyedLayouts();
+    if (m_lastList == nullptr || m_lastLayout != layout) {
+      m_lastLayout = layout;
+      m_lastList = &m_setLists[layout];
+    }
+    if (m_lastList->used < m_lastList->sets.size()) {
+      if (result != nullptr) {
+        *result = VK_SUCCESS;
+      }
+      ++m_setsUsed;
+      return m_lastList->sets[m_lastList->used++];
+    }
+
     VkDescriptorSetAllocateInfo info;
     info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
     info.pNext = nullptr;
@@ -141,11 +154,23 @@ namespace dxvk {
     info.pSetLayouts = &layout;
 
     VkDescriptorSet set = VK_NULL_HANDLE;
-    const VkResult vr = m_vkd->vkAllocateDescriptorSets(m_vkd->device(), &info, &set);
+    VkResult vr = m_vkd->vkAllocateDescriptorSets(m_vkd->device(), &info, &set);
+    if (vr != VK_SUCCESS && m_setsUsed == 0 && m_setsHeld != 0) {
+      // A recycled pool still holds the sets of other layouts and can have no room for this one.
+      // None of them is in use yet, so the pool starts over.
+      freeSets();
+      m_lastList = &m_setLists[layout];
+      vr = m_vkd->vkAllocateDescriptorSets(m_vkd->device(), &info, &set);
+    }
     if (result != nullptr)
       *result = vr;
     if (vr != VK_SUCCESS)
       return VK_NULL_HANDLE;
+
+    m_lastList->sets.push_back(set);
+    ++m_lastList->used;
+    ++m_setsHeld;
+    ++m_setsUsed;
 
     if (name && m_vkd->vkSetDebugUtilsObjectNameEXT) {
       VkDebugUtilsObjectNameInfoEXT nameInfo;
@@ -161,9 +186,36 @@ namespace dxvk {
   }
   // NV-DXVK end
 
-  void DxvkDescriptorPool::reset() {
+  void DxvkDescriptorPool::dropSetsOfDestroyedLayouts() {
+    const uint32_t layoutEpoch = s_destroyedSetLayouts.load(std::memory_order_acquire);
+    if (layoutEpoch != m_layoutEpoch) {
+      m_layoutEpoch = layoutEpoch;
+      m_setLists.clear();
+      m_lastList = nullptr;
+      m_droppedSets = true;
+    }
+  }
+
+  void DxvkDescriptorPool::freeSets() {
     m_vkd->vkResetDescriptorPool(
       m_vkd->device(), m_pool, 0);
+    m_setLists.clear();
+    m_lastList = nullptr;
+    m_droppedSets = false;
+    m_setsHeld = 0;
+  }
+
+  void DxvkDescriptorPool::reset() {
+    dropSetsOfDestroyedLayouts();
+    // A pool that ran full with most of its sets unused holds the sets of layouts that are no longer needed.
+    if (m_droppedSets || m_setsUsed < m_setsHeld / 2) {
+      freeSets();
+    } else {
+      for (auto& [layout, list] : m_setLists) {
+        list.used = 0;
+      }
+    }
+    m_setsUsed = 0;
   }
 
   DxvkDescriptorPoolTracker::DxvkDescriptorPoolTracker(DxvkDevice* device)

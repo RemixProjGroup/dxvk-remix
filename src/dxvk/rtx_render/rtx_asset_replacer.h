@@ -89,6 +89,8 @@ namespace dxvk {
     uint32_t pointInstanceIndex = kInvalidPointInstanceIndex; 
     Type type;
     bool includeOriginal = false;
+    // The mean vertex color of the game's mesh this replacement was made for (vertex_color_tint::between).
+    uint32_t madeForVertexColor = vertex_color_tint::kUnknown;
 
     std::string primPath;
     XXH64_hash_t usdPathHash = kEmptyHash;
@@ -243,6 +245,15 @@ namespace dxvk {
         return it->second;
       }
       return nullptr;
+    }
+
+    // Appends the hash of every mesh this table replaces to out.
+    void appendMeshHashes(std::vector<XXH64_hash_t>& out) const {
+      std::lock_guard<sync::Spinlock> lock(m_spinlock);
+      out.reserve(out.size() + m_meshReplacers.size());
+      for (const auto& [hash, bucket] : m_meshReplacers) {
+        out.push_back(hash);
+      }
     }
 
     // Stores replacements of type T for a hash value, replacing any existing bucket. If two
@@ -655,6 +666,9 @@ namespace dxvk {
     std::shared_ptr<const ReplacementBucket> getReplacementsForMesh(XXH64_hash_t hash);
     std::shared_ptr<const ReplacementBucket> getReplacementsForLight(XXH64_hash_t hash);
     std::shared_ptr<MaterialData> getReplacementMaterial(XXH64_hash_t hash);
+
+    // Appends every hash that getReplacementsForMesh can have a replacement for to out. A hash can appear more than once.
+    void collectMeshHashes(std::vector<XXH64_hash_t>& out) const;
 
     // The global graphs of every loaded mod, in mod order (see AssetReplacements::GlobalGraph).
     void getGlobalGraphs(std::vector<AssetReplacements::GlobalGraph>& out);

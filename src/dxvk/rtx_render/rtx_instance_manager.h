@@ -22,6 +22,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <deque>
 #include <functional>
@@ -30,7 +31,9 @@
 #include <vector>
 #include <unordered_set>
 #include <unordered_map>
+#include <string>
 #include "../util/rc/util_rc_ptr.h"
+#include "rtx_option.h"
 #include "rtx_types.h"
 #include "../util/util_vector.h"
 #include "../util/util_flags.h"
@@ -164,6 +167,12 @@ public:
   uint32_t getSecondaryOpacityTextureIndex() const { return m_secondaryOpacityTextureIndex; }
   uint32_t getSecondarySamplerIndex() const { return m_secondarySamplerIndex; }
 
+  // The cutout mask texture the instance holds a texture manager reference to (SceneManager::updateCutout).
+  // Renderer-made copies hold no reference, like their surface material: they skip onInstanceDestroyed
+  // and take the mask index from their original on every update.
+  uint32_t getRetainedCutoutMask() const { return m_retainedCutoutMask; }
+  void setRetainedCutoutMask(uint32_t textureIndex) { m_retainedCutoutMask = textureIndex; }
+
   bool isAnimated() const {
     return m_isAnimated;
   }
@@ -233,6 +242,9 @@ uint32_t getFirstBillboardIndex() const { return m_firstBillboard; }
   uint64_t getSceneOwnedHandle() const { return m_sceneOwnedHandle; }
   void setSceneOwnedHandle(uint64_t handle) { m_sceneOwnedHandle = handle; }
 
+  // The meshes the instance's world-space vertices hold, for scene captures (SceneDraw::placedMeshes). Null without any.
+  const std::shared_ptr<const PlacedMeshes>& getPlacedMeshes() const { return m_placedMeshes; }
+
 private:
   uint64_t m_accelBucketUid = 0;
   uint64_t m_retainedPinHandle = 0;
@@ -270,6 +282,8 @@ private:
   uint32_t m_samplerIndex = kSurfaceMaterialInvalidTextureIndex;
   uint32_t m_secondaryOpacityTextureIndex = kSurfaceMaterialInvalidTextureIndex;
   uint32_t m_secondarySamplerIndex = kSurfaceMaterialInvalidTextureIndex;
+  // Not copied by copyInstanceDataFrom: a copy holds no reference of its own.
+  uint32_t m_retainedCutoutMask = kSurfaceMaterialInvalidTextureIndex;
 
   uint32_t m_surfaceIndex;        // Material surface index for reordered surfaces by AccelManager
   uint32_t m_previousSurfaceIndex;
@@ -282,6 +296,10 @@ private:
 // on a given instance (though the applicability to OMMs are only relevant for Opaque and Ray Portal materials currently
 // where cutout opacity can be animated, translucent materials do not have any relation right now to OMMs).
   bool m_isAnimated = false;
+  // SceneDraw::identityKey of the draw that last updated the instance, and its legacy material hash.
+  uint64_t m_identityKey = 0;
+  XXH64_hash_t m_legacyMaterialHash = 0;
+  std::shared_ptr<const PlacedMeshes> m_placedMeshes;
 
   mutable bool m_isMarkedForGC = false;
 
@@ -372,6 +390,15 @@ public:
   InstanceManager(DxvkDevice* device, ResourceCache* pResourceCache);
   ~InstanceManager();
 
+  RTX_OPTION("rtx.worldSpaceCapture", std::string, pickPixels, "",
+             "Diagnostic: logs the surface under each listed pixel of the output image, as x,y pairs separated by semicolons, "
+             "for example 150,540;300,470. Each line gives the instance's mesh identity key, geometry hash and material hash, "
+             "or says that the surface has no mesh identity record. Turn on rtx.worldSpaceCapture.logMeshIdentity too, so the "
+             "key leads to the identity line with the mesh's shaders and bounds. Keep the camera still: the surface is looked "
+             "up a few frames after the picture is taken. Empty logs nothing.");
+  RTX_OPTION("rtx.worldSpaceCapture", float, pickIntervalSeconds, 5.f,
+             "Seconds between two rounds of rtx.worldSpaceCapture.pickPixels.");
+
   // For frontends: the alpha state an instance of this draw would get (unordered / decal),
   // before handing the draw to the scene.
   static RtSurface::AlphaState predictAlphaState(const SceneDraw& drawCall, const MaterialData& materialData) {
@@ -461,6 +488,10 @@ public:
 
   // Binds a raytracing material to the specified instance.
   void bindMaterial(RtInstance& instance, const RtSurfaceMaterial& material);
+  // Logs a frontend's mesh key with the geometry hash of its instance, once per pair.
+  void logIdentity(uint64_t identityKey, XXH64_hash_t geometryHash, XXH64_hash_t materialHash);
+  // rtx.worldSpaceCapture.pickPixels: logs the results that arrived and asks for the next round when it is due.
+  void updatePicks();
 
   // Per-frame finalization shared by the dynamic and preserve paths:
   // re-registers the player-model / view-model candidate lists (cleared every onFrameEnd) and
@@ -502,6 +533,8 @@ public:
 
   // Mean linear scale of this frame's view-model perspective correction (1 without one).
   float getViewModelDistanceScale() const { return m_viewModelDistanceScale; }
+  // Whether this frame has a see-through surface of a view model that camera rays can hit, such as a scope's lens.
+  bool hasSeeThroughViewModelLayers() const { return m_hasSeeThroughViewModelLayers; }
 
   void createPlayerModelVirtualInstances(Rc<DxvkContext> ctx, const CameraManager& cameraManager, const RayPortalManager& rayPortalManager);
 
@@ -524,11 +557,29 @@ private:
 
   std::vector<RtInstance*> m_instances; 
   uint64_t m_sceneGeneration = 0;
+  // Mesh keys and geometry hashes already logged for SceneDraw::identityKey.
+  std::unordered_set<uint64_t> m_loggedIdentities;
+  // The number of those keys per geometry hash and per material hash.
+  std::unordered_map<XXH64_hash_t, uint32_t> m_loggedPerMesh;
+  std::unordered_map<XXH64_hash_t, uint32_t> m_loggedPerMaterial;
+  // rtx.worldSpaceCapture.pickPixels: the picks the read-back returned, and the time and size of the last round.
+  struct PickResult {
+    Vector2i pixel;
+    uint32_t value = 0;
+    bool hit = false;
+    // The render frame the pick was asked in.
+    uint32_t frame = 0;
+  };
+  dxvk::mutex m_pickMutex;
+  std::vector<PickResult> m_pickResults;
+  uint32_t m_picksPending = 0;
+  std::chrono::steady_clock::time_point m_lastPick;
   std::function<void(RtInstance*)> m_instanceFreedHook;
   std::vector<RtInstance*> m_viewModelCandidates;
   uint32_t m_viewModelCandidatesFrameId = kInvalidFrameIndex;
   // Mean linear scale of this frame's view-model perspective correction (1 without one).
   float m_viewModelDistanceScale = 1.0f;
+  bool m_hasSeeThroughViewModelLayers = false;
   std::vector<RtInstance*> m_playerModelInstances;
   uint32_t m_playerModelInstancesFrameId = kInvalidFrameIndex;
   std::vector<IntersectionBillboard> m_billboards;

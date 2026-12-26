@@ -31,31 +31,12 @@ bool rasterHostAirPerPixel()
   return hostArgs.media.x != 0.0f && skyArgs.apHazeMode != kHazeModeLegacy && skyArgs.apFroxelSizeX != 0u;
 }
 
-// The froxel radiance cache as the surface consumers read it at a position, facing the camera, as a traced particle
-// takes it at its hit point (resolve.slangh). Pre-exposed. It is evalVolumetricConsumerNEE without the jitter, with
-// one projection per volume: the consumer projects twice, once for the edge fade and once for the lookup.
+// The froxel radiance cache as a traced particle takes it at its hit point (resolve.slangh), without the jitter.
+// Pre-exposed.
 vec3 rasterHostFroxelLight(vec3 position)
 {
-  for (uint i = 0; i < cb.volumeArgs.numActiveFroxelVolumes; ++i)
-  {
-    const uint froxelVolume = (i + froxelVolumeMain) % cb.volumeArgs.numActiveFroxelVolumes;
-    const VolumeDefinitionCamera camera = cb.volumeArgs.cameras[froxelVolume];
-    const vec3 virtualFroxelUVW = translatedWorldPositionToFroxelUVW(
-      camera.translatedWorldToView, camera.translatedWorldToProjectionJittered, packedFlagGet(camera.flags, rightHandedFlag),
-      cb.volumeArgs.froxelDepthSlices, cb.volumeArgs.froxelDepthSliceDistributionExponent, cb.volumeArgs.froxelMaxDistance,
-      camera.nearPlane, worldToTranslatedWorld(camera, position));
-    if (all(virtualFroxelUVW > 0.0f) && all(virtualFroxelUVW < 1.0f))
-    {
-      const vec3 physicalFroxelUVW = virtualFroxelUVWToPhysicalFroxelUVW(
-        virtualFroxelUVW, froxelVolume, cb.volumeArgs.minFilteredRadianceU, cb.volumeArgs.maxFilteredRadianceU,
-        cb.volumeArgs.inverseNumFroxelVolumes);
-      SphericalHarmonic sh = HarmonicsHelpers::loadFiltered3D<SphericalHarmonic>(FilteredAccumulatedRadianceY,
-                                                                                 FilteredAccumulatedRadianceCoCg, physicalFroxelUVW);
-      sh.hanningFilter(0.7f);
-      return max(vec3(0.0f), sh.getIrradiance() * cb.volumeArgs.volumetricConsumerGain * volumetricCacheEdgeFade(virtualFroxelUVW));
-    }
-  }
-  return vec3(0.0f);
+  return max(vec3(0.0f), evalVolumetricConsumerNEE(FilteredAccumulatedRadianceY, FilteredAccumulatedRadianceCoCg, cb.volumeArgs,
+                                                   position, froxelVolumeMain));
 }
 
 // The share of the open sky a particle at a position sees: the sky visibility the haze froxels traced (froxel aux R),

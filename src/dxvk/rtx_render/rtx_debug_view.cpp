@@ -189,6 +189,10 @@ namespace dxvk {
 
         {DEBUG_VIEW_CASCADE_LEVEL, "Terrain: Cascade Level"},
 
+        {DEBUG_VIEW_SHADER_LAYERS_COUNT, "Shader Layers: Layer Count"},
+        {DEBUG_VIEW_SHADER_LAYERS_COVERAGE, "Shader Layers: Coverage",
+                                "Red, green and blue: the shares of the second, third and fourth layers."},
+
         {DEBUG_VIEW_VIRTUAL_HIT_DISTANCE, "Virtual Hit Distance"},
         {DEBUG_VIEW_PRIMARY_DEPTH, "Primary Depth"},
 

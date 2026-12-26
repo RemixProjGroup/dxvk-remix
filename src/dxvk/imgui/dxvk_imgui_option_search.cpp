@@ -40,7 +40,7 @@ namespace dxvk {
     // Returns the option's bounds in the form DragInt takes.
     // Returns an empty range, which DragInt treats as unbounded, when the option has no bounds.
     IntRange getIntRange(const RtxOptionImpl& option) {
-      std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+      std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
       IntRange range;
       if (option.minValue.has_value() || option.maxValue.has_value()) {
         range.minValue = option.minValue.has_value() ? toIntBound(*option.minValue) : INT_MIN;
@@ -53,7 +53,7 @@ namespace dxvk {
     // Returns the option's bounds in the form DragFloat takes.
     // Returns an empty range, which DragFloat treats as unbounded, when the option has no bounds.
     FloatRange getFloatRange(const RtxOptionImpl& option) {
-      std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+      std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
       FloatRange range;
       if (option.minValue.has_value() || option.maxValue.has_value()) {
         range.minValue = option.minValue.has_value() ? option.minValue->f : -FLT_MAX;

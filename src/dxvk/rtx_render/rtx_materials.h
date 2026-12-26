@@ -33,6 +33,7 @@
 #include "../../util/util_pack.h"
 #include "../../util/util_struct_hash.h"
 #include "rtx/utility/shared_constants.h"
+#include "rtx/concept/surface_material/shader_layers_record.h"
 #include "rtx/utility/bsdf_thin_film.h"
 #include "rtx/concept/surface/surface_shared.h"
 #include "rtx/pass/common_binding_indices.h"
@@ -60,6 +61,18 @@ static bool isBlendTypeEmissive(const BlendType type) {
   case BlendType::kReverseAlphaEmissive:
   case BlendType::kColorEmissive:
   case BlendType::kReverseColorEmissive:
+  case BlendType::kEmissive:
+    return true;
+  }
+}
+
+// The emissive blend types whose definition adds the source to an unchanged destination.
+static bool isBlendTypeAdditive(const BlendType type) {
+  switch (type) {
+  default:
+    return false;
+  case BlendType::kAlphaEmissive:
+  case BlendType::kColorEmissive:
   case BlendType::kEmissive:
     return true;
   }
@@ -228,7 +241,14 @@ struct RtSurface {
     flags0 |= isVertexColorBakedLighting ? (1 << 1) : 0;
     assert(texcoord1DwordOffset <= SURFACE_TEXCOORD1_DWORD_OFFSET_MAX);
     flags0 |= uint16_t(texcoord1DwordOffset << SURFACE_TEXCOORD1_DWORD_OFFSET_SHIFT);
-    // NOTE: Spare flags bits here
+    if (hasCutout()) {
+      assert(cutoutTermsDwordOffset >= SURFACE_CUTOUT_TERMS_OFFSET_MIN && cutoutTermsDwordOffset <= SURFACE_CUTOUT_TERMS_OFFSET_MAX);
+      flags0 |= uint16_t(SURFACE_CUTOUT_FLAG);
+      flags0 |= cutoutNegate ? uint16_t(SURFACE_CUTOUT_NEGATE_FLAG) : uint16_t(0);
+      flags0 |= uint16_t((uint32_t(cutoutTermsDwordOffset) & 0xFu) << SURFACE_CUTOUT_TERMS_OFFSET_SHIFT);
+      flags0 |= cutoutOpaque ? uint16_t(SURFACE_CUTOUT_OPAQUE_FLAG) : uint16_t(0);
+    }
+    flags0 |= isViewModel ? uint16_t(SURFACE_VIEW_MODEL_FLAG) : uint16_t(0);
 
     writeGPUHelper(data, offset, flags0);
 
@@ -252,27 +272,30 @@ struct RtSurface {
     writeGPUHelperExplicit<1>(data, offset, color0Stride);
 
     writeGPUHelperExplicit<3>(data, offset, uint32_t(firstIndex + firstIndexOffset));
-    writeGPUHelperExplicit<1>(data, offset, indexStride);
+    assert(indexStride < SURFACE_ADDITIVE_BLEND_FLAG);
+    writeGPUHelperExplicit<1>(data, offset, uint32_t(indexStride | (isAdditiveBlend && alphaState.emissiveBlend ? SURFACE_ADDITIVE_BLEND_FLAG : 0u)));
+
+    const AlphaState alpha = gpuAlphaState();
 
     // Note: Ensure alpha state values fit in the intended amount of bits allocated in the flags bitfield.
-    assert(static_cast<uint32_t>(alphaState.alphaTestType) < (1 << 3));
-    assert(static_cast<uint32_t>(alphaState.alphaTestReferenceValue) < (1 << 8));
-    assert(static_cast<uint32_t>(alphaState.blendType) < (1 << 4));
+    assert(static_cast<uint32_t>(alpha.alphaTestType) < (1 << 3));
+    assert(static_cast<uint32_t>(alpha.alphaTestReferenceValue) < (1 << 8));
+    assert(static_cast<uint32_t>(alpha.blendType) < (1 << 4));
 
     uint32_t flags1 = 0;
 
     flags1 |= isEmissive ? (1 << 0) : 0;
-    flags1 |= alphaState.isFullyOpaque ? (1 << 1) : 0;
+    flags1 |= alpha.isFullyOpaque ? (1 << 1) : 0;
     flags1 |= isStatic ? (1 << 2) : 0;
-    flags1 |= static_cast<uint32_t>(alphaState.alphaTestType) << 3;
+    flags1 |= static_cast<uint32_t>(alpha.alphaTestType) << 3;
     // Note: No mask needed as masking of this value to be 8 bit is done elsewhere.
-    flags1 |= static_cast<uint32_t>(alphaState.alphaTestReferenceValue) << 6;
-    flags1 |= static_cast<uint32_t>(alphaState.blendType) << 14;
-    flags1 |= alphaState.invertedBlend ?      (1 << 18) : 0;
-    flags1 |= alphaState.isBlendingDisabled ? (1 << 19) : 0;
-    flags1 |= alphaState.emissiveBlend ?      (1 << 20) : 0;
-    flags1 |= alphaState.isParticle ?         (1 << 21) : 0;
-    flags1 |= alphaState.isDecal ?            (1 << 22) : 0;
+    flags1 |= static_cast<uint32_t>(alpha.alphaTestReferenceValue) << 6;
+    flags1 |= static_cast<uint32_t>(alpha.blendType) << 14;
+    flags1 |= alpha.invertedBlend ?      (1 << 18) : 0;
+    flags1 |= alpha.isBlendingDisabled ? (1 << 19) : 0;
+    flags1 |= alpha.emissiveBlend ?      (1 << 20) : 0;
+    flags1 |= alpha.isParticle ?         (1 << 21) : 0;
+    flags1 |= alpha.isDecal ?            (1 << 22) : 0;
     flags1 |= hasMaterialChanged ?            (1 << 23) : 0;
     flags1 |= isAnimatedWater ?               (1 << 24) : 0;
     flags1 |= isClipPlaneEnabled ?            (1 << 25) : 0;
@@ -281,6 +304,7 @@ struct RtSurface {
     flags1 |= isMotionBlurMaskOut ?           (1 << 28) : 0;
     flags1 |= skipSurfaceInteractionSpritesheetAdjustment ? (1 << 29) : 0;
     flags1 |= isPreservePath ?                (1u << 30) : 0;
+    flags1 |= hasShaderLayers ?               (1u << 31) : 0;
 
     writeGPUHelper(data, offset, flags1);
 
@@ -393,13 +417,16 @@ struct RtSurface {
 
     textureFlags |= eyeParams ? (1 << 14) : 0;
     textureFlags |= spriteSheetEmissiveOnly ? (1 << 15) : 0;
-    // textureFlags bit 16 unused
+    // textureFlags bit 16 is SURFACE_CUTOUT_SAMPLER_HIGH_BIT
 
     static_assert(static_cast<uint32_t>(TexGenMode::Count) <= 4);
     textureFlags |= ((static_cast<uint32_t>(texgenMode) & 0x3) << 17);
-    // textureFlags bits 19-21 reserved for upstream's alphaBlendDissolve field (not ported yet)
-    textureFlags |= isViewModel ? (1 << 22) : 0;  // Same bit as upstream
-    // textureFlags bits 23-30 unused
+    if (hasCutout()) {
+      assert(cutoutSamplerIndex <= SURFACE_CUTOUT_SAMPLER_MAX);
+      textureFlags |= (cutoutChannel & 0x3u) << SURFACE_CUTOUT_CHANNEL_SHIFT;
+      textureFlags |= (cutoutSamplerIndex & 0x3FFu) << SURFACE_CUTOUT_SAMPLER_LOW_SHIFT;
+      textureFlags |= (cutoutSamplerIndex & 0x400u) ? SURFACE_CUTOUT_SAMPLER_HIGH_BIT : 0u;
+    }
     textureFlags |= isHexTiled ? (1u << 31) : 0;
 
     writeGPUHelper(data, offset, textureFlags);
@@ -419,10 +446,11 @@ struct RtSurface {
       writeGPUHelper(data, offset, uint32_t{});
       writeGPUHelper(data, offset, uint32_t{});
     }
-    // data15.w: the low 16 bits hold the SCCR shell buffer's bindless slot (0xFFFF: none), the high 16 bits are
-    // reserved (0). AccelManager's surface upload overwrites this last dword of every record it writes with
-    // SccrShellManager::patchSurfaceRecord, the only source of the slot.
-    writeGPUHelper(data, offset, uint32_t(kSurfaceInvalidBufferIndex));
+    // data15.w: the low 16 bits hold the SCCR shell buffer's bindless slot (0xFFFF: none), and the high 16 bits hold
+    // a cutout's mask texture index. AccelManager's surface upload rewrites the low half of this last dword of every
+    // record it writes with SccrShellManager::patchSurfaceRecord, the only source of the slot.
+    const uint32_t cutoutMask = hasCutout() ? cutoutMaskTextureIndex : 0u;
+    writeGPUHelper(data, offset, uint32_t(kSurfaceInvalidBufferIndex) | (cutoutMask << 16));
 
     assert(offset - oldOffset == kSurfaceGPUSize);
   }
@@ -444,6 +472,25 @@ struct RtSurface {
   // 0 means the surface has no second set.
   uint32_t texcoord1DwordOffset = 0;
 
+  // A texture cutout, documentation/OpacityCutout.md. The surface has one when its mask texture is set and its
+  // coordinates are the second texture coordinate set.
+  // The mask texture index fits the record's 16 bits, and 0xFFFF means no mask.
+  static constexpr uint32_t kNoCutoutMask = 0xFFFFu;
+  uint16_t cutoutMaskTextureIndex = kNoCutoutMask;
+  // The record holds 11 bits (SURFACE_CUTOUT_SAMPLER_MAX).
+  uint16_t cutoutSamplerIndex = 0;
+  // The cutout terms' offset from the first texture coordinates, in dwords.
+  int8_t cutoutTermsDwordOffset = 0;
+  uint8_t cutoutChannel = 0;
+  bool cutoutNegate = false;
+  // The draw was opaque, so the cutout alone decides the opacity.
+  bool cutoutOpaque = false;
+  bool cutoutTermsDefined = false;
+
+  bool hasCutout() const {
+    return cutoutMaskTextureIndex < kNoCutoutMask && texcoord1DwordOffset != 0 && cutoutTermsDefined;
+  }
+
   uint32_t indexBufferIndex = kSurfaceInvalidBufferIndex;
   uint32_t firstIndex = 0;
   uint32_t indexStride = 0;
@@ -459,6 +506,8 @@ struct RtSurface {
   bool isStatic = false;
   // True when SceneManager took the preserve replacement-instance path (usePreservePath); unrelated to motion isStatic.
   bool isPreservePath = false;
+  // The draw has a layered albedo (documentation/ShaderLayers.md), so the hit computes the footprint its maps read.
+  bool hasShaderLayers = false;
   bool hasMaterialChanged = false;
   bool isAnimatedWater = false;
   bool isClipPlaneEnabled = false;
@@ -491,6 +540,8 @@ struct RtSurface {
         && texcoordBufferIndex == surface.texcoordBufferIndex
         && texcoordOffset == surface.texcoordOffset
         && texcoord1DwordOffset == surface.texcoord1DwordOffset
+        && cutoutTermsDwordOffset == surface.cutoutTermsDwordOffset
+        && cutoutTermsDefined == surface.cutoutTermsDefined
         && color0BufferIndex == surface.color0BufferIndex
         && color0Offset == surface.color0Offset
         && firstIndex == surface.firstIndex;
@@ -535,6 +586,7 @@ struct RtSurface {
       "  isMatte: ", isMatte, "\n",
       "  isStatic: ", isStatic, "\n",
       "  isPreservePath: ", isPreservePath, "\n",
+      "  hasShaderLayers: ", hasShaderLayers, "\n",
       "  hasMaterialChanged: ", hasMaterialChanged, "\n",
       "  isAnimatedWater: ", isAnimatedWater, "\n",
       "  isClipPlaneEnabled: ", isClipPlaneEnabled, "\n",
@@ -554,6 +606,7 @@ struct RtSurface {
       "  blendType: ", static_cast<int>(alphaState.blendType), "\n",
       "  invertedBlend: ", alphaState.invertedBlend, "\n",
       "  emissiveBlend: ", alphaState.emissiveBlend, "\n",
+      "  isAdditiveBlend: ", isAdditiveBlend, "\n",
       "  isParticle: ", alphaState.isParticle, "\n",
       "  isDecal: ", alphaState.isDecal));
     
@@ -611,6 +664,26 @@ struct RtSurface {
   // Static validation to detect any changes that require an alignment re-check
   static_assert(sizeof(AlphaState) == 9);
 
+  // The alpha state the GPU records carry.
+  // An opaque draw that lost its cutout (mask rejected, streams dropped) is written as opaque again,
+  // since alpha testing it with kAlways would take its opacity from the albedo alpha.
+  AlphaState gpuAlphaState() const {
+    AlphaState state = alphaState;
+    if (cutoutOpaque && !hasCutout()) {
+      state.isFullyOpaque = true;
+    }
+    return state;
+  }
+
+  // True for a surface that belongs in the unordered TLAS: a particle, a decal or another blend that adds light.
+  // Alpha blended geometry on the player model belongs there too. This is hacky as there might be suitable geometry
+  // outside of the player model, but it cannot be told from alpha blended geometry that should be alpha tested instead,
+  // like some metallic stairs in Portal, which should be resolved normally.
+  bool isUnordered(const bool isPlayerModel) const {
+    return alphaState.isDecal || alphaState.emissiveBlend ||
+      (!alphaState.isFullyOpaque && (alphaState.isParticle || (isPlayerModel && !alphaState.isBlendingDisabled)));
+  }
+
   Matrix4 objectToWorld;
   Matrix4 prevObjectToWorld;
   Matrix3 normalObjectToWorld;
@@ -621,6 +694,9 @@ struct RtSurface {
   uint8_t spriteSheetRows = 1;
   uint8_t spriteSheetCols = 1;
   uint8_t spriteSheetFPS = 0;
+
+  // The blend leaves the destination as it is and only adds to it. Not a part of AlphaState, which is hashed.
+  bool isAdditiveBlend = false;
 
   // The material's texture controls. Identity values leave the captured transform untouched.
   float textureRotation = 0.f;
@@ -800,7 +876,7 @@ inline bool rtSurfaceHasLegacyState(const RtSurface& surf) {
 
 // The core record's alpha / surface dword (byte 56) from the final per-surface state.
 inline uint32_t rtSurfaceCoreAlphaDword(const RtSurface& surf) {
-  const RtSurface::AlphaState& a = surf.alphaState;
+  const RtSurface::AlphaState a = surf.gpuAlphaState();
   const uint32_t mode =
     a.isDecal ? CORE_MATERIAL_ALPHA_MODE_DECAL :
     !a.isBlendingDisabled ? CORE_MATERIAL_ALPHA_MODE_BLEND :
@@ -1743,6 +1819,16 @@ struct RtSurfaceMaterialLayers {
   }
 };
 
+// The layer entries of a layered albedo, packed (shader_layers_record.h), with the texture indices they name and a hash
+// of their content. They follow their extension entry (documentation/ShaderLayers.md, "The record").
+struct ShaderLayersRun {
+  std::vector<ShaderLayersEntry> entries;
+  std::vector<uint32_t> textures;
+  XXH64_hash_t hash = kEmptyHash;
+  // A group is a mix by vertex weights, which holds the normal maps of its paints too.
+  bool hasWeightedPaints = false;
+};
+
 // Subsurface Material
 struct RtSubsurfaceMaterial {
   RtSubsurfaceMaterial(
@@ -1816,6 +1902,9 @@ struct RtSubsurfaceMaterial {
     flags |= uint16_t(m_layers.flags);
     if (hasBsdfEntry()) {
       flags |= SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY;
+    }
+    if (m_shaderLayers != nullptr) {
+      flags |= SURFACE_MATERIAL_EXTENSION_FLAG_SHADER_LAYERS;
     }
 
     // data[0]
@@ -2039,13 +2128,28 @@ struct RtSubsurfaceMaterial {
 
   // The BSDF entry, written as it is. Only the entry before it names it.
   RtSubsurfaceMaterial bsdfEntry() const {
+    return rawEntry(m_bsdfWords);
+  }
+
+  // An entry of raw words, such as a BSDF entry or a layer entry, written as it is.
+  static RtSubsurfaceMaterial rawEntry(const std::array<uint16_t, kSurfaceMaterialGPUSize / 2>& words) {
     RtSubsurfaceMaterial entry {
       kSurfaceMaterialInvalidTextureIndex, kSurfaceMaterialInvalidTextureIndex, kSurfaceMaterialInvalidTextureIndex,
       Vector3(0.f), 0.f, Vector3(0.f), 0.f, 0.f, 0.f, false };
     entry.m_isBsdfEntry = true;
-    entry.m_bsdfWords = m_bsdfWords;
+    entry.m_bsdfWords = words;
     entry.updateCachedHash();
     return entry;
+  }
+
+  // Gives the entry a layered albedo, whose layer entries follow it and its BSDF entry (shaderLayerEntries).
+  void setShaderLayers(std::shared_ptr<const ShaderLayersRun> run) {
+    m_shaderLayers = std::move(run);
+    updateCachedHash();
+  }
+
+  const std::shared_ptr<const ShaderLayersRun>& getShaderLayers() const {
+    return m_shaderLayers;
   }
 
   // B's words as the GPU reads them (unit tests).
@@ -2118,13 +2222,19 @@ struct RtSubsurfaceMaterial {
       fn(uint32_t(m_bsdfWords[SURFACE_MATERIAL_BSDF_ENTRY_SPECULAR_OCCLUSION_TEXTURE_WORD]));
     }
     m_layers.forEachTextureIndex(fn);
+    // The layered albedo's textures, also reported here, by the entry its layer entries follow.
+    if (m_shaderLayers != nullptr) {
+      for (uint32_t index : m_shaderLayers->textures) {
+        fn(index);
+      }
+    }
   }
 
 private:
 
   void updateCachedHash() {
     static_assert(
-      sizeof(*this) == 192, // 192: the BSDF entry's words and kind, hashed below only when set
+      sizeof(*this) == 208, // 208: the BSDF entry's words and kind and the layer entries, hashed below only when set
       "add new member for hashing if needed: add a MEMBER into the struct + add a VALUE into the list-init"
     );
     struct HashStruct {
@@ -2171,6 +2281,10 @@ private:
       m_cachedHash = XXH64(&kind, sizeof(kind), m_cachedHash);
       m_cachedHash = XXH64(m_bsdfWords.data(), sizeof(m_bsdfWords), m_cachedHash);
     }
+    // An entry with layer entries folds their content in, as with the BSDF entry.
+    if (m_shaderLayers != nullptr) {
+      m_cachedHash = XXH64(&m_shaderLayers->hash, sizeof(m_shaderLayers->hash), m_cachedHash);
+    }
   }
 
   // Thin Opaque Textures Index (Shared with SSS)
@@ -2200,8 +2314,10 @@ private:
   RtSurfaceMaterialLayers m_layers;
   // The BSDF entry's words 0 to 31 as the GPU reads them. Word 0 is its flags, 0 when there is none.
   std::array<uint16_t, kSurfaceMaterialGPUSize / 2> m_bsdfWords {};
-  // The entry is a BSDF entry (bsdfEntry), m_bsdfWords as it is.
+  // The entry is a raw entry (rawEntry), m_bsdfWords as it is.
   bool m_isBsdfEntry = false;
+  // The layered albedo whose entries follow this one (SURFACE_MATERIAL_EXTENSION_FLAG_SHADER_LAYERS).
+  std::shared_ptr<const ShaderLayersRun> m_shaderLayers;
 
   XXH64_hash_t m_cachedHash;
 };
@@ -2626,6 +2742,151 @@ struct FixedFunctionMaterial {
 };
 
 // Note: For use with "Legacy" D3D9 material information
+// A draw's texture cutout, in any producer's terms: pixels where the mask term and the gate term are both below zero
+// are cut away. The mask term is the mask channel (negated with negate) plus the first cutout term, and the gate term
+// is the second. Both terms come per vertex in RasterGeometry::cutoutTermsBuffer, and the mask's coordinates are the
+// second texture coordinate set. See documentation/OpacityCutout.md.
+struct OpacityCutoutDesc {
+  TextureRef mask;
+  // The sampler state the producer reads the mask with.
+  Rc<DxvkSampler> sampler;
+  uint8_t channel = 0;
+  bool negate = false;
+
+  // Decals and particles are not cut, since their blending and sorting assume the draw's own alpha.
+  bool appliesTo(const RtSurface::AlphaState& alphaState) const {
+    return !mask.isImageEmpty() && !alphaState.isDecal && !alphaState.isParticle;
+  }
+};
+
+// A draw's albedo as its pixel shader mixes it from several of the game's textures: up to four paints laid over or added
+// to each other by shares, times a detail texture. The passes the game blends over the draw can follow as further groups.
+// The hit evaluates it with the hit's own texture footprint. See documentation/ShaderLayers.md.
+struct LayeredSurfaceDesc {
+  static constexpr uint32_t kMaxLayers = 4;
+  static constexpr uint32_t kMaxTextures = 6;
+  static constexpr uint32_t kMaxMaps = 4;
+  static constexpr uint32_t kMaxGroups = SHADER_LAYERS_MAX_GROUPS;
+  static constexpr uint8_t kNone = 0xFF;
+
+  // What a coordinate map reads at the hit: the captured texture coordinate (u, v, 0, 1), the object-space position, the
+  // world normal (detail gains only), or the second texture coordinate set (RasterGeometry::texcoord1Buffer).
+  enum class Basis : uint8_t { Texcoord, Position, Normal, SecondTexcoord };
+  struct Map {
+    Basis basis = Basis::Texcoord;
+    std::array<Vector4, 2> rows {};
+  };
+  struct Texture {
+    // The view the game sampled: an sRGB stage reads an sRGB view, so every texel arrives as the game's shader saw it.
+    TextureRef texture;
+    Rc<DxvkSampler> sampler;
+    uint8_t map = 0;
+    // The game binds no texture for this paint, which reads as opaque black.
+    bool unbound = false;
+  };
+  // A paint of a mix by vertex weights. All of them are read with the first map.
+  struct WeightedPaint {
+    TextureRef colour;
+    // The game's own normal map of the paint, or an empty texture.
+    TextureRef normal;
+    Rc<DxvkSampler> sampler;
+    // Which of the eight captured weights is the paint's.
+    uint8_t weight = 0;
+  };
+  // sat(dot(mask texel, mask) + alpha x paint alpha + bias).
+  struct Share {
+    Vector4 mask { 0.f };
+    float alpha = 0.f;
+    float bias = 1.f;
+  };
+
+  // Textures: the paints in mixing order, then the mask and the detail when present.
+  std::array<Texture, kMaxTextures> textures {};
+  std::array<Map, kMaxMaps> maps {};
+  std::array<Share, kMaxLayers> shares {};
+  uint8_t layerCount = 0;
+  uint8_t mapCount = 0;
+  bool sum = false;
+  uint8_t mask = kNone;
+  uint8_t detail = kNone;
+  // The detail texel channel each colour lane reads.
+  std::array<uint8_t, 3> detailChannels { 0, 1, 2 };
+  // (scale + scaleByGain x g) x texel + offset + offsetByGain x g, with g = gain . (basis, 1) or 0 without a gain map.
+  float detailScale = 1.f;
+  float detailOffset = 0.f;
+  float detailScaleByGain = 0.f;
+  float detailOffsetByGain = 0.f;
+  uint8_t gainMap = kNone;
+  // The mix is a display value (the draw writes no sRGB) and is converted to linear once at the end.
+  bool endToLinear = true;
+  // The paints of a mix by vertex weights. A mix that has them has no textures and shares of the kind above, and its
+  // geometry has the weights in the second texture coordinate's place. See documentation/ShaderLayers.md, "Paints mixed by
+  // vertex weights".
+  std::vector<WeightedPaint> weighted;
+  // The mix is multiplied by the vertex colour.
+  bool vertexTint = false;
+  // How a blended pass joins the colour below it (SHADER_LAYERS_MODE_*).
+  uint8_t mode = SHADER_LAYERS_MODE_BASE;
+  // The passes blended over this one on the same mesh, bottom first (withGroups). They have none of their own.
+  std::vector<std::shared_ptr<const LayeredSurfaceDesc>> groups;
+  // The content, groups included.
+  XXH64_hash_t hash = kEmptyHash;
+
+  // This mix with the passes blended over it.
+  std::shared_ptr<const LayeredSurfaceDesc> withGroups(std::vector<std::shared_ptr<const LayeredSurfaceDesc>> passes) const {
+    auto stack = std::make_shared<LayeredSurfaceDesc>(*this);
+    stack->groups = std::move(passes);
+    for (const auto& group : stack->groups) {
+      stack->hash = XXH64(&group->hash, sizeof(group->hash), stack->hash);
+    }
+    return stack;
+  }
+
+  // Whether a map reads the basis.
+  bool reads(Basis basis) const {
+    return std::any_of(maps.begin(), maps.begin() + mapCount, [basis](const Map& map) { return map.basis == basis; });
+  }
+
+  uint32_t textureCount() const {
+    return layerCount + (mask != kNone ? 1u : 0u) + (detail != kNone ? 1u : 0u);
+  }
+
+  // Hashes the content without groups: the textures' images and sampler states, the maps and the numbers.
+  void updateHash() {
+    XXH64_hash_t h = XXH3_64bits(&layerCount, sizeof(layerCount));
+    for (uint32_t i = 0; i < textureCount(); ++i) {
+      const XXH64_hash_t image = textures[i].texture.getImageHash();
+      const uintptr_t view = reinterpret_cast<uintptr_t>(textures[i].texture.getImageView());
+      const uintptr_t sampler = reinterpret_cast<uintptr_t>(textures[i].sampler.ptr());
+      h = XXH64(&image, sizeof(image), h);
+      h = XXH64(&view, sizeof(view), h);
+      h = XXH64(&sampler, sizeof(sampler), h);
+      h = XXH64(&textures[i].map, sizeof(textures[i].map), h);
+    }
+    for (uint32_t i = 0; i < mapCount; ++i) {
+      h = XXH64(&maps[i].basis, sizeof(maps[i].basis), h);
+      h = XXH64(maps[i].rows.data(), sizeof(maps[i].rows), h);
+    }
+    for (uint32_t i = 0; i < layerCount; ++i) {
+      h = XXH64(&shares[i].mask, sizeof(shares[i].mask), h);
+      h = XXH64(&shares[i].alpha, sizeof(shares[i].alpha), h);
+      h = XXH64(&shares[i].bias, sizeof(shares[i].bias), h);
+    }
+    for (const WeightedPaint& paint : weighted) {
+      // A turned normal map is another image than the game's and has no hash, so its view stands for it.
+      const uint64_t parts[6] = { paint.colour.getImageHash(), uint64_t(reinterpret_cast<uintptr_t>(paint.colour.getImageView())),
+                                  paint.normal.getImageHash(), uint64_t(reinterpret_cast<uintptr_t>(paint.normal.getImageView())),
+                                  uint64_t(reinterpret_cast<uintptr_t>(paint.sampler.ptr())), paint.weight };
+      h = XXH64(parts, sizeof(parts), h);
+    }
+    const float numbers[4] = { detailScale, detailOffset, detailScaleByGain, detailOffsetByGain };
+    const uint8_t bytes[11] = { uint8_t(sum), mask, detail, detailChannels[0], detailChannels[1], detailChannels[2], gainMap,
+                                uint8_t(endToLinear), mapCount, mode, uint8_t(vertexTint) };
+    h = XXH64(numbers, sizeof(numbers), h);
+    hash = XXH64(bytes, sizeof(bytes), h);
+  }
+};
+
 struct LegacyMaterialData {
   static OpaqueMaterialData createDefault();
 
@@ -2743,6 +3004,28 @@ struct LegacyMaterialData {
 
   Vector3 shaderEmissionColor = Vector3(1.f);
   bool hasShaderEmission = false;
+  // The surface is a particle that also takes the sky's light, as a material with the sky-lit particle flag does.
+  bool skyLitParticle = false;
+  // The surface is a mirror: smooth, metallic and almost white, whatever the legacy material defaults are.
+  bool mirror = false;
+  // The game puts no light on the surface: it only emits its shader emission and reflects nothing.
+  bool unlit = false;
+  // 0 to 1: the draw is a thin cut-out surface, such as a leaf, and this share of what it reflects on one side comes
+  // out on the other side as well.
+  float cutoutTransmission = 0.f;
+  // 0 to 1: the draw is a blended sheet, such as a window, rendered as thin glass that lets 1 minus this share through.
+  // Below 0, the default, the draw keeps the opaque material.
+  float translucentOpacity = -1.f;
+  // What is left of white light that passed through that glass. Below 0, the default, 1 minus the opacity in each channel.
+  Vector3 translucentTint = Vector3(-1.f);
+  // Above 0: the draw is a body of water rather than a thin sheet. The light keeps translucentTint over this distance in
+  // world units inside it. 0 or below, the default, keeps thin glass.
+  float translucentMediumDistance = -1.f;
+  // The refractive index of that glass or water. Below 1, the default, 1.5.
+  float translucentRefractiveIndex = -1.f;
+  // A milky layer on that glass or water that takes the light of the scene: its colour, and how much of it covers what is
+  // behind in alpha. Without one the glass or water is clear.
+  TextureRef translucentLayer;
 
   void setHashOverride(XXH64_hash_t hash) {
     m_cachedHash = hash;
@@ -2763,7 +3046,17 @@ struct LegacyMaterialData {
     // incorporate more textures used to identify a material uniquely. Note this is not the same as the
     // plain data hash used by the RtSurfaceMaterial for storage in map-like data structures, but rather
     // one used to identify a material and compare to user-provided hashes.
-    m_cachedHash = colorTextures[0].getImageHash();
+    m_cachedHash = m_renderedPicture != kEmptyHash ? m_renderedPicture : colorTextures[0].getImageHash();
+  }
+
+  // Marks the color texture as a picture the game renders and names the material by the description of its target.
+  // A game may make a new target for every picture, and each target's image has a hash of its own.
+  void setRenderedPicture(XXH64_hash_t targetDescription) {
+    m_renderedPicture = targetDescription;
+  }
+
+  bool showsRenderedPicture() const {
+    return m_renderedPicture != kEmptyHash;
   }
 
 private:
@@ -2778,6 +3071,7 @@ private:
   uint32_t colorTextureSlot[kMaxSupportedTextures] = {};
 
   XXH64_hash_t m_cachedHash = kEmptyHash;
+  XXH64_hash_t m_renderedPicture = kEmptyHash;
 };
 
 struct MaterialData {
@@ -2815,8 +3109,8 @@ public:
   static_assert(std::is_same_v<std::variant_alternative_t<(size_t)MaterialDataType::RayPortal,   MaterialVariant>, RayPortalMaterialData>,   "MaterialVariant[RayPortal] must be RayPortalMaterialData, please check your change.");
 
   MaterialData() = default;
-  MaterialData(const OpaqueMaterialData& opaque, std::optional<RtxParticleSystemDesc> particleSystem = std::nullopt, bool ignored = false)
-    : m_ignored { ignored }, m_data { opaque }, m_particleSystem { particleSystem } {}
+  MaterialData(OpaqueMaterialData opaque, std::optional<RtxParticleSystemDesc> particleSystem = std::nullopt, bool ignored = false)
+    : m_ignored { ignored }, m_data { std::move(opaque) }, m_particleSystem { particleSystem } {}
 
   MaterialData(const TranslucentMaterialData& translucent, std::optional<RtxParticleSystemDesc> particleSystem = std::nullopt, bool ignored = false)
     : m_ignored { ignored }, m_data { translucent }, m_particleSystem { particleSystem } {}

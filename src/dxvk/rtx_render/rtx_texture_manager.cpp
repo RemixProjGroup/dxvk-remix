@@ -121,7 +121,39 @@ namespace dxvk {
       uint64_t            completionSyncpt;
       // A failed load is never published, and only holds rtxioDst until its enqueued reads complete.
       bool                failed;
+      // The failure may be temporary, such as a lack of memory, so the texture may be requested again.
+      bool                canRetry;
     };
+
+
+    // Runs a step of a texture load, and logs the exception when it fails.
+    // The loader threads run for the whole session, so an exception must only fail the texture that caused it.
+    // Returns false if the step failed.
+    template<typename Step>
+    bool tryLoadStep(const ManagedTexture& tex, Step&& step) {
+      const auto logFailure = [&tex](const char* reason) {
+        static std::atomic<uint32_t> s_errorCount { 0 };
+        if (s_errorCount.fetch_add(1) < 64) {
+          const char* filename = tex.m_assetData != nullptr ? tex.m_assetData->info().filename : nullptr;
+          Logger::err(str::format("Texture failed to load: ", filename != nullptr ? filename : "(unnamed)", ". ", reason));
+        }
+      };
+
+      try {
+        step();
+        return true;
+      } catch (const DxvkError& e) {
+        logFailure(e.message().c_str());
+      } catch (const std::exception& e) {
+        logFailure(e.what());
+      }
+      return false;
+    }
+
+    // Lets a texture whose load failed for a temporary reason be requested again.
+    void allowLoadRetry(ManagedTexture& tex) {
+      tex.m_state = tex.m_currentMipView != nullptr ? ManagedTexture::State::kVidMem : ManagedTexture::State::kInitialized;
+    }
 
 
     size_t calcSizeForMip(
@@ -277,14 +309,16 @@ namespace dxvk {
 
       auto ready = ReadyToCopy{
         /* .dstTexture = */ tex,
-        /* .mips       = */ dmaCopyDataToStaging(stagingDst,
-                                                 *tex->m_assetData,
-                                                 mip_begin,
-                                                 mip_end),
+        /* .mips       = */ {},
         /* .mip_begin  = */ mip_begin,
         /* .mip_end    = */ mip_end,
         /* .stagingbuf = */ (RtxStagingRing*)(std::is_same_v<Allocator, RtxStagingRing> ? (void*)&allocator : nullptr),
       };
+
+      // The slice is allocated, so a failed read must still return 'ready' for the slice to be released.
+      tryLoadStep(*tex, [&] {
+        ready.mips = dmaCopyDataToStaging(stagingDst, *tex->m_assetData, mip_begin, mip_end);
+      });
 
       // Release asset source to keep the number of open file low
       tex->m_assetData->releaseSource();
@@ -567,8 +601,13 @@ namespace dxvk {
         erase_ifv(m_readyTextures, [&tex](const ReadyToCopy& r) { return r.dstTexture == tex; });
         tex->m_state = ManagedTexture::State::kVidMem;
       }
-      m_readyTextures.push_back(makeStagingForTextureAsset(m_synchronousAlloc, tex));
-      assert(m_readyTextures.back().dstTexture.ptr());
+      const bool isStaged = tryLoadStep(*tex, [&] {
+        m_readyTextures.push_back(makeStagingForTextureAsset(m_synchronousAlloc, tex));
+        assert(m_readyTextures.back().dstTexture.ptr());
+      });
+      if (!isStaged) {
+        allowLoadRetry(*tex);
+      }
     }
   }
 
@@ -584,86 +623,86 @@ namespace dxvk {
 
   void AsyncRunner::asyncLoop() {
     env::setThreadName("rtx-texture-async");
-    try {
-      while (true) {
+    while (true) {
+      if (m_requiresShutdown.load()) {
+        break;
+      }
+
+      Rc<ManagedTexture> itemToProcess{};
+      {
+        auto l = std::unique_lock{ m_texturesToProcess_mutex };
+
+        m_texturesToProcess_cond.wait(l, [this]() {
+          // proceed if non-empty, or if teardown has been requested
+          return !m_texturesToProcess.empty() || m_requiresShutdown.load();
+        });
+
         if (m_requiresShutdown.load()) {
           break;
         }
 
-        Rc<ManagedTexture> itemToProcess{};
-        {
-          auto l = std::unique_lock{ m_texturesToProcess_mutex };
-
-          m_texturesToProcess_cond.wait(l, [this]() {
-            // proceed if non-empty, or if teardown has been requested
-            return !m_texturesToProcess.empty() || m_requiresShutdown.load();
-          });
-
-          if (m_requiresShutdown.load()) {
-            break;
-          }
-
-          if (!m_texturesToProcess.empty()) {
-            itemToProcess = std::move(*m_texturesToProcess.begin());
-            m_texturesToProcess.erase(m_texturesToProcess.begin());
-          }
-        }
-
-        if (!itemToProcess.ptr()) {
-          continue;
-        }
-
-        // wait a bit, to not over-commit texture uploads in a single frame
-        {
-          auto l = std::unique_lock{ m_readyTextures_mutex };
-          m_readyTextures_cond.wait(l, [this]() {
-            return m_readyTextures.size() < MAX_TEXTURE_UPLOADS_PER_FRAME || m_requiresShutdown.load();
-          });
-        }
-
-        // Released by teardown rather than by the render thread draining uploads: drop the
-        // item, nothing will ever consume it.
-        if (m_requiresShutdown.load()) {
-          break;
-        }
-
-        ReadyToCopy ready;
-        {
-          {
-            // we need to lock, as 'makeStagingForTextureAsset' need to access 'ManagedTexture::m_assetData'
-            // which may be modified by other threads (e.g. file hot reload)
-            auto lockAssetInfo = std::unique_lock{ m_assetInfoMutex };
-
-            // NOTE: using a ring buffer to alloc staging memory;
-            //       it has a high chance of alloc fail -- until other threads return
-            //       memory back to the ring buffer (i.e. after finishing staging->vidmem copy)
-            ready = makeStagingForTextureAsset(m_ringbuf, itemToProcess);
-          }
-
-          while (!ready.dstTexture.ptr()) {
-            // Ring memory is only recycled once submitted copies retire, which needs the
-            // render thread; during teardown that never happens, so bail out instead of
-            // spinning forever and wedging the join in ~AsyncRunner.
-            if (m_requiresShutdown.load()) {
-              return;
-            }
-            // alloc failed, retry after wait
-            this_thread::yield();
-
-            // repeat
-            auto lockAssetInfo = std::unique_lock{ m_assetInfoMutex };
-            ready = makeStagingForTextureAsset(m_ringbuf, itemToProcess);
-          }
-        }
-
-        {
-          auto l = std::unique_lock{ m_readyTextures_mutex };
-          m_readyTextures.push_back(std::move(ready));
+        if (!m_texturesToProcess.empty()) {
+          itemToProcess = std::move(*m_texturesToProcess.begin());
+          m_texturesToProcess.erase(m_texturesToProcess.begin());
         }
       }
-    } catch (const DxvkError& e) {
-      Logger::err(str::format("Exception on rtx-texture-async thread!"));
-      Logger::err(e.message());
+
+      if (!itemToProcess.ptr()) {
+        continue;
+      }
+
+      // wait a bit, to not over-commit texture uploads in a single frame
+      {
+        auto l = std::unique_lock{ m_readyTextures_mutex };
+        m_readyTextures_cond.wait(l, [this]() {
+          return m_readyTextures.size() < MAX_TEXTURE_UPLOADS_PER_FRAME || m_requiresShutdown.load();
+        });
+      }
+
+      // Released by teardown rather than by the render thread draining uploads: drop the
+      // item, nothing will ever consume it.
+      if (m_requiresShutdown.load()) {
+        break;
+      }
+
+      ReadyToCopy ready{};
+      const bool isStaged = tryLoadStep(*itemToProcess, [&] {
+        {
+          // we need to lock, as 'makeStagingForTextureAsset' need to access 'ManagedTexture::m_assetData'
+          // which may be modified by other threads (e.g. file hot reload)
+          auto lockAssetInfo = std::unique_lock{ m_assetInfoMutex };
+
+          // NOTE: using a ring buffer to alloc staging memory;
+          //       it has a high chance of alloc fail -- until other threads return
+          //       memory back to the ring buffer (i.e. after finishing staging->vidmem copy)
+          ready = makeStagingForTextureAsset(m_ringbuf, itemToProcess);
+        }
+
+        // Ring memory is only recycled once submitted copies retire, which needs the
+        // render thread; during teardown that never happens, so bail out instead of
+        // spinning forever and wedging the join in ~AsyncRunner.
+        while (!ready.dstTexture.ptr() && !m_requiresShutdown.load()) {
+          // alloc failed, retry after wait
+          this_thread::yield();
+
+          // repeat
+          auto lockAssetInfo = std::unique_lock{ m_assetInfoMutex };
+          ready = makeStagingForTextureAsset(m_ringbuf, itemToProcess);
+        }
+      });
+
+      if (!isStaged) {
+        // The render thread owns the texture's state, so it gets the failure as an upload without mips.
+        ready = ReadyToCopy{};
+        ready.dstTexture = itemToProcess;
+      } else if (!ready.dstTexture.ptr()) {
+        break; // teardown
+      }
+
+      {
+        auto l = std::unique_lock{ m_readyTextures_mutex };
+        m_readyTextures.push_back(std::move(ready));
+      }
     }
   }
 
@@ -742,67 +781,67 @@ namespace dxvk {
 
     void asyncLoop() {
       env::setThreadName("rtx-texture-async-rtxio");
-      try {
-        while (true) {
+      while (true) {
+        if (m_requiresShutdown.load()) {
+          break;
+        }
+        if (!RtxIo::enabled()) {
+          break;
+        }
+
+        Rc<ManagedTexture> itemToProcess{};
+        {
+          auto l = std::unique_lock{ m_texturesToProcess_mutex };
+
+          while (m_texturesToProcess.empty() && !m_requiresShutdown.load()) {
+            m_texturesToProcess_cond.wait(l);
+
+            l.unlock();
+            flushRtxIo(true);
+            l.lock();
+          }
+
           if (m_requiresShutdown.load()) {
             break;
           }
-          if (!RtxIo::enabled()) {
-            break;
-          }
 
-          Rc<ManagedTexture> itemToProcess{};
-          {
-            auto l = std::unique_lock{ m_texturesToProcess_mutex };
-
-            while (m_texturesToProcess.empty() && !m_requiresShutdown.load()) {
-              m_texturesToProcess_cond.wait(l);
-
-              l.unlock();
-              flushRtxIo(true);
-              l.lock();
-            }
-
-            if (m_requiresShutdown.load()) {
-              break;
-            }
-
-            if (!m_texturesToProcess.empty()) {
-              itemToProcess = std::move(*m_texturesToProcess.begin());
-              m_texturesToProcess.erase(m_texturesToProcess.begin());
-              m_texturesToProcess_count = uint32_t(m_texturesToProcess.size());
-            }
-          }
-
-          const auto [mip_begin, mip_end] = itemToProcess->calcRequiredMips_BeginEnd();
-          auto rtxioDst = allocDeviceImage(m_device.ptr(),
-                                           itemToProcess->m_assetData,
-                                           itemToProcess->imageCreateInfo(),
-                                           mip_begin,
-                                           mip_end);
-          uint64_t completionSyncpt = 0;
-          const bool loaded = loadTextureRtxIo(itemToProcess, rtxioDst, mip_begin, mip_end, completionSyncpt);
-
-          if (!loaded) {
-            Logger::err(str::format("RTX IO failed to load texture: ", itemToProcess->m_assetData->info().filename));
-            itemToProcess->m_state = ManagedTexture::State::kFailed;
-          }
-
-          {
-            auto l = std::unique_lock{ m_waitingList_mutex };
-            m_waitingList.push_back(ReadyToCopy_RTXIO{
-              /* .dstTexture       = */ itemToProcess,
-              /* .rtxioDst         = */ rtxioDst,
-              /* .mip_begin        = */ mip_begin,
-              /* .mip_end          = */ mip_end,
-              /* .completionSyncpt = */ completionSyncpt,
-              /* .failed           = */ !loaded,
-            });
+          if (!m_texturesToProcess.empty()) {
+            itemToProcess = std::move(*m_texturesToProcess.begin());
+            m_texturesToProcess.erase(m_texturesToProcess.begin());
+            m_texturesToProcess_count = uint32_t(m_texturesToProcess.size());
           }
         }
-      } catch (const DxvkError& e) {
-        Logger::err(str::format("Exception on rtx-texture-async-rtxio thread!"));
-        Logger::err(e.message());
+
+        const auto [mip_begin, mip_end] = itemToProcess->calcRequiredMips_BeginEnd();
+        auto ready = ReadyToCopy_RTXIO{
+          /* .dstTexture       = */ itemToProcess,
+          /* .rtxioDst         = */ nullptr,
+          /* .mip_begin        = */ mip_begin,
+          /* .mip_end          = */ mip_end,
+          /* .completionSyncpt = */ 0,
+          /* .failed           = */ true,
+          /* .canRetry         = */ false,
+        };
+
+        // Creating the image throws when no memory is left.
+        ready.canRetry = !tryLoadStep(*itemToProcess, [&] {
+          ready.rtxioDst = allocDeviceImage(m_device.ptr(),
+                                            itemToProcess->m_assetData,
+                                            itemToProcess->imageCreateInfo(),
+                                            ready.mip_begin,
+                                            ready.mip_end);
+          ready.failed = !loadTextureRtxIo(itemToProcess, ready.rtxioDst, ready.mip_begin, ready.mip_end, ready.completionSyncpt);
+        });
+
+        if (ready.failed && !ready.canRetry) {
+          Logger::err(str::format("RTX IO failed to load texture: ", itemToProcess->m_assetData->info().filename));
+          itemToProcess->m_state = ManagedTexture::State::kFailed;
+        }
+
+        {
+          auto l = std::unique_lock{ m_waitingList_mutex };
+          m_waitingList.push_back(std::move(ready));
+        }
       }
     }
 
@@ -814,6 +853,10 @@ namespace dxvk {
           return false;
         }
         Rc<ManagedTexture>& tex = ready.dstTexture;
+        if (ready.canRetry && tex->m_state == ManagedTexture::State::kQueuedForUpload) {
+          allowLoadRetry(*tex);
+          return true;
+        }
         if (ready.failed || tex->m_state != ManagedTexture::State::kQueuedForUpload) {
           return true;
         }
@@ -1024,11 +1067,25 @@ namespace dxvk {
           continue;
         }
 
-        tex->m_currentMipView = allocDeviceImage(m_device,
-                                                 tex->m_assetData,
-                                                 tex->imageCreateInfo(),
-                                                 ready.mip_begin,
-                                                 ready.mip_end);
+        // Creating the image throws when no memory is left.
+        // The texture then keeps the mips it has, and the textures behind it still upload.
+        Rc<DxvkImageView> newMipView;
+        const bool isAllocated = tryLoadStep(*tex, [&] {
+          newMipView = allocDeviceImage(m_device,
+                                        tex->m_assetData,
+                                        tex->imageCreateInfo(),
+                                        ready.mip_begin,
+                                        ready.mip_end);
+        });
+        if (!isAllocated) {
+          if (ready.stagingbuf) {
+            ready.stagingbuf->onSliceSubmitToCmd();
+          }
+          allowLoadRetry(*tex);
+          continue;
+        }
+
+        tex->m_currentMipView = std::move(newMipView);
         tex->m_currentMip_begin = ready.mip_begin;
         tex->m_currentMip_end   = ready.mip_end;
 

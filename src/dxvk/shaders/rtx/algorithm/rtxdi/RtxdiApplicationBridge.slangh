@@ -958,13 +958,17 @@ uint RAB_GetLightTypeCount()
   return lightTypeCount;
 }
 
+// True while RTXDI samples or skips the local lights only, see rtxdi_distant_lights.slangh.
+// RAB_GetLightRange then reports no distant lights.
+static bool g_rtxdiSkipDistantLights = false;
+
 RTXDI_LightRange RAB_GetLightRange(uint lightType)
 {
   LightRangeInfo range = cb.lightRanges[lightType];
 
   RTXDI_LightRange result;
   result.firstIndex = range.offset;
-  result.count = range.count;
+  result.count = (g_rtxdiSkipDistantLights && lightType == lightTypeDistant) ? 0 : range.count;
   result.sampleCount = range.rtxdiSampleCount;
   result.volumeRISSampleCount = range.volumeRISSampleCount;
 

@@ -451,7 +451,8 @@ namespace dxvk
                                const VkSamplerAddressMode addressModeV,
                                const VkSamplerAddressMode addressModeW,
                                const VkClearColorValue borderColor = VkClearColorValue(),
-                               const float mipBias = 0, const bool useAnisotropy = false);
+                               const float mipBias = 0, const bool useAnisotropy = false,
+                               const float lodMax = VK_LOD_CLAMP_NONE);
     Rc<DxvkSampler> getSampler(const VkFilter filter, const VkSamplerMipmapMode mipFilter, 
                                const VkSamplerAddressMode addrMode, 
                                const float mipBias = 0, const bool useAnisotropy = false);

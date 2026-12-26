@@ -14,15 +14,17 @@ namespace dxvk {
   }
 
   ShaderPassAction ShaderMaterialPasses::observe(bool normals, bool colors, ShaderPassBlend blend, bool depthTest, bool depthWrite) {
-    if (depthTest && depthWrite && blend == ShaderPassBlend::Opaque && normals && !colors) {
-      m_hasLightingBase = true;
-      return ShaderPassAction::LightingOnly;
+    if (depthTest && depthWrite && blend == ShaderPassBlend::Opaque) {
+      m_hasLightingBase = normals && !colors;
+      m_painted = false;
+      return m_hasLightingBase ? ShaderPassAction::LightingOnly : ShaderPassAction::Keep;
     }
     if (m_hasLightingBase && depthTest && !depthWrite) {
       if (normals && blend == ShaderPassBlend::Additive) {
         return ShaderPassAction::LightingOnly;
       }
-      if (colors && blend == ShaderPassBlend::Modulate) {
+      if (colors && blend == ShaderPassBlend::Modulate && !m_painted) {
+        m_painted = true;
         return ShaderPassAction::DiffuseMaterial;
       }
     }

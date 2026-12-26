@@ -105,6 +105,17 @@ namespace dxvk {
       return meta;
     }
 
+    // How far the bounds, as a sphere around them, are from a point. Below 0 inside.
+    static float distanceFromBounds(const AxisAlignedBoundingBox& bounds, const Matrix4& objectToWorld, const Vector3& point) {
+      const Vector3 center = bounds.getTransformedCentroid(objectToWorld);
+      float radius = 0.f;
+      if (bounds.isValid()) {
+        const float scale = std::max({ length(objectToWorld[0].xyz()), length(objectToWorld[1].xyz()), length(objectToWorld[2].xyz()) });
+        radius = length(bounds.maxPos - bounds.minPos) * 0.5f * scale;
+      }
+      return length(center - point) - radius;
+    }
+
     static std::string getBakedSkyProbeName(const std::string& captureName) {
       const std::string bakedSkyProbeSuffix("_T_SkyProbe" + lss::ext::dds);
       return captureName + bakedSkyProbeSuffix;
@@ -130,6 +141,10 @@ namespace dxvk {
     env::createDirectory(BASE_DIR);
     env::createDirectory(BASE_DIR + lss::commonDirName::texDir);
     env::createDirectory(BASE_DIR + lss::commonDirName::matDir);
+    m_captureDirWritable = util::isDirWritable(BASE_DIR);
+    if (!m_captureDirWritable) {
+      Logger::err(str::format("[GameCapturer] The capture folder is not writable, so captures will not be saved: ", BASE_DIR));
+    }
     lss::GameExporter::setMultiThreadSafety(true);
   }
 
@@ -436,14 +451,7 @@ namespace dxvk {
     std::vector<Candidate> selected;
     selected.reserve(placements.size());
     for (uint32_t k = 0; k < uint32_t(placements.size()); ++k) {
-      const Matrix4 xform = base * placements[k];
-      const Vector3 center = bbox.getTransformedCentroid(xform);
-      float radius = 0.f;
-      if (bbox.isValid()) {
-        const float scale = std::max({ length(xform[0].xyz()), length(xform[1].xyz()), length(xform[2].xyz()) });
-        radius = length(bbox.maxPos - bbox.minPos) * 0.5f * scale;
-      }
-      const float distance = std::max(0.f, length(center - cameraPos) - radius);
+      const float distance = std::max(0.f, distanceFromBounds(bbox, base * placements[k], cameraPos));
       if (maxDistance > 0.f && distance > maxDistance) {
         continue;
       }
@@ -494,25 +502,113 @@ namespace dxvk {
     }
   }
 
+  bool GameCapturer::isCaptured(const RtInstance& rtInstance) {
+    // Ignore "virtual" instances, as they are used primarily for special render
+    // passes, rather than representing real entities that we want captured
+    if (rtInstance.getId() == UINT64_MAX) {
+      return false;
+    }
+    // Instances that are not in the scene this frame are left out: hidden ones (a retained instance its host
+    // culled or swapped out, which keeps its BLAS), ones about to be freed, and ignored ones (a D3D9 draw of an
+    // ignored texture never becomes an instance).
+    return !rtInstance.isHidden() && !rtInstance.isMarkedForGC() && !rtInstance.testCategoryFlags(InstanceCategories::Ignore);
+  }
+
+  GameCapturer::PlacedSources GameCapturer::findPlacedSources() const {
+    PlacedSources sources;
+    if (!meshesInOwnSpace()) {
+      return sources;
+    }
+    for (const RtInstance* pRtInstance : m_sceneManager.getInstanceTable()) {
+      const std::shared_ptr<const PlacedMeshes>& pPlaced = pRtInstance->getPlacedMeshes();
+      if (pPlaced == nullptr || !isCaptured(*pRtInstance) || pRtInstance->getBlas()->input.cameraType == CameraType::Sky) {
+        continue;
+      }
+      for (uint32_t i = 0; i < uint32_t(pPlaced->meshes.size()); ++i) {
+        const PlacedMeshes::Mesh& mesh = pPlaced->meshes[i];
+        if (!mesh.shown) {
+          continue;
+        }
+        const auto [source, isNew] = sources.try_emplace(mesh.hash, PlacedMesh { pRtInstance, i });
+        // A draw that shows only a part of the mesh gives way to one that shows all of it.
+        PlacedMesh& chosen = source->second;
+        if (!isNew && mesh.whole && !chosen.pInstance->getPlacedMeshes()->meshes[chosen.index].whole) {
+          chosen = { pRtInstance, i };
+        }
+      }
+    }
+    return sources;
+  }
+
+  bool GameCapturer::lacksPlace(const RtInstance& rtInstance, const PlacedSources& sources) {
+    if (!meshesInOwnSpace()) {
+      return false;
+    }
+    const XXH64_hash_t mesh = rtInstance.getBlas()->input.getHash(RtxOptions::geometryAssetHashRule());
+    const auto written = m_pCap->meshes.find(mesh);
+    const bool inOwnSpace = written != m_pCap->meshes.end() ? written->second->pPlaced != nullptr : sources.count(mesh) != 0;
+    if (inOwnSpace && m_loggedUnplaced.insert(mesh).second) {
+      Logger::warn(str::format("[GameCapturer] mesh_", hashToString(mesh), " is captured in its own space, but one of its instances has no "
+                               "place that can be worked out. That instance is left out of the capture."));
+    }
+    return inOwnSpace;
+  }
+
+  void GameCapturer::capturePlacedMeshes(const Rc<DxvkContext> ctx, const RtInstance& rtInstance, const PlacedSources& sources) {
+    const PlacedMeshes& placed = *rtInstance.getPlacedMeshes();
+    const AxisAlignedBoundingBox& bbox = rtInstance.getBlas()->input.getGeometryData().boundingBox;
+    const float maxDistance = maxInstanceDistance();
+    const Vector3 cameraPos = m_sceneManager.getCamera().getPosition();
+    const pxr::GfMatrix4d correction = instanceXformCorrection();
+    const lss::RenderingMetaData metadata = createDrawCallMetadata(rtInstance);
+    for (uint32_t i = 0; i < uint32_t(placed.meshes.size()); ++i) {
+      const PlacedMeshes::Mesh& mesh = placed.meshes[i];
+      const auto source = sources.find(mesh.hash);
+      if (!mesh.shown || source == sources.end()) {
+        continue;
+      }
+      // An earlier frame of this capture can have written the mesh as it was drawn, and a file holds a mesh once.
+      const auto written = m_pCap->meshes.find(mesh.hash);
+      if (written != m_pCap->meshes.end() && written->second->pPlaced == nullptr) {
+        continue;
+      }
+      const Matrix4 objectToWorld = rtInstance.getTransform() * mesh.objectToWorld;
+      if (maxDistance > 0.f && distanceFromBounds(bbox, objectToWorld, cameraPos) > maxDistance) {
+        continue;
+      }
+      const struct { XXH64_hash_t id; XXH64_hash_t mesh; uint64_t index; } keyData { rtInstance.getId(), mesh.hash, i };
+      const XXH64_hash_t key = XXH3_64bits(&keyData, sizeof(keyData));
+      if (m_pCap->instances.count(key) == 0) {
+        newInstance(ctx, rtInstance, key, &source->second);
+      }
+      Instance& instance = m_pCap->instances[key];
+      if (m_pCap->bCaptureInstances) {
+        const pxr::GfMatrix4d xform = matrix4ToGfMatrix4d(objectToWorld) * correction;
+        if (instance.lssData.xforms.empty() || instance.lssData.xforms.back().xform != xform) {
+          instance.lssData.xforms.push_back({ m_pCap->currentFrameNum, xform });
+        }
+      }
+      instance.lssData.finalTime = m_pCap->currentFrameNum;
+      instance.lssData.isSky = false;
+      instance.lssData.metadata = metadata;
+    }
+  }
+
   void GameCapturer::captureInstances(const Rc<DxvkContext> ctx) {
     const float maxDistance = maxInstanceDistance();
     const Vector3 cameraPos = m_sceneManager.getCamera().getPosition();
+    const PlacedSources placedSources = findPlacedSources();
     for (const RtInstance* pRtInstance : m_sceneManager.getInstanceTable()) {
       assert(pRtInstance->getBlas() != nullptr);
 
-      const XXH64_hash_t instanceId = pRtInstance->getId();
-      if (instanceId == UINT64_MAX) {
-        // Ignore "virtual" instances, as they are used primarily for special render
-        // passes, rather than representing real entities that we want captured
+      if (!isCaptured(*pRtInstance)) {
         continue;
       }
-      assert(instanceId != UINT64_MAX);
+      const XXH64_hash_t instanceId = pRtInstance->getId();
 
-      // Instances that are not in the scene this frame are left out: hidden ones (a retained instance its host
-      // culled or swapped out, which keeps its BLAS), ones about to be freed, and ignored ones (a D3D9 draw of an
-      // ignored texture never becomes an instance).
-      if (pRtInstance->isHidden() || pRtInstance->isMarkedForGC() ||
-          pRtInstance->testCategoryFlags(InstanceCategories::Ignore)) {
+      if (!placedSources.empty() && pRtInstance->getPlacedMeshes() != nullptr &&
+          pRtInstance->getBlas()->input.cameraType != CameraType::Sky) {
+        capturePlacedMeshes(ctx, *pRtInstance, placedSources);
         continue;
       }
 
@@ -528,14 +624,7 @@ namespace dxvk {
       // always kept (it drives the sky probe bake).
       if (maxDistance > 0.f && pRtInstance->getBlas()->input.cameraType != CameraType::Sky) {
         const AxisAlignedBoundingBox& bbox = pRtInstance->getBlas()->input.getGeometryData().boundingBox;
-        const Matrix4 xform = pRtInstance->getTransform();
-        const Vector3 center = bbox.getTransformedCentroid(xform);
-        float radius = 0.f;
-        if (bbox.isValid()) {
-          const float scale = std::max({ length(xform[0].xyz()), length(xform[1].xyz()), length(xform[2].xyz()) });
-          radius = length(bbox.maxPos - bbox.minPos) * 0.5f * scale;
-        }
-        if (length(center - cameraPos) - radius > maxDistance) {
+        if (distanceFromBounds(bbox, pRtInstance->getTransform(), cameraPos) > maxDistance) {
           continue;
         }
       }
@@ -555,6 +644,9 @@ namespace dxvk {
       const bool bNormalsUpdate = checkInstanceUpdateFlag(instanceFlags, InstFlag::NormalsUpdate);
       const bool bIndexUpdate = checkInstanceUpdateFlag(instanceFlags, InstFlag::IndexUpdate);
       const bool bXformUpdate = checkInstanceUpdateFlag(instanceFlags, InstFlag::XformUpdate);
+      if (bIsNew && lacksPlace(*pRtInstance, placedSources)) {
+        continue;
+      }
       Instance& instance = m_pCap->instances[instanceId];
       if (bIsNew) {
         newInstance(ctx, *pRtInstance);
@@ -583,7 +675,8 @@ namespace dxvk {
     newInstance(ctx, rtInstance, rtInstance.getId());
   }
 
-  void GameCapturer::newInstance(const Rc<DxvkContext> ctx, const RtInstance& rtInstance, const XXH64_hash_t instanceKey) {
+  void GameCapturer::newInstance(const Rc<DxvkContext> ctx, const RtInstance& rtInstance, const XXH64_hash_t instanceKey,
+                                 const PlacedMesh* pSource) {
     const BlasEntry* pBlas = rtInstance.getBlas();
     assert(pBlas != nullptr);
     const XXH64_hash_t matHash = rtInstance.getMaterialDataHash();
@@ -592,7 +685,9 @@ namespace dxvk {
     XXH64_hash_t meshHash = 0;
     // A host asset key is what replacements are looked up with, so the capture uses it too.
     const AssetResolver& resolver = ctx->getCommonObjects()->getSceneManager().getAssetReplacer()->assetResolver();
-    if (pBlas->input.getGeometryData().externalMesh != nullptr) {
+    if (pSource != nullptr) {
+      meshHash = pSource->pInstance->getPlacedMeshes()->meshes[pSource->index].hash;
+    } else if (pBlas->input.getGeometryData().externalMesh != nullptr) {
       meshHash = reinterpret_cast<XXH64_hash_t>(pBlas->input.getGeometryData().externalMesh);
       if (const AssetResolver::AssetKey* key = resolver.meshKey(meshHash)) {
         if (key->key != 0) {
@@ -631,11 +726,16 @@ namespace dxvk {
         m_pCap->meshes[meshHash]->instanceCount = 0;
         // USD references use the lookup hash, so replacements resolve as they do at runtime.
         m_pCap->meshes[meshHash]->matHash = materialLookupHash;
+        if (pSource != nullptr) {
+          m_pCap->meshes[meshHash]->pPlaced = pSource->pInstance->getPlacedMeshes();
+          m_pCap->meshes[meshHash]->placedIndex = pSource->index;
+        }
       }
       instanceNum = m_pCap->meshes[meshHash]->instanceCount++;
     }
     if (bIsNewMesh) {
-      captureMesh(ctx, meshHash, *pBlas, rtInstance.getCategoryFlags(), true, true, true, true, rtInstance.isFrontFaceFlipped);
+      const RtInstance& drawn = pSource != nullptr ? *pSource->pInstance : rtInstance;
+      captureMesh(ctx, meshHash, *drawn.getBlas(), drawn.getCategoryFlags(), true, true, true, true, drawn.isFrontFaceFlipped);
     }
 
     const XXH64_hash_t instanceId = instanceKey;
@@ -690,7 +790,11 @@ namespace dxvk {
       assert(pMesh->lssData.buffers.texcoordBufs.size() == 0);
       assert(pMesh->lssData.buffers.colorBufs.size() == 0);
       pMesh->lssData.meshName = dxvk::hashToString(currentMeshHash);
-      for (uint32_t i = 0; i < (uint32_t) HashComponents::Count; i++) {
+      const std::optional<OwnSpace> ownSpace = pMesh->ownSpace();
+      // The draw's hash components belong to a mesh in its own space only when they make up its hash.
+      const bool ownComponents = !ownSpace.has_value() ||
+        (geomData.hashes.getHashForRule(RtxOptions::geometryAssetHashRule()) ^ pMesh->matHash) == currentMeshHash;
+      for (uint32_t i = 0; i < (uint32_t) HashComponents::Count && ownComponents; i++) {
         const HashComponents component = (HashComponents) i;
         pMesh->lssData.componentHashes[getHashComponentName(component)] = geomData.hashes[component];
       }
@@ -713,7 +817,7 @@ namespace dxvk {
       // API draws leave SkinningData::numBonesPerVertex at 0; the mesh carries the real value.
       pMesh->lssData.bonesPerVertex = skinData.numBonesPerVertex != 0 ? skinData.numBonesPerVertex
                                                                       : blas.input.getGeometryData().numBonesPerVertex;
-      pMesh->lssData.isLhs = isLhs;
+      pMesh->lssData.isLhs = isLhs != (ownSpace.has_value() && ownSpace->isMirrored());
       Logger::debug("[GameCapturer][" + m_pCap->idStr + "][Mesh:" + pMesh->lssData.meshName + "] New");
     }
 
@@ -773,9 +877,12 @@ namespace dxvk {
       pxr::VtArray<pxr::GfVec3f> positions;
       positions.reserve(numVertices);
       OriginCalc originCalc;
+      const std::optional<OwnSpace> ownSpace = pMesh->ownSpace();
       for (size_t idx = 0; idx < numVertices; ++idx) {
         pxr::GfVec3f pos = *reinterpret_cast<const pxr::GfVec3f*>(&pVkPosBuf[idx * positionStride]);
-        if(correctBakedTransforms()) {
+        if (ownSpace.has_value()) {
+          pos = pxr::GfVec3f(ownSpace->position(Vector3(pos[0], pos[1], pos[2])).data);
+        } else if (correctBakedTransforms()) {
           originCalc.compareAndSwap(pos);
         }
         positions.push_back(pos);
@@ -819,8 +926,10 @@ namespace dxvk {
       // Copy GPU buffer to local VtArray
       pxr::VtArray<pxr::GfVec3f> normals;
       normals.reserve(numVertices);
+      const std::optional<OwnSpace> ownSpace = pMesh->ownSpace();
       for (size_t idx = 0; idx < numVertices; ++idx) {
-        normals.push_back(pxr::GfVec3f(&pVkNormalBuf[idx * normalStride]));
+        const Vector3 normal(&pVkNormalBuf[idx * normalStride]);
+        normals.push_back(pxr::GfVec3f((ownSpace.has_value() ? ownSpace->normal(normal) : normal).data));
       }
       assert(normals.size() > 0);
       // Create comparison function that returns float
@@ -872,6 +981,10 @@ namespace dxvk {
       default:
         assert(0);
       }
+      if (pMesh->pPlaced != nullptr) {
+        pMesh->pPlaced->keepTriangles(pMesh->placedIndex, indices);
+        pMesh->lssData.numIndices = uint32_t(indices.size());
+      }
       assert(indices.size() > 0);
 
       // Need to change winding order in 3 situations:
@@ -881,7 +994,7 @@ namespace dxvk {
       // However, swap twice is the same as original order. So, we do XOR here make sure we only swap the winding order when 1 or 3 (odd number) of these 3 situations happen.
       const bool isChangingHandedness = (capCam.proj.bInv ^ (pMesh->lssData.isLhs ^ capCam.isLHS()));
       if (isChangingHandedness){
-        for (uint32_t i = 0; i < numIndices; i+=3) {
+        for (uint32_t i = 0; i < indices.size(); i+=3) {
           std::swap(indices[i], indices[i + 2]);
         }
       }
@@ -1191,6 +1304,10 @@ namespace dxvk {
     exportPrep.meta.isZUp = RtxOptions::zUp();
     if (s_captureRemixConfigs) {
       for (auto& pair : RtxOptionImpl::getGlobalOptionMap()) {
+        // This setting changes nothing but captures, so only a capture it changes names it.
+        if (pair.second->getFullName() == meshesInOwnSpaceObject().getFullName() && !meshesInOwnSpace()) {
+          continue;
+        }
         exportPrep.meta.renderingSettingsDict[pair.second->getFullName()] = pair.second->getResolvedValueAsString();
       }
     }

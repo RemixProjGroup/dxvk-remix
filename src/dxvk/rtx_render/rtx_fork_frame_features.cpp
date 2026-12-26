@@ -9,6 +9,7 @@
 #include "rtx_neural_radiance_cache.h"
 #include "rtx_sparse_rendering.h"
 #include "rtx_fork_light_bvh.h"
+#include "rtx_fork_sccr_shell.h"
 #include "rtx_pathtracer_gbuffer.h"
 #include "rtx_pathtracer_integrate_direct.h"
 #include "rtx_pathtracer_integrate_indirect.h"
@@ -54,6 +55,8 @@ namespace dxvk {
       { RtFrameFeatures::kSceneTranslucentDynamic, "translucentDynamic" },
       { RtFrameFeatures::kSceneUnorderedEmpty, "unorderedEmpty" },
       { RtFrameFeatures::kSceneBsdfLayers, "bsdfLayers" },
+      { RtFrameFeatures::kSceneShaderLayers, "shaderLayers" },
+      { RtFrameFeatures::kSceneThinOpaqueShadows, "thinOpaqueShadows" },
       { RtFrameFeatures::kSceneTranslucentInstance, "translucentInstance" },
       { RtFrameFeatures::kSceneRaytracedRenderTarget, "raytracedRenderTarget" },
       { RtFrameFeatures::kSceneLegacySurface, "legacySurface" },
@@ -81,7 +84,9 @@ namespace dxvk {
       { RtFrameFeatures::kModeSamplerBvh, "samplerBvh" },
       { RtFrameFeatures::kModeBvhSelectPass, "bvhSelectPass" },
       { RtFrameFeatures::kModeAtmosphereNee, "atmosphereNee" },
+      { RtFrameFeatures::kModeReliefExtras, "reliefExtras" },
       { RtFrameFeatures::kModeDebugView, "debugView" },
+      { RtFrameFeatures::kModeIndirectUnordered, "indirectUnordered" },
     };
 
     template<typename Bit, size_t N>
@@ -109,6 +114,15 @@ namespace dxvk {
     }
   }
 
+  bool reliefExtrasConfigured() {
+    return SccrShellManager::active() ||
+           (RtxOptions::Displacement::mode() == DisplacementMode::SCCR && RtxOptions::Displacement::wallProjection() > 0);
+  }
+
+  bool indirectUnorderedConfigured() {
+    return RtxOptions::enableSeparateUnorderedApproximations() && RtxOptions::enableUnorderedResolveInIndirectRays();
+  }
+
   RtFrameFeatures computeFrameFeatures(RtxContext& ctx, const RaytraceArgs& args) {
     RtFrameFeatures f;
     const SceneManager& sceneManager = ctx.getSceneManager();
@@ -124,6 +138,7 @@ namespace dxvk {
     f.counts.translucent = sceneManager.getLiveTranslucentCount();
     f.counts.raytracedRenderTarget = sceneManager.getLiveRaytracedRenderTargetCount();
     f.counts.stickyThinOpaque = sceneManager.hasCreatedThinOpaqueMaterial();
+    f.counts.stickyThickThinOpaque = sceneManager.hasCreatedThickThinOpaqueMaterial();
     f.counts.stickyThinFilm = sceneManager.hasCreatedThinFilmMaterial();
     f.counts.stickyRayPortal = sceneManager.hasCreatedRayPortalMaterial();
 
@@ -148,17 +163,24 @@ namespace dxvk {
       }
     }
     scene |= thinOpaque ? RtFrameFeatures::kSceneThinOpaque : 0u;
+    // Only the energy-conserving BSDF has thin-walled transmission, and in its opt-in mode only for some materials.
+    scene |= thinOpaque && (f.counts.stickyThickThinOpaque ||
+                            args.opaqueMaterialArgs.energyConservingBsdfMode != ENERGY_CONSERVING_BSDF_MODE_ALL)
+      ? RtFrameFeatures::kSceneThinOpaqueShadows : 0u;
     scene |= sceneManager.getAccelManager().isSssTlasActive() ? RtFrameFeatures::kSceneSssTlas : 0u;
     scene |= args.pomMode != DisplacementMode::Off ? RtFrameFeatures::kScenePom : 0u;
     scene |= sceneManager.getInstanceManager().hasTranslucentDynamicInstance(frameId) ? RtFrameFeatures::kSceneTranslucentDynamic : 0u;
     scene |= sceneManager.getAccelManager().isUnorderedTlasEmpty() ? RtFrameFeatures::kSceneUnorderedEmpty : 0u;
     // A thin-film material (sticky, or the thickness override) also selects the layers kernels outside Legacy: the
-    // OpenPBR thin film is compiled there only, so its look never depends on an unrelated layered material. So does a
-    // thin-opaque material (sticky), for thin-walled transmission.
+    // OpenPBR thin film is compiled there only, so its look never depends on an unrelated layered material.
     scene |= (sceneManager.hasCreatedBsdfLayersMaterial() ||
-              ((f.counts.stickyThinFilm || f.counts.stickyThinOpaque || args.opaqueMaterialArgs.enableThinFilmOverride) &&
+              ((f.counts.stickyThinFilm || args.opaqueMaterialArgs.enableThinFilmOverride) &&
                args.opaqueMaterialArgs.energyConservingBsdfMode != ENERGY_CONSERVING_BSDF_MODE_LEGACY))
       ? RtFrameFeatures::kSceneBsdfLayers : 0u;
+    // With the option on, from the first frame, before such a material exists: the shader prewarm prepared those kernels
+    // (RtxInitializer::startPrewarmShaders), and a change in the middle of the game would compile the others too.
+    scene |= sceneManager.hasCreatedShaderLayersMaterial() || RtxOptions::ShaderLayers::shaderLayers()
+      ? RtFrameFeatures::kSceneShaderLayers : 0u;
     // Material bits. The direct integrator's variant table reads kSceneRaytracedRenderTarget.
     scene |= f.counts.translucent > 0 ? RtFrameFeatures::kSceneTranslucentInstance : 0u;
     scene |= f.counts.raytracedRenderTarget > 0 ? RtFrameFeatures::kSceneRaytracedRenderTarget : 0u;
@@ -211,7 +233,12 @@ namespace dxvk {
     // The sky provider folds its cloud shadow whenever skyMode is NUMOS (sky_provider.slangh skyProviderActive, and
     // NUMOS decides where the shadow applies). The option, not args.skyMode, so a frame NUMOS forces off still counts.
     mode |= RtxOptions::skyMode() == SkyMode::Numos ? RtFrameFeatures::kModeAtmosphereNee : 0u;
+    mode |= args.pomMode == DisplacementMode::SCCR && (args.pomSccrShellMaxDistance > 0.0f || args.pomSccrWallProjection != 0)
+      ? RtFrameFeatures::kModeReliefExtras : 0u;
     mode |= args.debugView != 0 ? RtFrameFeatures::kModeDebugView : 0u;
+    // The options, not args.enableSeparateUnorderedApproximations, which is also off while the scene has no unordered
+    // geometry. The kernels then stay the same from frame to frame.
+    mode |= indirectUnorderedConfigured() ? RtFrameFeatures::kModeIndirectUnordered : 0u;
     f.mode = mode;
 
     // With diffusion profiles on, the SSS extension (and so class 2) exists exactly when the SSS TLAS is built.

@@ -28,6 +28,277 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-26
+
+The entries of this day bring the world-space capture work of December to the trunk. World-space capture ray traces D3D9 games that draw with vertex shaders. [WorldSpaceShaderCaptureGuide.md](../documentation/WorldSpaceShaderCaptureGuide.md) is the way to set up a game, and [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md) is the reference. Every option named here is off by default unless the entry says otherwise, and `rtx.worldSpaceCapture.enable` is off by default as before. "Quiet mode" in the measurements is an RTX 5080 Laptop at reduced power.
+
+### World-space capture: more draws find their place
+Instanced draws were left as raster and are now ray traced, each instance with vertices of its own. Vertices that a shader hides, such as terrain cut off at the edge of a region, are left out instead of stretching triangles across the scene. Camera-relative draws (`rtx.worldSpaceCapture.relativeClipMatrices`) use the camera of their own draw and stay exact far from the world's origin. The camera can also come from the view and projection transforms (`SetTransform`) that a game or its proxy sets, and weapons and hands with a field of view of their own are placed as view models.
+- Options: added `rtx.worldSpaceCapture.fixedFunctionCamera` and `rtx.worldSpaceCapture.unprojectedCapture` (0).
+- Commits: 3ece05e3ce4, cbcbfe8eebc.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
+
+### World-space capture: colour textures and tints are read from the game's shaders
+A new analysis follows a pixel shader's instructions, with branches, loops and projected reads, and finds which texture is the surface's colour, which constants and vertex colours tint it, how opaque it is and which texture is a normal map. Before, a game's textures had to be named one by one, or were measured, and dust, tinted ground, skin and hair came out in the wrong colour.
+- Options: added `rtx.worldSpaceCapture.autoDetectMaterials`, `textureRolesFromShader`, `vertexColorFromShader`, `vertexFades`, `opacityFromShader`, `constantSheetOpacity`, `secondTextureTint`, `brightenedLayers`, `flatPaintOutlines` and `litPremultipliedLayers`.
+- Measured: of one game's 1,366 pixel shaders the analysis follows 1,349 (1,090 before), finds the normal map in 777 of 878 (688) and the vertex tint in 614 of 651 (362). No answer was wrong (offline).
+- Commits: cbcbfe8eebc, 3ece05e3ce4.
+- Docs: [ShaderTextureRoles.md](../documentation/ShaderTextureRoles.md)
+- Tests: `test_colour_form.cpp`, `test_shader_math.cpp`, `test_texture_roles.cpp`.
+
+### World-space capture: normals of captured surfaces
+Captured surfaces take the mesh's own normals where the shader passes them on, and generated smooth normals where it does not. The generated ones weight each face by its angle at the vertex and keep edges sharper than 60 degrees hard. Normal maps can follow the direction in which each game shader uses them, since games mix the directions.
+- Options: default flipped `rtx.worldSpaceCapture.smoothNormals` → true. Added `rtx.worldSpaceCapture.meshNormals`, `meshNormalsOfPlacedCopies`, `normalMapsFollowShader` and `smoothNormalsUprightFacesYield`.
+- Commits: 1954ee1e7e7, 3ece05e3ce4, cbcbfe8eebc.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
+
+### Cutouts follow the game's own alpha test and masks
+The alpha test of a shader draw compares the shader's output, not the colour texture's alpha. The runtime now reads which channel that is, how it is scaled and which mask cuts the surface, and keeps a mask as a cutout of its own beside the colour texture. Leaves, fences and walls with window holes are cut where the game cuts them.
+- Options: removed `rtx.worldSpaceCapture.alphaTestFromShader`, whose first version of this is now always on. Added `rtx.worldSpaceCapture.opacitySamplers`, `skipSoftEdgePasses`, `solidFadingObjects` and `rtx.solidBlendedCutouts`, which traces surfaces that a game alpha tests and blends at once as solid cutouts.
+- Measured: with 235 such draws in an outdoor scene traced as cutouts, about 1.8 ms less per frame outside the raster work (quiet mode).
+- Commits: cbcbfe8eebc, 1954ee1e7e7, 3ece05e3ce4.
+- Docs: [OpacityCutout.md](../documentation/OpacityCutout.md)
+- Tests: `test_cutout.cpp`, `test_surface_cutout.cpp`.
+
+### The material probe measures what a shader does not say
+Some shaders do not show which texture is the surface's colour. `rtx.materialProbe.enable` replays such a pair of shaders a few times into a small picture with its textures changed, and takes the colour texture, the opacity and the strength of the glow from the difference. The answer is kept, so the cost ends once every surface is known.
+- Options: added `rtx.materialProbe.enable`, `measureEmission`, `measureSmallEmission`, `emissionPattern`, `guessPaint`, `guessGroundPaint`, `logCensus` and `rtx.worldSpaceCapture.checkTextureRoles`.
+- Commits: 1954ee1e7e7, 3ece05e3ce4.
+- Docs: [ShaderMaterialProbe.md](../documentation/ShaderMaterialProbe.md)
+- Tests: `test_material_probe.cpp`.
+
+### Ground mixed from several textures keeps all of them
+Terrain, roads and painted lots mix up to seven textures in one shader or in several passes. The path tracer can now mix them itself at every ray hit, each with its own coordinates, share, normal map and replacement material, so the ground is as sharp as in the game. Kernels with this code run only while a scene has such a surface.
+- Options: added `rtx.worldSpaceCapture.shaderLayers`, `layersFromVertexWeights`, `paintedLayersAsDecals`, `orderCoplanarSurfaces`, `logShaderLayers` and `checkShaderLayerKeys`.
+- Commits: cbcbfe8eebc, 1954ee1e7e7, 3ece05e3ce4.
+- Docs: [ShaderLayers.md](../documentation/ShaderLayers.md)
+- Tests: `test_layer_recipe.cpp`.
+
+### Stains and pools over ground keep their own see-through material
+A stain, a painted line or the water of a small pool can be a see-through sheet a little above the ground. Such a sheet was painted into the ground bake and then drawn solid with the baked ground, and it cast a shadow. With `rtx.worldSpaceCapture.shaderLayers` the ground itself leaves the bake, so the sheet turned black. A see-through sheet that writes depth now always keeps its own material, and any other one does once some ground shows its own layers.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [ShaderLayers.md](../documentation/ShaderLayers.md), [ShaderMaterialProbe.md](../documentation/ShaderMaterialProbe.md)
+
+### Ground that cannot be layered is baked with all its paints
+Where the mix is not found in the shader, the terrain baker can paint the game's own passes into its cascades without their lighting. The cascades snap to a grid, keep the paint of levels that did not change, and bake only the edge a move uncovered. A replacement texture in an sRGB format no longer comes out too dark.
+- Options: added `rtx.materialProbe.bakeGround`, `groundFromShaderLayers`, `groundVertexWeights`, `groundWeightedPaints` (default **on**, acts only with `groundFromShaderLayers`), `groundNeedsOpaqueBase`, `groundWholeMesh`, `groundKeepsRoute`, `groundBeforeAnswer`, `groundFlipDelayFrames` (0), `groundMinFootprint` (1), `groundStackGap` (0.3), `groundStackByTriangles`, `groundSkirtHeight` (0), `groundDebugOutput` (0) and `logGroundOutside`. Added `rtx.terrainBaker.bakeOnlyChangedLevels`, `keepBakingBounds`, `maxGroundTilesPerFrame` (0), `bakeOnlyUncoveredTexels` (default **on**) and `maxLevelBakesPerFrame` (default **2**). The last two act only with `bakeOnlyChangedLevels` and do not change the picture.
+- Commits: 1954ee1e7e7, 3ece05e3ce4.
+- Docs: [ShaderMaterialProbe.md](../documentation/ShaderMaterialProbe.md), [TerrainSystem.md](../documentation/TerrainSystem.md)
+- Tests: `test_material_probe.cpp`.
+
+### Water, glass and mirrors of D3D9 games
+Games draw water and glass as solid surfaces whose shader mixes in a copy of the scene, and mirrors from a cube map. They are now found by that and traced as a body of water with the ripples of the game's normal map, as thin tinted glass and as mirrors. Untextured panes are glass with the opacity the shader gives them.
+- Options: added `rtx.worldSpaceCapture.sceneCopyWater`, `waterNormalStrength` (0.5), `waterTransmittanceColor` (0.55, 0.75, 0.75), `waterTransmittanceDistance` (2), `waterWithoutWalls`, `waterColorConstants`, `waterColorShareConstant`, `sceneCopyGlass`, `sceneCopyPaint`, `translucentBlends` and `cubeMapMirrors`.
+- Commits: cbcbfe8eebc, 1954ee1e7e7, 3ece05e3ce4.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
+- Tests: `test_water_normals.cpp`.
+
+### Lamps, signs and screens of D3D9 games glow
+A surface that a game shows without any light on it, such as a bulb, a neon tube, a lit window or a screen the game renders itself, was an ordinary surface that stayed dark at night. It can now glow with its own texture, in the strength the shader's constants, the material's emissive colour or a measurement give. Lamps whose vertex shader adds a lamp colour get a light.
+- Options: added `rtx.worldSpaceCapture.unlitTextures`, `unlitColorIntensity` (0), `unlitBrightLayers`, `unlitFirstPersonLayers`, `emissiveColorConstants`, `materialGlowIntensity` (0), `clearColorIntensity` (0) and `renderedPictures`. Added `rtx.lampLights.enable`, `colorConstant`, `intensity` (1) and `logFrames`.
+- Commits: cbcbfe8eebc, 1954ee1e7e7, 3ece05e3ce4.
+- Docs: [LampLights.md](../documentation/LampLights.md), [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
+- Tests: `test_shader_light.cpp`.
+
+### The game's screen effects and interface work on the ray traced image
+The ray traced image covered every full-screen effect of a game: tints, blurs, fades to black, and the picture of the world behind a menu. It can now go into the picture the game draws its scene into, before the game reads it, so those effects work as in the game. Scene geometry no longer slips over the ray traced image as raster.
+- Options: added `rtx.worldSpaceCapture.gameScreenEffects`, `objectsOverLivePicture`, `rasterOnlyUi` and `untexturedUi`. Added `rtx.undoGameGammaRamp`, which keeps a game's gamma ramp off the ray traced picture.
+- Commits: 1954ee1e7e7, 3ece05e3ce4.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
+
+### The sun, the moon and the sky of a D3D9 game
+The sky's sun and moon can follow the direction and the clock that a game hands its own shaders. A game can also report the light and fog of its original sky, and players then choose between that sky and NUMOS in the menu. The fog of the water around the camera and a value added to a sky setting (`key+=value`) can be reported too.
+- Options: added `rtx.gameSky.enable`, `sunDirectionConstant`, `moonDirectionConstant`, `moonSwitchConstant`, `timeOfDayConstant` and `timeOfDayScale` (24). Added `rtx.skyGammaEncoded`, `rtx.worldSpaceCapture.farPlaneSky` and `rtx.numos.logLights`.
+- Commits: 1954ee1e7e7, 3ece05e3ce4.
+- Docs: [RemixSkyAPI.md](RemixSkyAPI.md)
+
+### Passes that only make sense in raster can be left out
+A game draws fog sheets, mirror views, light passes and glows that are switched off, which show as shapes in a ray traced scene. Each kind has an option that leaves it out. One-sided see-through surfaces can stay hidden from behind.
+- Options: added `rtx.worldSpaceCapture.skipDistanceFog`, `skipDrawsThatAddNothing`, `skipWindowViews` and `rtx.enableCullingOfBlendedObjects`.
+- Commits: 3ece05e3ce4, 1954ee1e7e7.
+
+### World-space capture: still objects keep their captured vertices
+A captured draw ran its vertex shader again whenever any constant changed, such as the camera position or the time. The runtime now knows which constants reach the vertices of a mesh, tests on the processor whether a change moves them, and keeps the capture when it does not. Kept captures need no vertex work and no new acceleration structure. Self-checks compare kept captures with new ones.
+- Options: added `rtx.worldSpaceCapture.reuseUnmovedCaptures`, `reuseReachedRegisters`, `reuseRoundedPlacements`, `reuseLightingInstructions`, `reuseUnsampledCoordinates`, `reuseAcrossMaterialChanges`, `reuseMovementPixels` (0), `keepEveryCopy`, `recapturesPerFrame` (0), `poolCaptureBuffers`, `reuseUnmovedCheckInterval` (0) and `reuseUnmovedChecksPerFrame` (0).
+- Commits: cbcbfe8eebc, 3ece05e3ce4.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
+- Tests: `test_capture_reuse.cpp`, `test_output_constants.cpp`.
+
+### World-space capture: unchanged draws are not prepared again
+Each captured draw read its material, vertices and constants again in every frame, which held the D3D9 thread for most of the frame in scenes with many still objects. A draw whose inputs equal the last frame's is now matched with its object at once. What the capture asks about a shader is worked out once per shader.
+- Options: added `rtx.worldSpaceCapture.skipUnchangedDraws`, `skipUnchangedCheckInterval` (0) and `checkCapturePlans`. The graphics presets do not set them, since the picture stays the same.
+- Measured: in an outdoor scene of 1,250 draws the D3D9 thread's draw work fell from 11.1 to 9.0 ms per frame in one view and from 9.8 to 5.7 ms in another, once a drifting ambient light no longer counted as a change (quiet mode).
+- Commits: 3ece05e3ce4, cbcbfe8eebc.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
+- Tests: `test_capture_plan.cpp`, `test_unchanged_draw.cpp`.
+
+### World-space capture: raster work that nobody sees is left out
+Captured draws still went through the whole raster pipeline into a picture that the ray traced image then covers. They can now run without pixels, and the game's shadow maps, reflections and other targets are left out when nothing reads them.
+- Options: added `rtx.worldSpaceCapture.captureWithoutPixels`, `skipReplacedRaster` and `skipUnreadTargets`.
+- Commits: 1954ee1e7e7, 3ece05e3ce4.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
+- Tests: `test_capture_no_pixels.cpp`, `test_target_use.cpp`.
+
+### Less time on the D3D9 thread and fewer waits
+The lists of a frame's draws, the shader tables and the texture lookups of the D3D9 frontend are kept in flat arrays. A buffer that a game fills in place frame after frame no longer waits for the render thread, a picture the game reads back is waited for alone and not with the whole frame, and the wait for NVIDIA Reflex ends when the graphics card has nothing left to do. The hints on which DXVK sends a part of the frame to the graphics card early can be held back in ray traced frames.
+- Options: added `rtx.present.holdGameSubmits` and `rtx.present.maxQueuedCommandLists` (0).
+- Measured: Reflex wait, one view of New Vegas on an RTX 5080 Laptop, three rounds of 18 s: 14 frames of more than twice the usual time before, 1 after. `holdGameSubmits` in an outdoor scene limited by the graphics card (quiet mode): 11 submits per frame became 7, 62.5 fps became 63.8 in one view and 63.0 became 63.8 in another.
+- Commits: 3ece05e3ce4, 1954ee1e7e7.
+- Tests: `test_wait_limit.cpp`.
+
+### Fewer waits on the graphics card before the ray traced passes
+Each captured mesh that moved wrote its normals and its last positions behind a wait of its own. The writes of one frame now go out together. Capture buffers are cleared only where the capture leaves gaps, and the scratch tables of smooth normals no longer ask the driver for memory in the middle of a frame.
+- Options: none added. `rtx.deferVertexUploads` now also covers the smooth normals.
+- Measured: three places of one game at 1920x1200, DLSS Quality: 52.2 / 50.8 / 59.1 fps before the shared writes, 55.5 / 53.6 / 60.2 fps with them. Clearing only the gaps: 1.39 → 1.18, 1.11 → 0.82 and 1.39 → 1.10 ms of work before the ray tracing at three outdoor places with 80 to 150 captures per frame. Requests for graphics memory in the second half of a five minute run took 8 ms in all, the longest 2.4 ms, instead of 2170 ms and 66 ms.
+- Commits: 1954ee1e7e7, 3ece05e3ce4.
+
+### Mesh replacements stand where the game draws a captured object
+A captured mesh is turned into world-space triangles, so it has no place of its own, and a mod's model for it stood at the world's origin. The place, turn and scale now come from the game's vertex shader and its constants, also for each instance of an instanced draw and for each plant of a draw that places many from a table. Both options cost nothing until a mod replaces a mesh.
+- Options: added `rtx.worldSpaceCapture.placeMeshReplacements`, `replaceTableCopies` and `logTableCopies`. Added `rtx.capture.meshesInOwnSpace`, which writes each captured mesh of a scene capture once in the space the game stores it in.
+- Measured: 23,787 places compared at 2,234,417 vertices with the game's own shader, at most 0.0063 units apart. 2.3 microseconds per place on one thread (offline).
+- Commits: cbcbfe8eebc, 1954ee1e7e7, 3ece05e3ce4.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
+- Tests: `test_mesh_place.cpp`, `test_table_copies.cpp`.
+
+### Mesh replacements follow the colours of the game's variants
+A game can draw one mesh in several colours that differ only in the vertices. One replacement for all of them now takes the colour of each variant. A replacement can also use its own vertex colours, and plants can differ a little from place to place.
+- Options: added `rtx.replacementMeshVertexColor` and `rtx.replacementFoliageColorVariation` (0).
+- Commits: 1954ee1e7e7, 3ece05e3ce4.
+- Docs: [MeshReplacementTints.md](../documentation/MeshReplacementTints.md)
+- Tests: `test_vertex_color_tint.cpp`, `test_foliage_tint.cpp`.
+
+### Light through leaves
+A cut-out surface can pass a share of the light that falls on it to its other side, in the colour of the leaf including its vertex colours. Leaves no longer select the slow kernels for layered materials or for shadows through glass.
+- Options: added `rtx.cutoutTransmission` (0).
+- Measured: one thin-walled material cost 1.0 to 1.5 ms per frame before, with the kernels for shadows through glass, and 0.8 to 1.5 ms with the layered ones. After it, five places of one game took 15.22 / 15.25 / 15.63 / 16.05 / 11.40 ms with leaves that let light through (quiet mode).
+- Commits: 1954ee1e7e7, 3ece05e3ce4.
+
+### Effects that add light look right by day and by night
+An additive effect no longer has to darken what is behind it, and it can keep its brightness on the screen at noon and at midnight as in a game's own picture. Faint effects keep their shading in dark places, and strong signs keep their colour instead of turning white.
+- Options: added `rtx.wboitAdditiveBlending`, `rtx.wboitAdditiveBackgroundLevel` (0), `rtx.hostCalibration.emissiveBlendsKeepShading`, `rtx.hostCalibration.emissiveBlendsFollowExposure` and `rtx.hostCalibration.seenEmissiveDisplayLevel` (0).
+- Commits: 1954ee1e7e7.
+
+### Smoke, dust and stains take the right light
+Blended particles beyond the range of the volumetric light cache are lit by the sun, a game's own particles can take the sky's light, and a half see-through layer can take the light of the surface behind it. Ray Reconstruction can drop the history of pixels where smoke passed in front of an open sky, which kept smudges there for seconds.
+- Options: added `rtx.particles.skyLitGameParticles`, `rtx.stochasticAlphaBlendBackingDistance` (0) and `rtx.rayreconstruction.clearSkyHistoryBehindParticles`.
+- Commits: 1954ee1e7e7.
+
+### Lamps are no longer lost behind a sun that is blocked
+RTXDI ranks its light candidates without a shadow test, so a sun that is blocked everywhere, as in a room, won against the lamps in many pixels and made their light sparse and noisy. The distant light can now be tested first, with at most one shadow ray per pixel.
+- Options: added `rtx.di.distantLightVisibility`.
+- Measured: a lamp-lit room at the Medium preset, option off, on, and the light BVH: mean brightness 24.5, 27.4, 27.9; change from frame to frame (p99) 1.7, 1.0, 1.0.
+- Commits: 1954ee1e7e7.
+
+### View models: lamps in the hand and scopes
+A light right beside a held object can light it as from a chosen distance, so a lamp in the player's hand no longer turns the weapon white or the dust around it into fog. The empty parts of a scope's see-through layers can be passed without a full surface evaluation.
+- Options: added `rtx.viewModel.minLightDistance` (0) and `rtx.viewModel.passSeeThroughLayers`.
+- Measured: while aiming through a scope, 5 surface evaluations per pixel of the lens become 1, the G-buffer pass goes from 6.2 to 5.6 ms and the frame rate from 39.2 to 40.4 (quiet mode, 2560x1440, DLSS Quality, Medium preset).
+- Commits: 1954ee1e7e7, 3ece05e3ce4.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
+
+### Smaller shader kernels, and a split SHaRC query for AMD GPUs
+Displacement extras, particles along indirect rays and mixed ground are now compiled out of the default kernels, and kernels with them run only while a scene or an option needs them. The composition has one shader per haze. The query of the radiance cache can run as a small pass that finishes most pixels, followed by the full shader for the rest. The idea of the split comes from Matheus (pull request 163).
+- Options: added `rtx.integrateIndirect.splitSharcQuery`.
+- Measured: the composition takes 0.20 to 0.28 ms less in five places of New Vegas on an RTX 5080 Laptop. Compiler statistics only for the others: the displaced first hit kernel goes from 45,298 to 26,545 instructions on RADV (RDNA2), and the SHaRC query kernel's spilled registers from 1710 to 611. Cold compile times on the RTX 5080 Laptop in quiet mode, against dev before this change: the 23 kernels a default start binds take 102.1 s instead of 131.4 s (median of three runs). Part of that is the composition, 1.7 s instead of 18.1 s, because each haze has its own kernel now and the one for haze v3 (17.0 s) compiles only when it is used; without the composition it is 100.4 s instead of 113.3 s. The SHaRC query goes from 14.9 to 11.6 s, the SHaRC update from 14.3 to 11.8 s, the displaced PSR kernels from about 11 to about 8.5 s. The largest increase among the 23 is 0.7 s (first hit without displacement, 2.6 to 3.3 s). Slower are the kernels that have everything compiled in: ray generation, NRC, debug views and the full fallback of the slim kernels. They always carry the mixed ground and the texture cutout, so that every mode draws the same materials without another set of kernels. The 100 kernels whose code grew most take 874 s instead of 785 s together (+11 %, one run each), single ones up to 3.1 s more. Seven of them take over 30 s, and all seven did before (47 to 66 s, now 47 to 68 s). With default settings a frame binds the large ones only when the scene holds something the slim kernels leave out, such as a clear coat, skin with a diffusion profile, thin film or a ray portal. The first start compiles the full fallback kernels as well, to have them ready for that case. All 708 kernels that both versions have are 6.7 % larger together.
+- Commits: 1954ee1e7e7.
+- Docs: [ShaderVariants.md](ShaderVariants.md)
+
+### Moving meshes are updated instead of built again
+Geometry with an opacity micromap cannot be updated, so swaying plants and people with cut out hair were built in full in every frame. Geometry whose vertices keep changing can go without a micromap. A skinned or captured object also keeps its geometry when only its material changes.
+- Options: added `rtx.opacityMicromap.changingGeometryFrames` (0).
+- Measured: before the change, full builds rose from 8 to 32 per frame and the BLAS pass from 0.5 to 1.3 ms while the micromaps were baked, in one outdoor scene with the camera standing still.
+- Commits: 1954ee1e7e7.
+
+### Scenes with many dense models keep their light samples
+The NEE cache numbers the triangles of a scene, and every copy of a model counted, so a landscape of real geometry plants passed the limit and lights could be sampled in the wrong place. Only surfaces that can emit light take numbers now. The numbers are counted again in every frame, since a material's glow can change while the scene stays the same.
+- Options: none.
+- Commits: 1954ee1e7e7.
+
+### Sky and cloud work that nothing reads is gone
+Several tables of the NUMOS sky were baked in every frame although the sun and the air had not changed. The cloud reflection table built blurred levels that nothing reads, and the clouds ran their setup where walls or ground cover them. With a fast day, two levels of the cloud shadow maps were never baked again; the level that is due the longest now goes first.
+- Options: added `rtx.profile.splitSkyStages`, which times the parts of the sky one by one.
+- Measured: the clouds take 0.04 to 0.16 ms less in five places of New Vegas on an RTX 5080 Laptop.
+- Commits: 1954ee1e7e7.
+
+### The bridge answers as Direct3D does, and costs less
+The 32-bit side of the bridge answers many questions of a game itself, and some answers differed from Direct3D's, which broke mods that save and restore the device's state. Lookups of a game's objects use a flat table, the messages between the two sides are timed with fewer system calls, and the message queue is searched for latency pings only while a tool asks for them.
+- Options: none.
+- Measured: before the change the lookups took 0.7 ms and the timer 0.3 to 0.5 ms per frame of the D3D9 thread in one outdoor scene with many mods. Not measured after it.
+- Commits: ed84ff75ba3, 1954ee1e7e7.
+- Tests: `bridge/test/rtx/unit/test_object_table.cpp`.
+
+### Tools to see what the capture did with each draw
+The capture report lists per shader how its draws ended and why some stayed raster. Other tools write the material each draw of a frame was given, name the surface under a pixel, write captured meshes to files, compare captured positions with the game's own, and tell scripts when all shaders are compiled. `tools/shader_answers` runs the shader analysis on a file of shaders without a game.
+- Options: added `rtx.worldSpaceCapture.reportIntervalFrames` (0), `drawListIntervalFrames` (0), `pickPixels`, `pickIntervalSeconds` (5), `logMeshIdentity`, `logPairTextures`, `logRecaptureRegisters`, `dumpMeshes`, `dumpMeshesPerKey` (8), `checkCaptures`, `checkShaders` and `checkIntervalMoving` (0). Added `rtx.depthCheck.enable`, `rtx.accel.logParticles` and `rtx.automation.writeShaderStatus`. Added `rtx.log.maxSizeMB` (20, the limit the log already had).
+- Commits: cbcbfe8eebc, 1954ee1e7e7, 3ece05e3ce4.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), [DepthSelfCheck.md](../documentation/DepthSelfCheck.md)
+- Tests: `test_draw_list.cpp`, `test_shader_status.cpp`.
+
+### Very dark paint can turn matte
+Some games paint grass, asphalt and roofs with a base colour of only about 0.02, and the usual 4 % reflection of non-metals covers that colour with white.
+- Options: added `rtx.opaqueMaterial.fullReflectivityAlbedo` (0).
+- Commits: 1954ee1e7e7.
+
+### Fixes for all games
+- Cells no longer crash on loading with light anti-culling on: a matrix was read at an address the processor instructions did not allow.
+- Acceleration structures wait for the compute passes that write their meshes.
+- Rain no longer falls through roofs with cut-out textures and does not darken below the horizon.
+- "Discard Changes" and other reloads of the settings no longer stop the game, and dropdowns without tooltips no longer crash the developer menu.
+- Bounce hits follow `rtx.displacement.enableIndirectHit` on every GPU.
+- The decal pass does no work without decals, and RTXDI gradients are only computed when something reads them.
+- Under sparse rendering the light cache no longer takes light from pixels that were not shaded, which made corners glow.
+- Options: none.
+- Commits: 1954ee1e7e7, 3ece05e3ce4.
+
+### Tried and removed
+- Reading the sun's direction from the draws into a game's shadow maps, and its strength from the game's lit ground. `rtx.gameSky` reads the sun, the moon and the clock from the game's own constants instead.
+- Merging captured geometry that stopped changing into shared acceleration structures: with 666 of 1,100 instances of an outdoor scene merged and standing still, camera rays took 3.20 → 3.52 ms and all passes 15.22 → 15.84 ms. A captured mesh keeps a structure of its own.
+- Material probe: taking a texture whose removal keeps much of the output for an added highlight. It rejected four real colour layers and missed most highlight masks.
+- Material probe: leaving out every texture that bends another one's coordinates. It dropped real colour layers, such as an overlay texture.
+- Material probe: giving a surface without a colour texture the colour the game drew it in. That colour holds the game's lighting, so a surface measured in shade came out darker than one measured in sun.
+- Ground bake: baking roads laid close above the terrain as layers over it. Beside a tall terrain tile every raised floor counted as lying on the ground.
+- Ground bake: judging ground as a height field seen from above. It added one small strip to the bake.
+- Commits: 3ece05e3ce4, 1954ee1e7e7.
+
+## 2026-12-24
+
+### Shader compile times can be measured on a busy PC
+`scripts/measure_shader_compile.py` counted only the wall time, so other programs made a compile look several times slower and two runs of one shader differ by tens of seconds. A run now counts the wall time or the processor time of the compile, whichever is shorter, and a changed shader is compiled side by side with its base in every run, so both see the same load. A base shader that does not compile is named in the report, and its pipeline is left out of the comparison and the total.
+- Options: none.
+- Measured: four runs of `composite_sky_provider` on an RTX 5080 beside builds and renders: wall time 33.8 to 51.7 s, counted 25.6 to 33.9 s.
+- Commits: the commit that adds this entry.
+- Docs: `.agents/skills/shader-compile-time/SKILL.md`
+
+## 2026-12-23
+
+### Point instancers out of range cost nothing on the GPU
+The culling pass hides every copy of a point instancer beyond `rtx.pointInstancer.cullingRadius`, but each hidden copy still had a surface record, a material record and an acceleration structure entry, written again every frame. An instancer whose copies are all out of range is now left out as a whole. It leaves at 1.10 times the radius and returns at 1.05 times, decided with the camera position of the same frame, so the picture is the same also after a camera jump. Instancers from the Remix API are only left out with `rtx.pointInstancer.cullHostInstancers`.
+- Options: added `rtx.pointInstancer.skipFarInstancers` (default on).
+- Measured: a field of 1,079,750 copies in 1,234 instancers with a culling radius that leaves about a fifth of them: 1,079,756 → 218,756 surfaces, GPU 8.2 → 6.3 ms. The two pictures match (mean difference 0.11 of 255). One run each on an RTX 5080, with other programs running.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_slot_ranges.cpp`.
+
+### Scenes with more than two million surfaces are safe
+A frame can have 2,097,150 surfaces, and every copy of a point instancer counts as one. Past that, surface numbers used to run over: ordinary objects placed after a large instancer took the number of another surface, or the one that means "none". Now ordinary objects come first, and the point instancers share what they leave. When not all fit, the farthest instancers are left out as a whole, and only an instancer that is too large on its own loses some of its copies. The log says how many copies are missing, and again when the number changes. The triangle numbers of the NEE cache stop at their own limit of 134 million instead of running over, so triangles past it are not cached as lights.
+- Options: none.
+- Measured: 3,208,400 copies in 1,234 instancers render without a device loss. The log names 1,128,400 copies as left out, and the render thread takes 4.7 ms per frame.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_slot_ranges.cpp`.
+
+### The CPU cost of point instancers follows their number, not the number of copies
+Every copy of a point instancer has a slot in the surface table, and the render thread went through all of them several times a frame: to build and compare the surface, material, core material and opacity tables, to refresh the parts the GPU writes, and to copy the transforms. A scene of a million small rocks spent most of its frame there. The tables now keep one entry per instancer, compare whole ranges and upload only what changed, so a frame in which the instancers stay as they are does no work per copy. The data on the GPU is the same. Transforms from the Remix API are still compared once per frame, because the host sends a new list with every draw.
+- Options: none added. `rtx.incrementalSurfaceUpload`, `rtx.incrementalSurfaceMaterialUpload` and `rtx.pointInstancer.skipUnchangedUploads` turned off upload everything again each frame, and `rtx.accelIncrementalSelfCheckFrames` checks the new tables against ones built slot by slot.
+- Measured: 1,079,750 copies in 1,234 instancers, moving camera: render thread 158.7 → 3.6 ms per frame, GPU 11.3 → 8.2 ms. The self-checks found no difference. One run each on an RTX 5080, with other programs running.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_slot_ranges.cpp`.
+
+### Fix: a rare crash when options change while the game runs
+The presenting thread and the render thread both look for changed options, to prepare the shaders for them. Both took and cleared the list of changed names without a lock, while a third place filled it. A game or plugin that changes options all the time, such as those of the sky, could crash with a damaged heap. The list, its counter and the shader preparation now have a lock.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_rtx_option.cpp`.
+
 ## 2026-12-22
 
 ### Pre-exposure steps only after 4.5 stops of drift (default changed for every game)
@@ -44,6 +315,63 @@ DLSS-RR was reset on every pre-exposure step, so each step restarted it from spa
 A pre-exposure step restarts the temporal histories that are not rescaled (the froxel radiance, NRC), and the auto exposure meter adapted to those restarted frames far enough to cause the next step: a repeating brightness and colour cycle indoors (seen in Fallout 4 and New Vegas; forcing the pre-exposure to 1 stopped it). The meter now holds the exposure for 8 frames after a step; a step needs at least `rtx.preExposure.hysteresisStops` + 0.5 stops of drift, so the hold is not visible, and snaps after a reset still happen. Two histories that were kept in the wrong units on a step are fixed too: the NEE cache's preserved light samples are now rescaled by the step like the other preserved radiance, and Volume ReSTIR no longer reuses its reservoirs on a step frame (their weights are in the units of the frame that wrote them; the froxel radiance was already reset there). Changes every game that runs with pre-exposure (`rtx.preExposure.enable`, on by default), only on the frames after a step.
 - Options: none.
 - Commits: ported from the Fallout 4 line, 8b81f4bb514 and the volumetric part of 606caf5b1ac.
+
+### Fix: a shader compile or a capture no longer waits forever for a sleeping worker thread
+The thread pool that finishes ray tracing pipelines and writes a capture's buffers and textures woke a worker before it counted the new task. A worker that looked in between saw no work and slept again, so the task stayed in the queue until another one was scheduled. When none followed, the last compile of a start, a frame that needed the pipeline, a quit or a capture waited forever. The task is now counted first.
+- Options: none.
+- Measured: with one task at a time, 3 of 41 to 788 tasks were not started within a second before (Wine, 1 and 8 workers, idle and busy processor), 0 of 9.9 million after.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_util_threadpool.cpp`.
+
+### Fix: DLSS runs when only Ray Reconstruction is missing
+On a system that supports DLSS but not DLSS Ray Reconstruction, for example without `nvngx_dlssd.dll`, no upscaler ran while `rtx.enableRayReconstruction` was on, until the user opened the upscaler settings. The runtime now turns Ray Reconstruction off for the session, so DLSS upscales and NRD denoises with its own lighting settings. The log says so, and the saved user settings stay as they are.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Fix: a DLSS, Ray Reconstruction or XeSS that cannot start no longer leaves the picture unwritten
+A failed start of DLSS or DLSS Ray Reconstruction, which mostly happens when video memory is nearly full, was only written to the log: the runtime kept the empty context, so the final image stayed unwritten on every frame. Both now report a failed start and a failed frame, and the runtime switches once to FSR, then XeSS, then TAA-U, whichever works. The DLSS quality mode is not lowered. The frame that fails shows the rendered image stretched to the output size. There is no new attempt on every frame, because each failed start keeps memory inside NGX. DLSS starts again when the user changes the DLSS preset or restarts the game. The log and both menus say which feature failed, what runs instead, and whether video memory was nearly full. XeSS had the same gap: when it could not start or stopped working, the image was copied unscaled into a corner of the output on every frame. It now switches once to TAA-U in the same way. Port of part of upstream `f664a3e9fc8`; the XeSS part is ours.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_upscaler_fallback.cpp`.
+
+### Capture says when it cannot write to its folder
+When the capture folder is not writable, as in Program Files, a capture ended without files and without a reason. The Remix menu and the log now say so and name the folder.
+- Options: none.
+- Commits: the commit that adds this entry, after NVIDIA dxvk-remix 9db40d7d136.
+
+### Bridge: no crash when the runtime's API does not start
+With `exposeRemixApi` on, the 64-bit process crashed at device creation when the runtime had not initialized its API, for example with a bridge and a runtime from different releases. The game now runs without the API, and `remixapi_InitializeLibrary` returns the runtime's error instead of success.
+- Options: none.
+- Commits: the commit that adds this entry, partly after NVIDIA dxvk-remix 57bba448d.
+- Docs: [RemixApi.md](RemixApi.md)
+
+### Fewer ways for bad input or low video memory to break a session
+A light with a NaN value from a mod file or the Remix API is no longer rendered with it, which could turn the picture black. A mod's NaN takes the default of its attribute, and the API refuses the light. A buffer or image whose video memory cannot be allocated no longer leaves its Vulkan object behind, and a host that presents through an external swapchain can present before the first rendered frame.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### API lights: no crash with light replacements, no lost lights
+A light that a mod's light replacement hid, or that the host did not draw for a while, kept its old place in the light buffer. When it came back in a scene with fewer lights, the runtime wrote past the end of the light mapping and could crash. A light that the host destroyed and created again in one frame disappeared. It is now replaced and keeps its history.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md)
+
+### Saving settings from the menu keeps what you wrote into the file by hand
+The menu's save rewrote `rtx.conf` or `user.conf` from the runtime's own options. Comments, DXVK settings (`d3d9.*`, `dxgi.*`), sections for other executables, settings from another Remix version, and hand-written options that the runtime never saves by itself (such as `rtx.isReflexEnabled`) were deleted. Saving now only changes the lines of settings that changed, and says in the log when the file cannot be written. A bad entry in a texture hash list no longer stops the game from starting: it is skipped with a line in the log.
+- Options: none.
+- Commits: the commit that adds this entry. The part for options that are never saved follows NVIDIA dxvk-remix e26315c91.
+- Docs: [RemixConfig.md](../documentation/RemixConfig.md)
+
+### Remix API: `SetConfigVariable` rejects bad values and keeps early ones
+A malformed value set through the API could end the process or set the option to 0, and values set before start-up were dropped without an error. Bad values are now refused, early values are applied once the config files have loaded, and a value set from another thread is no longer lost when the render thread applies options at that moment.
+- Options: none.
+- Commits: the commit that adds this entry, partly after NVIDIA dxvk-remix 728699bcba5.
+- Docs: [RemixApi.md](RemixApi.md)
+
+### One texture that fails to load no longer stops all texture loading
+The threads that load replacement textures, with and without RTX IO, ended at the first exception, such as a file that could not be opened or an image that found no memory. Every texture after it stayed blurry or missing until the game was restarted. Now only the texture that failed is affected. It keeps the detail it already has, and is asked for again when the failure may be temporary. The same holds for textures that are uploaded on the render thread, where running out of memory threw out of the frame.
+- Options: none.
+- Commits: the commit that adds this entry, the first part ported from NVIDIA dxvk-remix f044dbafcd4.
 
 ### Specular occlusion texture map
 Opaque materials can now supply a per-pixel linear micro-occlusion map via USD `inputs:specular_occlusion_texture` (declared in `AperturePBR_Opacity.mdl`) or `remixapi_MaterialInfoSpecularOcclusionEXT` revision 2 (`occlusionTexture`). Its red channel multiplies `specular_occlusion_constant` per pixel in the shader (carried in BSDF entry word 29, `SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION_TEXTURE`), letting mixed-surface materials such as soil with rocks vary specular occlusion per texel while keeping existing material keys unchanged when unset.
@@ -86,6 +414,12 @@ A mod can mark out boxes and ellipsoids with a soft edge under `/RootNode/zones`
 - Options: added `rtx.zones.enable` (default off) and `rtx.zones.showOutlines` (default off, not saved). Preset-independent: zones are mod content, not a quality setting.
 - Commits: the commits of branch `feat/20261215-zones-1a`.
 - Docs: [RemixZones.md](../documentation/RemixZones.md), [RemixWorldAPI.md](../documentation/RemixWorldAPI.md)
+
+### World-space capture: guide and template for a proxy
+World-space capture finds textures, and more reliably the camera, by the constant names in a game's shaders, and some games ship shaders without them. A new guide explains when a game needs a small `d3d9.dll` of its own in front of Remix and how to find the names. `examples/world_space_capture_proxy` is the code to start from: it loads Remix behind itself, builds the missing constant tables from a text file and logs which shaders the game draws with. It keeps the game's shaders and is not a proxy that converts draws to fixed function. The runtime is unchanged. A unit test reads the template's tables with the runtime's own reader.
+- Options: none.
+- Commits: this commit.
+- Docs: [WorldSpaceCaptureProxyGuide.md](../documentation/WorldSpaceCaptureProxyGuide.md), [the template's README](../examples/world_space_capture_proxy/README.md)
 
 ### CI: the shader compile time check finishes when a change touches every shader
 A new field in a constant buffer that every shader includes changes over 600 shaders. The lavapipe job compiled each of them six times, ran into its 2 hour limit and gave no result. It now stops after 45 minutes and starts with the shaders most likely to be slower: those whose code grew the most, one per shader family at a time. Shaders that differ only in constants, offsets or names are left out. Each shader is compiled once for the base and once for the change, side by side, and three times when it is close to a limit. The report says how many were not reached, and the check fails when one of them has over 5 % more instructions. The GPU check still measures every shader.
@@ -167,6 +501,31 @@ The 32-bit bridge client kept one client version, the one from the last `remixap
 - Options: none.
 - Commits: this change.
 - Docs: [RemixApi-Migration.md](RemixApi-Migration.md)
+
+### World-space capture of geometry placed relative to the camera
+Trees, bushes and fences that a game draws relative to the camera can now be ray traced at their place in the world. Before, they stayed raster or followed the camera. They keep their identity while the camera moves, so their geometry is reused and not rebuilt. With automatic camera detection, the main camera then also follows a fast first step, a moved near plane and views in which no draw holds the whole camera. The option is off by default and needs `rtx.worldSpaceCapture.enable`; no graphics preset sets it, since it decides what is captured, not quality.
+- Options: added `rtx.worldSpaceCapture.relativeClipMatrices` (default off).
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), "Camera-relative clip matrices" to "Identity of camera-relative draws"
+
+### World-space capture: alpha tests follow the pixel shader
+D3D9's alpha test compares the alpha the pixel shader writes, but captured draws were tested on the color texture's own alpha. Trees whose shader writes `1 - 2 * alpha` or `limit - alpha` kept their transparent texels and lost the leaves. The shader is now read and the test changed to match.
+- Options: added `rtx.worldSpaceCapture.alphaTestFromShader` (default off).
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), "Alpha tests"
+
+### World-space capture: leaves no longer stretch
+The capture takes texture coordinates from the vertex shader when the mesh's own have a format ray tracing cannot read, as packed foliage has. It then used TEXCOORD0 unless the color was a plain product of one texture, so trees whose shader keeps a light direction there showed stretched leaves. It now uses the coordinate the pixel shader reads the color texture with, also in shader model 2.
+- Behavior change: needs `rtx.worldSpaceCapture.autoDetect`. The affected draws get new geometry hashes, also those with `rtx.useVertexCapturedTexcoords` on whose coordinate was not recognized before, so replacement assets keyed on them need new hashes. Meshes with readable texture coordinates keep them while that option is off.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md#unlit-material-products-and-linked-texture-coordinates)
+
+### World-space capture: objects no longer get another object's motion
+Copies of one mesh, such as trees, got each other's last positions when one of them left the view, and batches got them when their list of trees shifted, which showed as ghosting. Captured objects are now matched by the place their shader draws them at, a batch whose list changed takes its motion from the camera alone, and an object whose vertex shader changes in place keeps its history. Draws that are not captured in world space and the Remix API are not affected.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), "Motion of captured objects"
 
 ## 2026-12-20
 

@@ -30,9 +30,7 @@
 #define RAB_GetLightSample RAB_GetLightSampleBase
 #define RAB_GetPortalSpaceLightSample RAB_GetPortalSpaceLightSampleBase
 #define RAB_LoadReservoir RAB_LoadReservoirBase
-#if VOLUME_LIGHT_SAMPLE_CLOUD_SHADOW
 #define RAB_GetLightSampleWithTypeHint RAB_GetLightSampleWithTypeHintBase
-#endif
 #ifdef RESTIR_GI_PREVIOUS_FRAME_PAGE
 #define RAB_LoadGIReservoir RAB_LoadGIReservoirBase
 #endif
@@ -128,6 +126,25 @@ void applyVolumeLightSampleCloudShadow(inout RAB_LightSample lightSample, Decode
 }
 #endif
 
+// rtx.viewModel.minLightDistance for the air: dust and smoke that drift past the player's eyes take their light from the
+// air, and a lamp the player carries would turn them into a bright fog, by the same inverse square law as the held weapon
+// (limitViewModelLightDistance in lighting.slangh). The limit is full for a light at the camera and gone for one that is
+// as far from it as the limit, so other lamps keep their light in the air as the player walks up to them.
+void limitCarriedLightInAir(inout RAB_LightSample lightSample, RAB_VolumeInteraction volumeInteraction)
+{
+  if (cb.viewModelMinLightDistance <= 0.0f)
+  {
+    return;
+  }
+
+  const float limit = cb.viewModelMinLightDistance - length(lightSample.position - cameraGetWorldPosition(cb.camera));
+  if (limit > 0.0f)
+  {
+    const vec3 toLight = lightSample.position - volumeInteraction.volumeInteraction.position;
+    lightSample.radiance *= saturate(dot(toLight, toLight) / (limit * limit));
+  }
+}
+
 // A sample of the previous frame's lights is encoded at the previous pre-exposure (rtx_pre_exposure.h).
 // The wrappers below bring it to this frame's pre-exposure.
 
@@ -156,10 +173,10 @@ RAB_LightSample RAB_GetLightSample(uint lightID, float2 lightUV, RAB_VolumeInter
 #if VOLUME_LIGHT_SAMPLE_CLOUD_SHADOW
   applyVolumeLightSampleCloudShadow(lightSample, decodePolymorphicLight(RAB_GetMemoryPolymorphicLight(lightID, usePreviousLights)), volumeInteraction);
 #endif
+  limitCarriedLightInAir(lightSample, volumeInteraction);
   return lightSample;
 }
 
-#if VOLUME_LIGHT_SAMPLE_CLOUD_SHADOW
 RAB_LightSample RAB_GetLightSampleWithTypeHint(uint lightID, float2 lightUV, uint lightType, RAB_Surface surface)
 {
   return RAB_GetLightSampleWithTypeHintBase(lightID, lightUV, lightType, surface);
@@ -168,10 +185,12 @@ RAB_LightSample RAB_GetLightSampleWithTypeHint(uint lightID, float2 lightUV, uin
 RAB_LightSample RAB_GetLightSampleWithTypeHint(uint lightID, float2 lightUV, uint lightType, RAB_VolumeInteraction volumeInteraction)
 {
   RAB_LightSample lightSample = RAB_GetLightSampleWithTypeHintBase(lightID, lightUV, lightType, volumeInteraction);
+#if VOLUME_LIGHT_SAMPLE_CLOUD_SHADOW
   applyVolumeLightSampleCloudShadow(lightSample, RAB_GetDecodedPolymorphicLightWithTypeHint(lightID, lightType), volumeInteraction);
+#endif
+  limitCarriedLightInAir(lightSample, volumeInteraction);
   return lightSample;
 }
-#endif
 
 // The light sample is taken in the light's space and its position moved to portal space, which leaves the radiance as is.
 RAB_LightSample RAB_GetPortalSpaceLightSample(uint lightIdx, float2 lightUV, uint8_t portalIdx, MinimalSurfaceInteraction minimalSurfaceInteraction, bool usePreviousLights = false)

@@ -35,6 +35,7 @@
 #include "rtx_opacity_micromap_manager.h"
 #include "rtx_scene_manager.h"
 #include "rtx_accel_manager.h"
+#include "rtx_blas_refit.h"
 #include "rtx_mesh_refresh.h"
 #include "rtx_point_instancer_system.h"
 #include "rtx_scene_interface.h"
@@ -58,8 +59,20 @@ namespace dxvk {
   // Make this static and not a member of AccelManager to make it safe updating the count from ~PooledBlas()
   static int g_blasCount = 0;
 
+  namespace {
+    // The surface, surface mapping and primitive prefix sum buffers.
+    constexpr VkBufferUsageFlags kSurfaceTableBufferUsage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+      VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    constexpr VkPipelineStageFlags kSurfaceTableBufferStages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+
+    // The most surfaces a frame can have. The two highest surface indices are SURFACE_INDEX_INVALID and the material of
+    // the medium around the camera, which follows the last surface.
+    constexpr uint32_t kMaxSurfaceCount = SURFACE_INDEX_INVALID - 1;
+  }
+
   AccelManager::AccelManager(DxvkDevice* device)
     : CommonDeviceObject(device)
+    , m_surfaceMappingTable(SURFACE_INDEX_INVALID)
     , m_gpuCrashRecorder(
         device->config().enableGpuCrashState,
         device->config().enableGpuCrashStateBufferRetention)
@@ -69,7 +82,8 @@ namespace dxvk {
     //    // this alignment override created issues on Intel GPUs where the min scratch alignment is 128 bytes but the underlying buffer was
     //    // only allocated with a 64 byte alignment.
     //    // Note: This could use the value of m_scratchAlignment, but this is duplicated to avoid potential future initialization order issues.
-    , m_scratchAlignment(device->properties().khrDeviceAccelerationStructureProperties.minAccelerationStructureScratchOffsetAlignment) {
+    , m_scratchAlignment(device->properties().khrDeviceAccelerationStructureProperties.minAccelerationStructureScratchOffsetAlignment)
+    , m_surfaceRecords(kSurfaceGPUSize, slot_ranges::CopySlots::WrittenByGpu) {
   }
 
   AccelManager::~AccelManager() {
@@ -94,6 +108,8 @@ namespace dxvk {
     }
     m_compactionQueries.clear();
     m_uploadedSurfaceBuffer = nullptr;
+    m_pointInstancers.clear();
+    m_pointInstancerPlacements.clear();
 
     // Invalidate incremental rebuild cache
     m_cachedBuckets.clear();
@@ -247,6 +263,7 @@ namespace dxvk {
   }
 
   void AccelManager::onInstanceFreed(RtInstance* instance) {
+    m_pointInstancerPlacements.erase(instance);
     // Only the incremental bookkeeping relies on this. The map mode keeps a per-frame live-instance set.
     if (!m_bucketIndexMapInUse) {
       removeInstanceFromBucketCache(instance);
@@ -556,9 +573,6 @@ namespace dxvk {
       instance.indexOffsets.push_back(0);
     }
   }
-  int AccelManager::getCurrentFramePrimitiveIDPrefixSumBufferID() const {
-    return m_device->getCurrentFrameId() & 0x1;
-  }
 
   uint32_t additionalAccelerationStructureFlags() {
     return RtxOptions::lowMemoryGpu() ? VK_BUILD_ACCELERATION_STRUCTURE_LOW_MEMORY_BIT_KHR : 0;
@@ -785,6 +799,37 @@ namespace dxvk {
     }
   }
 
+  const char* AccelManager::buildCauseName(BuildCause cause) {
+    switch (cause) {
+    case BuildCause::NewGeometry:     return "new geometry";
+    case BuildCause::OtherSize:       return "other size";
+    case BuildCause::OtherTriangles:  return "other triangles";
+    case BuildCause::OtherFlags:      return "other build flags";
+    case BuildCause::HiddenVertices:  return "hidden vertices";
+    case BuildCause::MicromapBinding: return "micromap bound or removed";
+    case BuildCause::HadMicromap:     return "has a micromap";
+    case BuildCause::Compacted:       return "compacted";
+    case BuildCause::RefitLimit:      return "refit limit";
+    case BuildCause::Particles:       return "particles";
+    default:                          return "unknown";
+    }
+  }
+
+  void AccelManager::noteFullBuild(const RtInstance& instance, BuildCause cause) {
+    m_buildStats.dynamicBuiltBy[uint32_t(cause)]++;
+    if (RtxOptions::accelDirtyLogTopN() == 0) {
+      return;
+    }
+    const BlasEntry* blas = instance.getBlas();
+    BuildAttribution& a = m_buildAttribution[blas->input.getMaterialData().getColorTexture().getImageHash()];
+    if (a.total == 0) {
+      a.prims = blas->modifiedGeometryData.calculatePrimitiveCount();
+      a.samplePos = instance.surface.objectToWorld[3].xyz();
+    }
+    a.counts[uint32_t(cause)]++;
+    a.total++;
+  }
+
   void AccelManager::noteDirtyInstance(const RtInstance& instance, DirtyReason reason) {
     const BlasEntry* blas = instance.getBlas();
     if (blas == nullptr) {
@@ -826,6 +871,24 @@ namespace dxvk {
         " pos=(", a.samplePos.x, ", ", a.samplePos.y, ", ", a.samplePos.z, ")"));
     }
     m_dirtyAttribution.clear();
+
+    // [AccelBuilt]: whose own BLASes were fully built.
+    std::vector<std::pair<uint64_t, BuildAttribution>> built(m_buildAttribution.begin(), m_buildAttribution.end());
+    std::sort(built.begin(), built.end(), [](const auto& a, const auto& b) { return a.second.total > b.second.total; });
+    Logger::info(str::format("[AccelBuilt] ", built.size(), " color textures with full builds of geometry with a BLAS of its own over ", frames,
+      " frames; top ", std::min<size_t>(topN, built.size()), ":"));
+    for (size_t i = 0; i < built.size() && i < topN; ++i) {
+      const BuildAttribution& a = built[i].second;
+      std::string causes;
+      for (uint32_t cause = 0; cause < uint32_t(BuildCause::Count); ++cause) {
+        if (a.counts[cause] != 0) {
+          causes += str::format(causes.empty() ? "" : ", ", buildCauseName(BuildCause(cause)), " ", a.counts[cause]);
+        }
+      }
+      Logger::info(str::format("[AccelBuilt]   texture=0x", std::hex, built[i].first, std::dec, " total=", a.total, " (", causes, ") tris=", a.prims,
+        " pos=(", a.samplePos.x, ", ", a.samplePos.y, ", ", a.samplePos.z, ")"));
+    }
+    m_buildAttribution.clear();
 
     // [AccelSpatial]: how much the merged buckets overlap in world space.
     std::unordered_set<const RtInstance*> live(liveInstances.begin(), liveInstances.end());
@@ -1039,6 +1102,7 @@ namespace dxvk {
     const bool optHoldBoundOmms = RtxOptions::ommHoldBoundMicromaps();
     // See rtx_fork_d3d9_alpha.h.
     const bool optBindSharedBlasOmm = D3d9Alpha::bindSharedBlas();
+    const uint32_t optChangingGeometryFrames = OpacityMicromapOptions::changingGeometryFrames();
     const bool d3d9AlphaStats = D3d9Alpha::statsActive();
     if (d3d9AlphaStats) {
       D3d9Alpha::noteFrame();
@@ -1050,6 +1114,22 @@ namespace dxvk {
     // surfaces instead of before them (see emitDynamicInstances).
     const bool deferDynamicEmission = RtxOptions::stableSurfaceOrder();
     const VkBuildAccelerationStructureFlagsKHR optExtraBlasFlags = additionalAccelerationStructureFlags() | compactionBuildFlag();
+
+    // Geometry that is not being refit can take trace-optimised flags (built once, traced
+    // every frame). If it starts changing, the flag mismatch fails validateUpdateMode and
+    // the BLAS is rebuilt with refit-able flags.
+    // "Not refit" = its vertex data has not changed since the frame it was created.
+    const auto ownBlasFlags = [&](const BlasEntry& blasEntry) -> VkBuildAccelerationStructureFlagsKHR {
+      const bool useFastTrace = (optPreferFastTraceForStaticBlas || blasEntry.sharedModel) &&
+        blasEntry.input.getSkinningState().numBones == 0 &&
+        blasEntry.frameCreated != kInvalidFrameIndex &&
+        blasEntry.frameLastUpdated == blasEntry.frameCreated;
+      return (useFastTrace
+          ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR
+          : (VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR))
+        | (blasEntry.sharedModel ? VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR : 0)
+        | optExtraBlasFlags;
+    };
 
     // Clean cached buckets keep their membership until something dirties them, so a change of
     // rtx.mergedBucketCellSize re-buckets everything once.
@@ -1089,9 +1169,11 @@ namespace dxvk {
 
       // An aged young / volatile bucket folds into its cluster even when nothing else changed.
       const bool clusterFoldDue = optClusterYoungFrames != 0 && m_nextClusterFoldFrame <= currentFrame;
-      if (sceneUnchanged && !m_ommBindPending && !m_reorderedSurfaces.empty() && !clusterFoldDue) {
+      if (sceneUnchanged && !m_ommBindPending && m_surfaceTable.slotCount() != 0 && !clusterFoldDue &&
+          !planPointInstancers(cameraManager)) {
         m_sceneUnchangedThisFrame = true;
         m_buildStats.unchangedFrames++;
+        logDroppedSurfaces();
         // Touch only the merged BLASes the cached buckets use, so idle pooled BLASes can still be freed.
         for (auto& cachedBucket : m_cachedBuckets) {
           if (cachedBucket.assignedBlas.ptr()) {
@@ -1103,8 +1185,9 @@ namespace dxvk {
           dynBlas->frameLastTouched = currentFrame;
         }
         // Reassign surface indices (cleared by InstanceManager::resetSurfaceIndices at frame end)
-        for (uint32_t i = 0; i < m_reorderedSurfaces.size(); ++i) {
-          m_reorderedSurfaces[i]->setSurfaceIndex(i);
+        // A point instancer gets its template slot, whose record is valid before the culling pass runs.
+        for (size_t r = 0; r < m_surfaceTable.runCount(); ++r) {
+          m_surfaceTable.instances[r]->setSurfaceIndex(m_surfaceTable.runs()[r].first);
         }
         // OMM still needs per-frame management
         if (opacityMicromapManager) {
@@ -1119,8 +1202,6 @@ namespace dxvk {
           opacityMicromapManager->processOmmCandidates(instanceManager, textures);
           touchMergedBlasMicromaps(opacityMicromapManager);
         }
-        // Advance the prefix-sum last-frame snapshot so temporal lookups stay current
-        m_reorderedSurfacesPrimitiveIDPrefixSumLastFrame = m_reorderedSurfacesPrimitiveIDPrefixSum;
         // Upload per-surface GPU data (surface buffer, mapping buffer, prefix sums)
         subPhase(3);
         uploadSurfaceData(ctx);
@@ -1485,20 +1566,14 @@ namespace dxvk {
     blasToBuild.clear();
     blasRangesToBuild.clear();
 
-    m_reorderedSurfaces.clear();
-    m_reorderedSurfacesFirstIndexOffset.clear();
+    m_surfaceTable.clear();
     m_pointInstancerBatches.clear();
+    m_pointInstancers.clear();
+    m_droppedSurfaces.ordinary = 0;
     // m_activeDynamicBlases is refilled in place by the per-geometry BLAS loop below.
     memset(m_pointInstancerSlotsPerType, 0, sizeof(m_pointInstancerSlotsPerType));
     for (auto& mergedInst : m_mergedInstances) {
       mergedInst.clear();
-    }
-
-    if (instances.size() > CUSTOM_INDEX_SURFACE_MASK) {
-      ONCE(Logger::err(str::format("DxvkRaytrace: instance count (", instances.size(),
-        ") exceeds the maximum surface index (", CUSTOM_INDEX_SURFACE_MASK,
-        ") representable in ", SURFACE_INDEX_BIT_COUNT, "-bit instanceCustomIndex field. "
-        "Surfaces beyond the limit will alias index 0.")));
     }
 
     if (opacityMicromapManager) {
@@ -1549,13 +1624,15 @@ namespace dxvk {
     // this way skips addPointInstancerBlas this frame, so surfaceIndexOfFirstInstance is set here to
     // make it the template (instance 0) of its own single slot.
     const auto placeZeroMaskSurface = [&](RtInstance* instance) {
-      const uint32_t slot = uint32_t(m_reorderedSurfaces.size());
+      if (m_surfaceTable.slotCount() >= kMaxSurfaceCount) {
+        ++m_droppedSurfaces.ordinary;
+        return;
+      }
+      const uint32_t slot = m_surfaceTable.append(instance);
       instance->setSurfaceIndex(slot);
       if (instance->surface.instancesToObject != nullptr) {
         instance->surface.surfaceIndexOfFirstInstance = instance->surface.instancesToObject->empty() ? SIZE_MAX : slot;
       }
-      m_reorderedSurfaces.push_back(instance);
-      m_reorderedSurfacesFirstIndexOffset.push_back(0);
     };
 
     // rtx.parallelScenePrepScans: the classification below is per instance, reads shared state only and
@@ -1801,7 +1878,9 @@ namespace dxvk {
       // A deforming entry is rebuilt or refit in place every frame, so it gets its own BLAS at once
       // instead of after the chronic-dirty streak, and never dirties a merged bucket.
       const bool promoteDeforming = promotableGeometry && blasEntry->deforming;
-      const bool promoteToOwnBlas = promoteMoved || promoteToggled || promoteChronic || promoteDeforming;
+      const bool promoteModel = promotableGeometry && blasEntry->sharedModel;
+      m_hasSharedModels = m_hasSharedModels || promoteModel;
+      const bool promoteToOwnBlas = promoteMoved || promoteToggled || promoteChronic || promoteDeforming || promoteModel;
 
       const bool forceMergedBlas = !promoteToOwnBlas &&
                                    (blasEntry->buildGeometries.size() > 1 ||                                       // Currently we use multiple build geometries for particle billboards, which we prefer to merge into large BLAS
@@ -1823,6 +1902,9 @@ namespace dxvk {
         // so the next frame's flag says whether it was dirtied again (the chronic streak above).
         if (optChronicDirtyFrames != 0 && instance->isBlasDirty()) {
           instance->clearBlasDirty();
+        }
+        if (instance->surface.instancesToObject != nullptr) {
+          m_pointInstancers.push_back(instance);
         }
         // Since this loop is iterating over instances, and instances can share BLAS, we will build these later after identifying unique ones.
         if (incrementalBookkeeping) {
@@ -2084,6 +2166,15 @@ namespace dxvk {
           ommsCompatible = false;
         }
 
+        // The same holds for any other geometry whose vertices keep changing. The first upload is not a change.
+        if (optChangingGeometryFrames != 0) {
+          const bool changed = blasEntry->frameLastUpdated == currentFrame && blasEntry->frameLastUpdated != blasEntry->frameCreated;
+          if (blasEntry->vertexChanges.update(changed, currentFrame, optChangingGeometryFrames)) {
+            m_buildStats.changingWithoutOmm += ommsCompatible ? 1 : 0;
+            ommsCompatible = false;
+          }
+        }
+
         if (ommsCompatible) {
           ommBindTried = true;
           RtInstance* exemplarInstance = uniqueBlasEntry.instances[0];
@@ -2123,9 +2214,9 @@ namespace dxvk {
               forceRebuild = held.size() != 1 || held[0].buffers.ptr() != boundOmmBuffers;
             }
           }
-        } else if (blasEntry->dynamicBlas.ptr() && blasEntry->dynamicBlas->opacityMicromapSourceHash != kEmptyHash) {
+        } else {
           // If we had a OMM bound at some point, but now that OMM is invalid, force a rebuild
-          forceRebuild = true;
+          forceRebuild = blasEntry->dynamicBlas.ptr() && blasEntry->dynamicBlas->opacityMicromapSourceHash != kEmptyHash;
           // Clear stale OMM binding from cached geometry data
           blasEntry->buildGeometries[0].geometry.triangles.pNext = nullptr;
         }
@@ -2179,17 +2270,10 @@ namespace dxvk {
           const XXH64_hash_t boundOpacityMicromapHash = m_dynamicOmmScratch[uniqueBlasIdx].boundHash;
           const bool forceRebuild = m_dynamicOmmScratch[uniqueBlasIdx].forceRebuild;
           blasEntry->buildGeometries[0].geometry.triangles.transformData.deviceAddress = 0;
-          const bool useFastTrace = optPreferFastTraceForStaticBlas &&
-            blasEntry->input.getSkinningState().numBones == 0 &&
-            blasEntry->frameCreated != kInvalidFrameIndex &&
-            blasEntry->frameLastUpdated == blasEntry->frameCreated;
           VkAccelerationStructureBuildGeometryInfoKHR buildInfo {};
           buildInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
           buildInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-          buildInfo.flags = (useFastTrace
-              ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR
-              : (VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR))
-            | optExtraBlasFlags;
+          buildInfo.flags = ownBlasFlags(*blasEntry);
           buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
           buildInfo.geometryCount = 1;
           buildInfo.pGeometries = blasEntry->buildGeometries.data();
@@ -2245,9 +2329,6 @@ namespace dxvk {
         if (!optSkipIdleInputTracking) {
           trackBlasBuildResources(ctx, execBarriers, m_uniqueDynamicBlas[uniqueBlasIdx].blasEntry, !batchBarriers, !batchBarriers);
         }
-        if (!deferDynamicEmission) {
-          emitDynamicGroup(uniqueBlasIdx, optSeparateUnordered);
-        }
         continue;
       }
       prefetchDynamic(uniqueBlasIdx + 6);
@@ -2265,22 +2346,10 @@ namespace dxvk {
       // geometry changes), and that slot now holds some other instance's transform.
       blasEntry->buildGeometries[0].geometry.triangles.transformData.deviceAddress = 0;
 
-      // Geometry that is not being refit can take trace-optimised flags (built once, traced
-      // every frame). If it starts changing, the flag mismatch fails validateUpdateMode below and
-      // the BLAS is rebuilt with refit-able flags.
-      // "Not refit" = its vertex data has not changed since the frame it was created.
-      const bool useFastTrace = optPreferFastTraceForStaticBlas &&
-        blasEntry->input.getSkinningState().numBones == 0 &&
-        blasEntry->frameCreated != kInvalidFrameIndex &&
-        blasEntry->frameLastUpdated == blasEntry->frameCreated;
-
       VkAccelerationStructureBuildGeometryInfoKHR buildInfo {};
       buildInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
       buildInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-      buildInfo.flags = (useFastTrace
-          ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR
-          : (VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR))
-        | optExtraBlasFlags;
+      buildInfo.flags = ownBlasFlags(*blasEntry);
       buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
       buildInfo.geometryCount = 1;
       buildInfo.pGeometries = blasEntry->buildGeometries.data();
@@ -2299,6 +2368,9 @@ namespace dxvk {
       // can never be refit, even when the build size happens to match.
       bool build = forceRebuild || !selectedBlas.ptr() || selectedBuildSize != sizeInfo.accelerationStructureSize ||
                    blasEntry->frameTopologyChanged == currentFrame;
+      BuildCause buildCause = !selectedBlas.ptr() ? BuildCause::NewGeometry
+        : blasEntry->frameTopologyChanged == currentFrame ? BuildCause::OtherTriangles
+        : forceRebuild ? BuildCause::MicromapBinding : BuildCause::OtherSize;
 
       // Validate that the selected blas is compatible with the current build info for update purposes
       bool update = blasEntry->frameLastUpdated == currentFrame;
@@ -2306,6 +2378,14 @@ namespace dxvk {
         // If an update is requested but the BLAS is not compatible with the current build info then force a rebuild
         update = false;
         build = true;
+        buildCause = BuildCause::OtherFlags;
+      }
+      const RasterGeometry& hiddenSetGeometry = blasEntry->input.getGeometryData();
+      if (update && !build && !blasRefitAllowed(hiddenSetGeometry.hiddenSetMayChange, hiddenSetGeometry.hiddenSetKey, selectedBlas->hiddenSetKey)) {
+        update = false;
+        build = true;
+        buildCause = BuildCause::HiddenVertices;
+        m_buildStats.hiddenVertexRebuilds++;
       }
 
       // An opacity micromap bound before or after the update requires a full build: updating a BLAS that contains
@@ -2313,12 +2393,14 @@ namespace dxvk {
       if (update && !build && (selectedBlas->hasOmm || blasEntry->buildGeometries[0].geometry.triangles.pNext != nullptr)) {
         update = false;
         build = true;
+        buildCause = BuildCause::HadMicromap;
       }
 
       // rtx.compactStableBlas: a compacted BLAS has no room for a build and is not refit.
       // Any GPU work on it goes into a fresh full-size BLAS instead (build always allocates one).
       if (selectedBlas.ptr() && selectedBlas->isCompacted() && update) {
         update = false;
+        buildCause = build ? buildCause : BuildCause::Compacted;
         build = true;
       }
 
@@ -2332,6 +2414,7 @@ namespace dxvk {
           !blasEntry->input.getSkinningState().wind.has_value()) {
         update = false;
         build = true;
+        buildCause = BuildCause::RefitLimit;
         m_buildStats.refitLimitRebuilds++;
       }
 
@@ -2351,6 +2434,7 @@ namespace dxvk {
           update = false;
           build = true;
           particleRebuild = true;
+          buildCause = BuildCause::Particles;
           m_buildStats.particleRebuilds++;
         }
       }
@@ -2394,12 +2478,15 @@ namespace dxvk {
           buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR;
           selectedBlas->refitCount++;
           m_buildStats.dynamicRefit++;
+          m_buildStats.hiddenVertexRefits += hiddenSetGeometry.hiddenSetMayChange ? 1 : 0;
         } else {
           selectedBlas->refitCount = 0;
           m_buildStats.dynamicBuilt++;
+          noteFullBuild(*uniqueBlasEntry.instances[0], buildCause);
         }
         selectedBlas->noteBuilt(currentFrame);
         selectedBlas->builtPose = blasEntry->skinnedPose;
+        selectedBlas->hiddenSetKey = hiddenSetGeometry.hiddenSetMayChange ? hiddenSetGeometry.hiddenSetKey : 0;
         selectedBlas->uncompactedSize = 0; // never compacted here: compacted ones are replaced above
         selectedBlas->hasOmm = boundOpacityMicromapHash != kEmptyHash;
         retireBoundOmms(ctx, *selectedBlas);
@@ -2427,10 +2514,6 @@ namespace dxvk {
         blasRangesToBuild.push_back(&blasEntry->buildRanges[0]);
 
         copyAccelerationStructureBuildGeometryInfo(buildInfo, selectedBlas->buildInfo);
-      }
-
-      if (!deferDynamicEmission) {
-        emitDynamicGroup(uniqueBlasIdx, optSeparateUnordered);
       }
 
       // rtx.trackDynamicBlasOnChange: a BLAS that is neither built nor refit is kept alive by
@@ -2493,6 +2576,35 @@ namespace dxvk {
     // prep.merge.dynBlas covers both passes; prep.merge.dynBlas.omm is the first one.
     m_mergeSubMs[2] += m_mergeSubMs[7];
 
+    // The point instancers get the slots that the other surfaces leave.
+    {
+      size_t ordinaryCount = m_surfaceTable.slotCount();
+      for (uint32_t bi = 0; hasValidBucketCache && bi < m_cachedBuckets.size(); ++bi) {
+        ordinaryCount += bucketDirty[bi] ? 0 : m_cachedBuckets[bi].surfaces.size();
+      }
+      for (const auto& blasBucket : blasBuckets) {
+        ordinaryCount += blasBucket->originalInstances.size();
+      }
+      for (uint32_t g = 0; g < m_uniqueDynamicBlasCount; ++g) {
+        ordinaryCount += m_uniqueDynamicBlas[g].instances.size();
+      }
+      ordinaryCount -= m_pointInstancers.size();
+      m_pointInstancerSlotBudget = slot_ranges::instancerSlotBudget(kMaxSurfaceCount, uint32_t(ordinaryCount));
+      planPointInstancers(cameraManager);
+    }
+
+    // rtx.stableSurfaceOrder: the per-geometry BLAS instances go last, so a change in their number
+    // does not shift the merged buckets' surfaces. Those keep their positions, GPU records and
+    // previous-frame mappings unless the buckets themselves change. Without it they go first.
+    const auto emitDynamic = [&]() {
+      const auto emitStart = std::chrono::steady_clock::now();
+      emitDynamicInstances(optSeparateUnordered, optParallelDynamicPass);
+      m_mergeSubMs[11] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - emitStart).count();
+    };
+    if (!deferDynamicEmission) {
+      emitDynamic();
+    }
+
     // --- Restore clean cached buckets and collect surfaces ---
     // Clean cached buckets: restore surfaces + TLAS instances directly, touch BLAS.
     // Dirty/new buckets: their surfaces were already added by the main loop via
@@ -2504,17 +2616,20 @@ namespace dxvk {
         }
         auto& cached = m_cachedBuckets[bi];
 
-        // Restore surfaces from this clean bucket
-        const uint32_t surfaceOffset = static_cast<uint32_t>(m_reorderedSurfaces.size());
-        m_reorderedSurfaces.insert(m_reorderedSurfaces.end(),
-                                   cached.surfaces.begin(), cached.surfaces.end());
-        m_reorderedSurfacesFirstIndexOffset.insert(m_reorderedSurfacesFirstIndexOffset.end(),
-                                                   cached.indexOffsets.begin(), cached.indexOffsets.end());
-
         // Touch the BLAS so GC doesn't collect it
         cached.assignedBlas->frameLastTouched = currentFrame;
         if (m_skinCheck.active) {
           noteSkinnedBucket(cached.instances, *cached.assignedBlas, false);
+        }
+
+        // Restore surfaces from this clean bucket
+        const uint32_t surfaceOffset = m_surfaceTable.slotCount();
+        if (surfaceOffset + cached.surfaces.size() > kMaxSurfaceCount) {
+          m_droppedSurfaces.ordinary += uint32_t(cached.surfaces.size());
+          continue;
+        }
+        for (size_t i = 0; i < cached.surfaces.size(); ++i) {
+          m_surfaceTable.append(cached.surfaces[i], 1, cached.indexOffsets[i]);
         }
 
         // Emit TLAS instance with updated surface offset
@@ -2541,33 +2656,21 @@ namespace dxvk {
 
     // Collect surfaces from newly-built (dirty) buckets
     for (const auto& blasBucket : blasBuckets) {
-      blasBucket->reorderedSurfacesOffset = static_cast<uint32_t>(m_reorderedSurfaces.size());
-      m_reorderedSurfaces.insert(m_reorderedSurfaces.end(), blasBucket->originalInstances.begin(), blasBucket->originalInstances.end());
-      m_reorderedSurfacesFirstIndexOffset.insert(m_reorderedSurfacesFirstIndexOffset.end(), blasBucket->indexOffsets.begin(), blasBucket->indexOffsets.end());
+      if (m_surfaceTable.slotCount() + blasBucket->originalInstances.size() > kMaxSurfaceCount) {
+        blasBucket->reorderedSurfacesOffset = SURFACE_INDEX_INVALID;
+        m_droppedSurfaces.ordinary += uint32_t(blasBucket->originalInstances.size());
+        continue;
+      }
+      blasBucket->reorderedSurfacesOffset = m_surfaceTable.slotCount();
+      for (size_t i = 0; i < blasBucket->originalInstances.size(); ++i) {
+        m_surfaceTable.append(blasBucket->originalInstances[i], 1, blasBucket->indexOffsets[i]);
+      }
     }
 
-    // rtx.stableSurfaceOrder: the per-geometry BLAS instances go last, so a change in their number
-    // does not shift the merged buckets' surfaces. Those keep their positions, GPU records and
-    // previous-frame mappings unless the buckets themselves change.
     if (deferDynamicEmission) {
-      const auto emitStart = std::chrono::steady_clock::now();
-      emitDynamicInstances(optSeparateUnordered, optParallelDynamicPass);
-      m_mergeSubMs[11] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - emitStart).count();
+      emitDynamic();
     }
-
-    // Build prefix sum array
-    // Collect primitive count for each surface object
-    // Because we use exclusive prefix sum here, we add one more element to record the scene's total primitive count
-    // (Swapped rather than copied: every element of the current array is rewritten below.)
-    m_reorderedSurfacesPrimitiveIDPrefixSumLastFrame.swap(m_reorderedSurfacesPrimitiveIDPrefixSum);
-    m_reorderedSurfacesPrimitiveIDPrefixSum.resize(m_reorderedSurfaces.size() + 1);
-    m_reorderedSurfacesPrimitiveIDPrefixSum[0] = 0;
-    // The array is only read by uploadSurfaceData (inside buildBlases). With
-    // rtx.parallelSurfaceUpload the parallel surface pass fills its per-surface counts.
-    m_prefixSumDeferred = true;
-    if (!RtxOptions::parallelSurfaceUpload()) {
-      fillPrimitiveCountsSerial();
-    }
+    logDroppedSurfaces();
 
     subPhase(3);
     buildBlases(ctx, execBarriers, cameraManager, opacityMicromapManager, instanceManager,
@@ -2870,6 +2973,95 @@ namespace dxvk {
     }
   }
 
+  uint32_t AccelManager::getPointInstancerSlots(const RtInstance* instance) const {
+    const auto placement = m_pointInstancerPlacements.find(instance);
+    return placement != m_pointInstancerPlacements.end() ? placement->second.slotCount : 0;
+  }
+
+  bool AccelManager::planPointInstancers(const CameraManager& cameraManager) {
+    m_droppedSurfaces.copies = 0;
+    m_droppedSurfaces.instancers = 0;
+    m_droppedSurfaces.allCopies = 0;
+    m_droppedSurfaces.allInstancers = uint32_t(m_pointInstancers.size());
+    if (m_pointInstancers.empty()) {
+      return false;
+    }
+
+    // The position dispatchPointInstancerCulling uses later in the frame.
+    const Vector3 cameraPosition = cameraManager.getMainCamera().getPosition();
+    const float camera[3] = { cameraPosition.x, cameraPosition.y, cameraPosition.z };
+    const auto distanceTo = [&](const RtInstance* instance, PointInstancerPlacement& placement) {
+      const auto& transforms = instance->surface.instancesToObject;
+      if (placement.boundsSource != transforms) {
+        placement.bounds = {};
+        for (const Matrix4& transform : *transforms) {
+          placement.bounds.add(transform[3].x, transform[3].y, transform[3].z);
+        }
+        placement.boundsSource = transforms;
+      }
+      return slot_ranges::minPlacementDistance(camera, instance->surface.objectToWorld, placement.bounds);
+    };
+
+    const bool skipFar = RtxPointInstancerSystem::skipsFarInstancers();
+    const float cullingRadius = RtxPointInstancerSystem::getCullingRadius();
+    m_slotRequestScratch.clear();
+    for (const RtInstance* instance : m_pointInstancers) {
+      PointInstancerPlacement& placement = m_pointInstancerPlacements[instance];
+      slot_ranges::SlotRequest request;
+      request.count = uint32_t(instance->surface.instancesToObject->size());
+      request.hadSlots = placement.slotCount != 0;
+      // The culling pass tests the origin of a placement, so the size of the mesh does not matter.
+      placement.outOfRange = skipFar && request.count != 0 && RtxPointInstancerSystem::isCullable(instance->surface.instancesFromHost) &&
+        slot_ranges::isOutOfRange(distanceTo(instance, placement), cullingRadius, placement.outOfRange);
+      if (placement.outOfRange) {
+        request.count = 0;
+      }
+      m_droppedSurfaces.allCopies += request.count;
+      m_slotRequestScratch.push_back(request);
+    }
+    // Which instancers are nearest only matters when not everything fits.
+    if (m_droppedSurfaces.allCopies > m_pointInstancerSlotBudget) {
+      for (size_t i = 0; i < m_pointInstancers.size(); ++i) {
+        m_slotRequestScratch[i].distance = distanceTo(m_pointInstancers[i], m_pointInstancerPlacements[m_pointInstancers[i]]);
+      }
+    }
+    slot_ranges::grantSlots(m_slotRequestScratch, m_pointInstancerSlotBudget);
+
+    bool changed = false;
+    for (size_t i = 0; i < m_pointInstancers.size(); ++i) {
+      const slot_ranges::SlotRequest& request = m_slotRequestScratch[i];
+      PointInstancerPlacement& placement = m_pointInstancerPlacements[m_pointInstancers[i]];
+      changed = changed || placement.slotCount != request.granted;
+      placement.slotCount = request.granted;
+      m_droppedSurfaces.copies += request.count - request.granted;
+      m_droppedSurfaces.instancers += request.count != 0 && request.granted == 0 ? 1 : 0;
+    }
+    return changed;
+  }
+
+  void AccelManager::logDroppedSurfaces() {
+    const DroppedSurfaces& dropped = m_droppedSurfaces;
+    if (dropped.ordinary == m_loggedDroppedSurfaces.ordinary && dropped.copies == m_loggedDroppedSurfaces.copies) {
+      return;
+    }
+    // A moving camera changes the numbers often.
+    constexpr uint32_t kLogIntervalFrames = 300;
+    const uint32_t frame = m_device->getCurrentFrameId();
+    const bool hadDropped = m_loggedDroppedSurfaces.ordinary != 0 || m_loggedDroppedSurfaces.copies != 0;
+    if (hadDropped && frame - m_droppedSurfacesLogFrame < kLogIntervalFrames) {
+      return;
+    }
+    m_loggedDroppedSurfaces = dropped;
+    m_droppedSurfacesLogFrame = frame;
+    if (dropped.ordinary == 0 && dropped.copies == 0) {
+      Logger::info("[SurfaceLimit] All surfaces fit into the scene again.");
+      return;
+    }
+    Logger::warn(str::format("[SurfaceLimit] A frame can have ", kMaxSurfaceCount, " surfaces, and this scene has more. Left out: ",
+      dropped.copies, " of ", dropped.allCopies, " point instancer copies in range (", dropped.instancers, " of ", dropped.allInstancers,
+      " instancers entirely, the farthest ones) and ", dropped.ordinary, " other surfaces."));
+  }
+
   // Emits the TLAS instances, surfaces and point-instancer batches of one per-geometry BLAS group.
   void AccelManager::emitDynamicGroup(uint32_t uniqueBlasIdx, bool separateUnordered) {
     const UniqueBlasInstances& group = m_uniqueDynamicBlas[uniqueBlasIdx];
@@ -2913,6 +3105,7 @@ namespace dxvk {
           const bool unordered = inst->usesUnorderedApproximations() && separateUnordered;
           if (inst->surface.instancesToObject == nullptr) {
             c.surfaces += 1;
+            c.runs += 1;
             if (unordered) {
               c.tlas[Tlas::Unordered] += 1;
             } else {
@@ -2922,8 +3115,12 @@ namespace dxvk {
               }
             }
           } else {
-            const uint32_t n = uint32_t(inst->surface.instancesToObject->size());
+            const uint32_t n = getPointInstancerSlots(inst);
+            if (n == 0) {
+              continue;
+            }
             c.surfaces += n;
+            c.runs += 1;
             c.piSlots[unordered ? Tlas::Unordered : Tlas::Opaque] += n;
             c.batches += 1;
             if (!unordered && inst->isSubsurface()) {
@@ -2936,9 +3133,11 @@ namespace dxvk {
     });
 
     // Offsets (exclusive prefix sums) into the output arrays.
-    const size_t surfaceBase = m_reorderedSurfaces.size();
+    const uint32_t surfaceBase = m_surfaceTable.slotCount();
+    const size_t runBase = m_surfaceTable.runCount();
     DynamicEmitCounts running;
-    running.surfaces = uint32_t(surfaceBase);
+    running.surfaces = surfaceBase;
+    running.runs = uint32_t(runBase);
     for (int t = 0; t < Tlas::Count; ++t) {
       running.tlas[t] = uint32_t(m_mergedInstances[t].size());
       running.piSlots[t] = m_pointInstancerSlotsPerType[t];
@@ -2951,21 +3150,26 @@ namespace dxvk {
         break;
       }
       running.surfaces += c.surfaces;
+      running.runs += c.runs;
       for (int t = 0; t < Tlas::Count; ++t) {
         running.tlas[t] += c.tlas[t];
         running.piSlots[t] += c.piSlots[t];
       }
       running.batches += c.batches;
     }
-    // A point instancer past the surface-index limit is clamped by the sequential path.
-    if (size_t(running.surfaces) > size_t(SURFACE_INDEX_MAX_VALUE) + 1) {
-      ONCE(Logger::info("[DynamicEmitCheck] parallel per-geometry emission fell back to the sequential one (surface-index clamp case)."));
+    // The sequential path leaves out the surfaces past the limit.
+    if (running.surfaces > kMaxSurfaceCount) {
+      ONCE(Logger::info("[DynamicEmitCheck] parallel per-geometry emission fell back to the sequential one (too many surfaces)."));
       emitSerial();
       return;
     }
 
-    m_reorderedSurfaces.resize(running.surfaces);
-    m_reorderedSurfacesFirstIndexOffset.resize(running.surfaces);
+    m_surfaceTable.resize(running.runs, running.surfaces);
+    const auto setRun = [&](const DynamicEmitCounts& cursor, RtInstance* inst, uint32_t count) {
+      m_surfaceTable.layout.setRun(cursor.runs, { cursor.surfaces, count });
+      m_surfaceTable.instances[cursor.runs] = inst;
+      m_surfaceTable.firstIndexOffsets[cursor.runs] = 0;
+    };
     for (int t = 0; t < Tlas::Count; ++t) {
       m_mergedInstances[t].resize(running.tlas[t]);
       m_pointInstancerSlotsPerType[t] = running.piSlots[t];
@@ -2998,20 +3202,23 @@ namespace dxvk {
                 m_mergedInstances[Tlas::SSS][cursor.tlas[Tlas::SSS]++] = blasInstance;
               }
             }
-            m_reorderedSurfaces[cursor.surfaces] = inst;
-            m_reorderedSurfacesFirstIndexOffset[cursor.surfaces] = 0;
+            setRun(cursor, inst, 1);
             cursor.surfaces += 1;
+            cursor.runs += 1;
           } else {
             // addPointInstancerBlas
             const auto& transforms = inst->surface.instancesToObject;
-            const uint32_t instanceCount = uint32_t(transforms->size());
-            const uint32_t surfaceIndex = cursor.surfaces;
-            inst->surface.surfaceIndexOfFirstInstance = surfaceIndex;
-            for (uint32_t k = 0; k < instanceCount; ++k) {
-              m_reorderedSurfaces[surfaceIndex + k] = inst;
-              m_reorderedSurfacesFirstIndexOffset[surfaceIndex + k] = 0;
+            const uint32_t instanceCount = getPointInstancerSlots(inst);
+            if (instanceCount == 0) {
+              inst->surface.surfaceIndexOfFirstInstance = SIZE_MAX;
+              continue;
             }
+            const uint32_t surfaceIndex = cursor.surfaces;
+            const uint32_t surfaceRun = cursor.runs;
+            inst->surface.surfaceIndexOfFirstInstance = surfaceIndex;
+            setRun(cursor, inst, instanceCount);
             cursor.surfaces += instanceCount;
+            cursor.runs += 1;
             const auto primaryType = unordered ? Tlas::Unordered : Tlas::Opaque;
             const uint32_t firstIndexInType = cursor.piSlots[primaryType];
             cursor.piSlots[primaryType] += instanceCount;
@@ -3026,6 +3233,7 @@ namespace dxvk {
             batch.prevObjectToWorld = inst->surface.prevObjectToWorld;
             batch.instanceCount = instanceCount;
             batch.baseSurfaceIndex = surfaceIndex;
+            batch.surfaceRun = surfaceRun;
             batch.customIndexFlags = upperBits;
             batch.instanceMask = inst->getVkInstance().mask;
             batch.sbtOffsetAndFlags = (inst->getVkInstance().instanceShaderBindingTableRecordOffset & 0x00FFFFFFu) | (static_cast<uint32_t>(flags) << 24);
@@ -3051,7 +3259,7 @@ namespace dxvk {
     // rtx.accelIncrementalSelfCheckFrames: redo it sequentially and compare.
     const uint32_t selfCheckFrames = RtxOptions::accelIncrementalSelfCheckFrames();
     if (selfCheckFrames != 0 && m_device->getCurrentFrameId() % selfCheckFrames == 0) {
-      const std::vector<RtInstance*> parallelSurfaces(m_reorderedSurfaces.begin() + surfaceBase, m_reorderedSurfaces.end());
+      const SurfaceTable parallelSurfaces = m_surfaceTable;
       std::vector<VkAccelerationStructureInstanceKHR> parallelTlas[Tlas::Count];
       uint32_t parallelSlots[Tlas::Count];
       const size_t batchBase = counts[0].batches;
@@ -3062,12 +3270,12 @@ namespace dxvk {
         m_mergedInstances[t].resize(counts[0].tlas[t]);
         m_pointInstancerSlotsPerType[t] = counts[0].piSlots[t];
       }
-      m_reorderedSurfaces.resize(surfaceBase);
-      m_reorderedSurfacesFirstIndexOffset.resize(surfaceBase);
+      m_surfaceTable.resize(runBase, surfaceBase);
       m_pointInstancerBatches.resize(batchBase);
       emitSerial();
       uint32_t mismatches = 0;
-      if (!std::equal(parallelSurfaces.begin(), parallelSurfaces.end(), m_reorderedSurfaces.begin() + surfaceBase, m_reorderedSurfaces.end())) {
+      if (parallelSurfaces.runs() != m_surfaceTable.runs() || parallelSurfaces.instances != m_surfaceTable.instances ||
+          parallelSurfaces.firstIndexOffsets != m_surfaceTable.firstIndexOffsets) {
         ++mismatches;
       }
       for (int t = 0; t < Tlas::Count; ++t) {
@@ -3086,6 +3294,7 @@ namespace dxvk {
           const PointInstancerBatch& a = parallelBatches[i];
           const PointInstancerBatch& b = m_pointInstancerBatches[batchBase + i];
           if (a.transforms != b.transforms || a.instanceCount != b.instanceCount || a.baseSurfaceIndex != b.baseSurfaceIndex ||
+              a.surfaceRun != b.surfaceRun ||
               a.firstIndexInType != b.firstIndexInType || a.tlasType != b.tlasType || a.blasReference != b.blasReference ||
               a.customIndexFlags != b.customIndexFlags || a.instanceMask != b.instanceMask || a.sbtOffsetAndFlags != b.sbtOffsetAndFlags ||
               std::memcmp(&a.objectToWorld, &b.objectToWorld, sizeof(Matrix4)) != 0 || a.fromHost != b.fromHost) {
@@ -3107,12 +3316,17 @@ namespace dxvk {
 
   void AccelManager::addBlas(RtInstance* instance, BlasEntry* blasEntry, const Matrix4* instanceToObject,
                              bool separateUnordered) {
+    if (m_surfaceTable.slotCount() >= kMaxSurfaceCount) {
+      ++m_droppedSurfaces.ordinary;
+      return;
+    }
+
     // Create an instance for this BLAS
     VkAccelerationStructureInstanceKHR blasInstance = instance->getVkInstance();
     blasInstance.accelerationStructureReference = blasEntry->dynamicBlas->accelerationStructureReference;
     blasInstance.instanceCustomIndex =
       (blasInstance.instanceCustomIndex & ~uint32_t(CUSTOM_INDEX_SURFACE_MASK)) |
-      uint32_t(m_reorderedSurfaces.size()) & uint32_t(CUSTOM_INDEX_SURFACE_MASK);
+      m_surfaceTable.slotCount() & uint32_t(CUSTOM_INDEX_SURFACE_MASK);
 
     if (instanceToObject) {
       // The D3D matrix on input, needs to be transposed before feeding to the VK API (left/right handed conversion)
@@ -3135,10 +3349,9 @@ namespace dxvk {
       }
     }
 
-    // Append the instance to the reordered surface list
-    // Note: this happens *after* the instance is appended, because the size of m_reorderedSurfaces is used above
-    m_reorderedSurfaces.push_back(instance);
-    m_reorderedSurfacesFirstIndexOffset.push_back(0);
+    // Append the instance to the surface table
+    // Note: this happens *after* the instance is appended, because the size of m_surfaceTable is used above
+    m_surfaceTable.append(instance);
   }
 
   void AccelManager::createBlasBuffersAndInstances(Rc<DxvkContext> ctx, 
@@ -3153,6 +3366,8 @@ namespace dxvk {
       XXH64_hash_t vertexHash;
       XXH64_hash_t indexHash;
       XXH64_hash_t boneHash;
+      // Captured world-space positions also follow the vertex shader's constants, which the input's hashes do not show.
+      XXH64_hash_t shaderHash;
       VkTransformMatrixKHR transform;
       uint32_t primitiveCount;
       uint32_t pad;
@@ -3212,8 +3427,23 @@ namespace dxvk {
       };
 
       XXH64_hash_t newTopologyHash = kEmptyHash;
+      // The hidden-set keys of every geometry that can hide vertices, combined in bucket order. The positions of each of
+      // them in the BLAS must hide what they hide now, whether or not they are updated this frame.
+      uint64_t bucketHiddenSetKey = 0;
+      bool bucketHiddenSetKnown = true;
+      bool bucketHidesVertices = false;
+      bool bucketUpdatesHiddenSet = false;
       for (uint32_t geometryIndex = 0; geometryIndex < bucket->geometries.size(); ++geometryIndex) {
         const BlasEntry* blasEntry = bucket->originalInstances[geometryIndex]->getBlas();
+        const RasterGeometry& geometry = blasEntry->input.getGeometryData();
+        if (geometry.hiddenSetMayChange) {
+          bucketHidesVertices = true;
+          bucketHiddenSetKnown = bucketHiddenSetKnown && geometry.hiddenSetKey != 0;
+          const uint64_t part[2] = { geometryIndex, geometry.hiddenSetKey };
+          bucketHiddenSetKey = XXH3_64bits_withSeed(part, sizeof(part), bucketHiddenSetKey);
+          // Geometry that is not updated this frame keeps its positions, and with them its triangles' active states.
+          bucketUpdatesHiddenSet = bucketUpdatesHiddenSet || blasEntry->frameLastUpdated == currentFrame;
+        }
         const TopologyHashData topologyHashData {
           newTopologyHash,
           blasEntry->modifiedGeometryData.hashes[HashComponents::Indices],
@@ -3294,6 +3524,8 @@ namespace dxvk {
           hashData.vertexHash = geoHashes[HashComponents::VertexPosition];
           hashData.indexHash = geoHashes[HashComponents::Indices];
           hashData.boneHash = blasEntry->modifiedGeometryData.lastBoneHash;
+          hashData.shaderHash = blasEntry->input.getGeometryData().worldSpacePositions
+            ? geoHashes[HashComponents::VertexShader] : kEmptyHash;
           hashData.transform = inst->getVkInstance().transform;
           hashData.primitiveCount = bucket->primitiveCounts[gi];
         }
@@ -3305,6 +3537,7 @@ namespace dxvk {
               &BucketGeometryContentHashData::vertexHash,
               &BucketGeometryContentHashData::indexHash,
               &BucketGeometryContentHashData::boneHash,
+              &BucketGeometryContentHashData::shaderHash,
               &BucketGeometryContentHashData::transform,
               &BucketGeometryContentHashData::primitiveCount,
               &BucketGeometryContentHashData::pad>(contentHashData.data(), contentHashData.size());
@@ -3328,6 +3561,19 @@ namespace dxvk {
           maxRefits != 0 && selectedBlas->refitCount >= maxRefits) {
         buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
         m_buildStats.refitLimitRebuilds++;
+      }
+
+      const uint64_t writtenHiddenSetKey = bucketHidesVertices && bucketHiddenSetKnown ? bucketHiddenSetKey : 0;
+      if (!canSkipBuild && buildInfo.mode == VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR && bucketUpdatesHiddenSet) {
+        if (blasRefitAllowed(true, writtenHiddenSetKey, selectedBlas->hiddenSetKey)) {
+          m_buildStats.hiddenVertexRefits++;
+        } else {
+          buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+          m_buildStats.hiddenVertexRebuilds++;
+        }
+      }
+      if (!canSkipBuild) {
+        selectedBlas->hiddenSetKey = writtenHiddenSetKey;
       }
 
       if (canSkipBuild) {
@@ -3399,6 +3645,11 @@ namespace dxvk {
         { 0.f, 0.f, 1.f, 0.f }
       };
 
+      // The bucket's surfaces did not fit into the surface table.
+      if (bucket->reorderedSurfacesOffset == SURFACE_INDEX_INVALID) {
+        continue;
+      }
+
       // Append an instance of this merged BLAS to the merged instance list
       VkAccelerationStructureInstanceKHR instance {};
       instance.accelerationStructureReference = selectedBlas->accelerationStructureReference;
@@ -3459,7 +3710,8 @@ namespace dxvk {
       uint32_t index = 0;
 
       for (const auto& billboard : instanceManager.getBillboards()) {
-        if (billboard.instanceMask == 0 || !billboard.allowAsIntersectionPrimitive) {
+        if (billboard.instanceMask == 0 || !billboard.allowAsIntersectionPrimitive ||
+            billboard.instance->getSurfaceIndex() == SURFACE_INDEX_INVALID) {
           continue;
         }
 
@@ -3576,6 +3828,52 @@ namespace dxvk {
       // Write billboard data
       ctx->writeToBuffer(m_billboardsBuffer, 0, numActiveBillboards * sizeof(MemoryBillboard), memoryBillboards.data());
     }
+
+    if (logParticles()) {
+      logParticleInstances(instanceManager);
+    }
+  }
+
+  void AccelManager::logParticleInstances(const InstanceManager& instanceManager) const {
+    const uint32_t frame = m_device->getCurrentFrameId();
+    std::string lines;
+    uint32_t count = 0;
+    for (const RtInstance* pInstance : instanceManager.getInstanceTable()) {
+      if (!pInstance->testCategoryFlags(InstanceCategories::Particle)) {
+        continue;
+      }
+      ++count;
+      const VkAccelerationStructureInstanceKHR& instance = pInstance->getVkInstance();
+      const BlasEntry* pEntry = pInstance->getBlas();
+      const PooledBlas* pBlas = pEntry != nullptr ? pEntry->dynamicBlas.ptr() : nullptr;
+      std::string place = "no TLAS";
+      for (int t = 0; t < Tlas::Count && pBlas != nullptr; ++t) {
+        for (const VkAccelerationStructureInstanceKHR& entry : m_mergedInstances[t]) {
+          if (entry.accelerationStructureReference == pBlas->accelerationStructureReference) {
+            place = str::format("TLAS ", t, " mask 0x", std::hex, uint32_t(entry.mask), std::dec, " surface ", uint32_t(entry.instanceCustomIndex) & uint32_t(CUSTOM_INDEX_SURFACE_MASK));
+          }
+        }
+      }
+      const Vector3 position = pInstance->getWorldPosition();
+      lines += str::format("\n  #", pInstance->getId(), pInstance->isHidden() ? " hidden" : "", pInstance->isMarkedForGC() ? " leaving" : "",
+                           " ", place, " | mask 0x", std::hex, uint32_t(instance.mask), " flags 0x", uint32_t(instance.flags), std::dec,
+                           " | at (", position.x, ", ", position.y, ", ", position.z, ") | instance updated ",
+                           int32_t(pInstance->getFrameLastUpdated() - frame));
+      if (pEntry != nullptr) {
+        const RaytraceGeometry& geometry = pEntry->modifiedGeometryData;
+        lines += str::format(", vertices updated ", int32_t(pEntry->frameLastUpdated - frame), " | ", geometry.calculatePrimitiveCount(),
+                             " triangles, ", geometry.vertexCount, " vertices at 0x", std::hex,
+                             geometry.positionBuffer.defined() ? geometry.positionBuffer.getDeviceAddress() : 0, std::dec);
+      }
+      if (pBlas != nullptr) {
+        lines += str::format(" | BLAS 0x", std::hex, pBlas->accelerationStructureReference, std::dec, " built ", int32_t(pBlas->frameLastBuilt - frame),
+                             ", refits ", pBlas->refitCount, pBlas->hasOmm ? ", with opacity micromap" : "");
+      } else {
+        lines += " | no BLAS";
+      }
+    }
+    Logger::info(str::format("[Particles] frame ", frame, ": ", count, " particle instances, TLAS entries ", m_mergedInstances[Tlas::Opaque].size(),
+                             " and ", m_mergedInstances[Tlas::Unordered].size(), lines));
   }
 
   void AccelManager::dispatchPointInstancerCulling(Rc<DxvkContext> ctx, const CameraManager& cameraManager,
@@ -3603,14 +3901,14 @@ namespace dxvk {
 
       // The full-skip fast path in mergeInstancesIntoBlas keeps the batches of the last rebuild, but the surface's
       // previous transform moves on every frame, so take it from the template surface the CPU uploads this frame.
-      batch.prevObjectToWorld = m_reorderedSurfaces[batch.baseSurfaceIndex]->surface.prevObjectToWorld;
+      batch.prevObjectToWorld = m_surfaceTable.instances[batch.surfaceRun]->surface.prevObjectToWorld;
     }
 
     // rtx.windDeform.instanceShear: the wind changes every frame without changing the scene, so a frame that kept the
     // last frame's batches (the unchanged-scene path) takes it from the instances here.
     for (auto& batch : m_pointInstancerBatches) {
-      if (batch.fromHost && batch.baseSurfaceIndex < m_reorderedSurfaces.size()) {
-        const RtInstance* instance = m_reorderedSurfaces[batch.baseSurfaceIndex];
+      if (batch.fromHost) {
+        const RtInstance* instance = m_surfaceTable.instances[batch.surfaceRun];
         batch.wind = instance != nullptr && instance->surface.instanceWind != nullptr
           ? std::make_optional(*instance->surface.instanceWind)
           : std::nullopt;
@@ -3633,8 +3931,9 @@ namespace dxvk {
   // template slot; the CPU uploads skip exactly those slots. A slot the CPU skips that no batch writes
   // keeps stale bytes (another object's surface / material), and a batch that writes a slot the CPU owns
   // overwrites it, so both sides are rebuilt here from the surface table and compared.
-  void AccelManager::selfCheckPointInstancers(const std::vector<uint8_t>* materialSlotFlags, uint8_t materialGpuOwnedFlag) {
-    const size_t surfaceCount = m_reorderedSurfaces.size();
+  void AccelManager::selfCheckPointInstancers(const std::vector<slot_ranges::SlotRun>* materialRuns) {
+    const size_t surfaceCount = m_surfaceTable.slotCount();
+    const std::vector<slot_ranges::SlotRun>& runs = m_surfaceTable.runs();
     // Per surface slot: 1 = template of a writing batch, 2 = written by a batch.
     std::vector<uint8_t> written(surfaceCount, 0);
     std::vector<uint8_t> tlasSlots[Tlas::Count];
@@ -3667,19 +3966,17 @@ namespace dxvk {
       }
       ++writingBatches;
       const size_t base = batch.baseSurfaceIndex;
-      if (batch.transforms == nullptr || base + count > surfaceCount) {
+      const size_t run = batch.surfaceRun;
+      if (batch.transforms == nullptr || run >= runs.size() || runs[run].first != base || runs[run].count != count) {
         ++batchErrors;
         continue;
       }
-      const RtInstance* instance = m_reorderedSurfaces[base];
+      const RtInstance* instance = m_surfaceTable.instances[run];
       const RtSurface& surface = instance->surface;
       bool ok = surface.surfaceIndexOfFirstInstance == base &&
         batch.transforms->size() >= count &&
-        (base == 0 || m_reorderedSurfaces[base - 1] != instance) &&
-        (base + count == surfaceCount || m_reorderedSurfaces[base + count] != instance);
-      for (uint32_t k = 1; ok && k < count; ++k) {
-        ok = m_reorderedSurfaces[base + k] == instance;
-      }
+        (run == 0 || m_surfaceTable.instances[run - 1] != instance) &&
+        (run + 1 == runs.size() || m_surfaceTable.instances[run + 1] != instance);
       const BlasEntry* blas = instance->getBlas();
       if (ok && (blas == nullptr || blas->dynamicBlas.ptr() == nullptr ||
                  blas->dynamicBlas->accelerationStructureReference != batch.blasReference)) {
@@ -3716,20 +4013,20 @@ namespace dxvk {
       }
     }
     // The CPU side: which slots the surface and material uploads leave to the GPU.
-    const bool checkMaterials = materialSlotFlags != nullptr && materialSlotFlags->size() >= surfaceCount;
-    for (size_t i = 0; i < surfaceCount; ++i) {
-      const RtSurface& s = m_reorderedSurfaces[i]->surface;
-      const bool gpuOwned = s.instancesToObject != nullptr && s.surfaceIndexOfFirstInstance != SIZE_MAX && i > s.surfaceIndexOfFirstInstance;
-      if (gpuOwned && written[i] != 2) {
-        ++unwritten;
-      } else if (!gpuOwned && written[i] == 2) {
-        ++overwritten;
-      }
-      if (checkMaterials) {
-        const bool materialGpuOwned = (*materialSlotFlags)[i] == materialGpuOwnedFlag;
-        if (materialGpuOwned != gpuOwned) {
-          ++materialErrors;
+    const bool checkMaterials = materialRuns != nullptr;
+    for (const slot_ranges::SlotRun& run : runs) {
+      for (uint32_t i = run.first; i < run.end(); ++i) {
+        const bool gpuOwned = i != run.first;
+        if (gpuOwned && written[i] != 2) {
+          ++unwritten;
+        } else if (!gpuOwned && written[i] == 2) {
+          ++overwritten;
         }
+      }
+    }
+    if (checkMaterials) {
+      for (size_t r = 0; r < runs.size(); ++r) {
+        materialErrors += r >= materialRuns->size() || (*materialRuns)[r] != runs[r] ? 1 : 0;
       }
     }
     const uint32_t mismatches = batchErrors + overlaps + staleTransforms + unwritten + overwritten + materialErrors;
@@ -3738,7 +4035,7 @@ namespace dxvk {
       Logger::warn(str::format("[PointInstancerCheck] frame ", m_device->getCurrentFrameId(), ": ", batchErrors,
         " batches inconsistent with their surface slots / BLAS, ", overlaps, " overlapping or unowned slots, ", staleTransforms,
         " batches with stale transforms, ", unwritten, " GPU-owned surface slots no batch writes, ", overwritten,
-        " CPU-owned slots a batch overwrites, ", materialErrors, " material slots owned differently from their surface slots (",
+        " CPU-owned slots a batch overwrites, ", materialErrors, " material runs that differ from their surface runs (",
         writingBatches, " batches, ", surfaceCount, " surfaces). Total so far ", m_pointInstancerCheckMismatches, "."));
     } else {
       ONCE(Logger::info(str::format("[PointInstancerCheck] point-instancer batches, surface slots and material slots agree (",
@@ -3747,257 +4044,196 @@ namespace dxvk {
     }
   }
 
-  void AccelManager::buildParticleSurfaceMapping(std::vector<uint32_t>& surfaceIndexMapping, bool infoGathered) {
-    // Simplify syntax for accessing the persistent containers
-    auto& surfaceInfoLists = buildParticleSurfaceMappingFuncState.surfaceInfoLists;
-    uint32_t& currIndex = buildParticleSurfaceMappingFuncState.currIndex;
-    uint32_t& prevIndex = buildParticleSurfaceMappingFuncState.prevIndex;
-
-    // Build surface index mapping for particle objects.
-    surfaceInfoLists[currIndex].resize(m_reorderedSurfaces.size());
-    std::unordered_map<uint32_t, std::vector<int>> curMaterialHashToSurfaceMap;
-    // rtx.parallelSurfaceUpload: the parallel surface pass already recorded each slot's info and
-    // flagged the slots that go into the map, so only those are visited here (same order).
-    if (infoGathered) {
-      const std::vector<uint8_t>& slotFlags = uploadSurfaceDataFuncState.slotFlags;
-      for (uint32_t surfaceIndex = 0; surfaceIndex < m_reorderedSurfaces.size() && surfaceIndex < slotFlags.size(); surfaceIndex++) {
-        if ((slotFlags[surfaceIndex] & kSlotParticle) != 0) {
-          curMaterialHashToSurfaceMap[m_reorderedSurfaces[surfaceIndex]->surface.surfaceMaterialIndex].push_back(surfaceIndex);
-        }
-      }
-    }
-    for (uint32_t surfaceIndex = 0; !infoGathered && surfaceIndex < m_reorderedSurfaces.size(); surfaceIndex++) {
-      RtInstance& surface = *m_reorderedSurfaces[surfaceIndex];
-
-      // Only record objects that use unordered approximations.
-      // In some cases, objects with unorder resolve flag will generate a set of billboards, each one occupies one "Surface" entry
-      // in the shaders' surface array. These entries has identical information except the "firstIndex" member.
-      // See "fillGeometryInfoFromBlasEntry()" for more details in generating indexOffsets.
-      // See "uploadSurfaceData()" for how the "firstIndex" is fed to the shaders surface array.
-      if (surface.usesUnorderedApproximations() && m_reorderedSurfacesFirstIndexOffset[surfaceIndex] == 0) {
-        const RasterGeometry& geometryData = surface.getBlas()->input.getGeometryData();
-
-        // Need to find the closest object with the same material, so use material ID as hash value, and record bounding box's center.
-        surfaceInfoLists[currIndex][surfaceIndex] = { 
-          surface.surface.surfaceMaterialIndex,
-          geometryData.boundingBox.getTransformedCentroid(surface.getTransform()) };
-
-        if (surface.getBlas()->buildRanges.size() > 0 && surface.getBlas()->buildGeometries.size() > 0) {
-          curMaterialHashToSurfaceMap[surface.surface.surfaceMaterialIndex].push_back(surfaceIndex);
-        }
-      } else {
-        surfaceInfoLists[currIndex][surfaceIndex].surfaceMaterialIndex = kSurfaceInvalidSurfaceMaterialIndex;
+  // Adds the previous -> current mapping of the unordered surfaces without one: each takes the closest surface with the
+  // same material. A surface with several slots (a split billboard) counts once, by its first slot, and every placement of
+  // an unordered point instancer is at the same distance, so the first one stands for all of them.
+  void AccelManager::addParticleSurfaceMappings(uint32_t mappingSize) {
+    std::unordered_map<uint32_t, std::vector<const ParticleSurfaces*>> candidatesByMaterial;
+    for (const ParticleSurfaces& surfaces : m_particleSurfaces) {
+      if (surfaces.isCandidate) {
+        candidatesByMaterial[surfaces.surfaceMaterialIndex].push_back(&surfaces);
       }
     }
 
-    // Fix missed surface mapping by searching among objects with the same hash value, and choose the closest one.
-    for (int i = 0; i < surfaceIndexMapping.size(); i++) {
-      // Skip objects that have surface mapping
-      if (surfaceIndexMapping[i] != SURFACE_INDEX_INVALID) {
+    const std::vector<SurfaceMapping>& mappings = uploadSurfaceDataFuncState.mappings;
+    size_t nextMapping = 0;
+    for (const ParticleSurfaces& previous : m_previousParticleSurfaces) {
+      const auto candidates = candidatesByMaterial.find(previous.surfaceMaterialIndex);
+      if (candidates == candidatesByMaterial.end()) {
         continue;
       }
-
-      if (i >= surfaceInfoLists[prevIndex].size()) {
-        continue;
-      }
-
-      // Skip objects with different materials
-      auto lastInfo = surfaceInfoLists[prevIndex][i];
-      auto pCandidateList = curMaterialHashToSurfaceMap.find(lastInfo.surfaceMaterialIndex);
-      if (pCandidateList == curMaterialHashToSurfaceMap.end()) {
-        continue;
-      }
-
-      auto& candidateList = pCandidateList->second;
       float minDistanceSq = FLT_MAX;
-      int bestSurfaceID = -1;
-
-      // Iterate through the candidate list and find the closest one
-      for (int ithCandidate = 0; ithCandidate < candidateList.size(); ithCandidate++) {
-        int curSurfaceID = candidateList[ithCandidate];
-        RtInstance& surface = *m_reorderedSurfaces[curSurfaceID];
-        if (surface.getBlas()->buildGeometries.size() == 0) {
-          continue;
-        }
-
-        // Calculate bounding box centers' distance
-        const RasterGeometry& geometryData = surface.getBlas()->input.getGeometryData();
-        Vector3 center = geometryData.boundingBox.getTransformedCentroid(surface.getTransform());
-        float distanceSq = lengthSqr(center - lastInfo.worldPosition);
+      const ParticleSurfaces* closest = nullptr;
+      for (const ParticleSurfaces* candidate : candidates->second) {
+        const float distanceSq = lengthSqr(candidate->worldPosition - previous.worldPosition);
         if (distanceSq < minDistanceSq) {
           minDistanceSq = distanceSq;
-          bestSurfaceID = curSurfaceID;
+          closest = candidate;
         }
       }
+      if (closest == nullptr) {
+        continue;
+      }
 
-      // Use the closest surface
-      if (bestSurfaceID != -1) {
-        surfaceIndexMapping[i] = bestSurfaceID;
+      // The slots that already have a mapping keep it.
+      uint32_t slot = previous.slots.first;
+      const uint32_t end = std::min(previous.slots.end(), mappingSize);
+      while (nextMapping < mappings.size() && mappings[nextMapping].previous < slot) {
+        ++nextMapping;
+      }
+      while (slot < end) {
+        const uint32_t mapped = nextMapping < mappings.size() ? std::min(mappings[nextMapping].previous, end) : end;
+        m_surfaceMappingTable.add(slot, mapped - slot, closest->slots.first);
+        slot = mapped + 1;
+        nextMapping += mapped < end ? 1 : 0;
       }
     }
-    // Make current previous
-    std::swap(currIndex, prevIndex);
   }
 
-  // Primitive-ID prefix sum: element i + 1 holds surface i's primitive count until finishPrimitiveIdPrefixSum.
-  void AccelManager::fillPrimitiveCountsSerial() {
-    for (uint32_t i = 0; i < m_reorderedSurfaces.size(); i++) {
-      auto surface = m_reorderedSurfaces[i];
-      int primitiveCount = 0;
-      for (const auto& buildRange: surface->getBlas()->buildRanges) {
-        primitiveCount += buildRange.primitiveCount;
+  // The number of prefix sum IDs a surface takes: one per triangle, or none when the surface cannot emit light. The NEE
+  // cache is the only reader of the IDs and holds emissive triangles only, so many copies of a dense model without
+  // emission do not use up the PRIMITIVE_INDEX_BIT_COUNT bits of an ID.
+  static uint32_t countPrimitiveIds(const RtInstance& instance, const SceneManager& scene) {
+    const RtSurface& surface = instance.surface;
+    if (!instance.usesUnorderedApproximations() && !surface.isEmissive && !surface.alphaState.emissiveBlend) {
+      const RtSurfaceMaterial* material = scene.getSurfaceMaterialOrNull(surface.surfaceMaterialIndex);
+      if (material != nullptr && material->getType() == RtSurfaceMaterialType::Opaque &&
+          !material->getOpaqueSurfaceMaterial().getEnableEmission()) {
+        return 0;
       }
-      m_reorderedSurfacesPrimitiveIDPrefixSum[i + 1] = primitiveCount;
     }
+    uint32_t primitiveCount = 0;
+    for (const auto& buildRange : instance.getBlas()->buildRanges) {
+      primitiveCount += buildRange.primitiveCount;
+    }
+    return primitiveCount;
   }
 
-  void AccelManager::finishPrimitiveIdPrefixSum() {
-    // Calculate exclusive prefix sum
-    uint totalPrimitiveIDOffset = 0;
-    for (uint32_t i = 0; i < m_reorderedSurfacesPrimitiveIDPrefixSum.size(); i++) {
-      uint primitiveCount = m_reorderedSurfacesPrimitiveIDPrefixSum[i];
-      m_reorderedSurfacesPrimitiveIDPrefixSum[i] += totalPrimitiveIDOffset;
-      totalPrimitiveIDOffset += primitiveCount;
+  // Uploads this frame's primitive-ID prefix sum. The buffer of the last call keeps the previous frame's.
+  void AccelManager::uploadPrimitiveIdPrefixSum(const Rc<DxvkContext>& ctx) {
+    m_currentPrefixSum ^= 1;
+    PrimitiveIdPrefixSum& current = m_primitiveIdPrefixSums[m_currentPrefixSum];
+    PrimitiveIdPrefixSum& previous = m_primitiveIdPrefixSums[m_currentPrefixSum ^ 1];
+
+    // Exclusive prefix sum, with one more element for the scene's total primitive count. It stops at PRIMITIVE_INDEX_MAX_VALUE,
+    // the invalid ID: the primitives past that have no ID, and nothing refers to them.
+    const std::vector<slot_ranges::SlotRun>& runs = m_surfaceTable.runs();
+    uint64_t primitiveOffset = 0;
+    current.table.begin();
+    for (size_t r = 0; r < runs.size(); ++r) {
+      primitiveOffset = slot_ranges::addPrefixSumRun(current.table, runs[r], m_primitiveCounts[r], primitiveOffset, PRIMITIVE_INDEX_MAX_VALUE);
+    }
+    slot_ranges::addPrefixSumRun(current.table, { m_surfaceTable.slotCount(), 1 }, 0, primitiveOffset, PRIMITIVE_INDEX_MAX_VALUE);
+
+    if (primitiveOffset > PRIMITIVE_INDEX_MAX_VALUE) {
+      ONCE(Logger::warn(str::format("The scene has ", primitiveOffset, " triangles on surfaces that can emit light, counting every point instancer "
+        "copy, and the NEE cache can address ", PRIMITIVE_INDEX_MAX_VALUE, ". It does not sample the emissive triangles of the surfaces past that.")));
     }
 
-    // Validate total primitive count against the engine-wide PRIMITIVE_INDEX_BIT_COUNT limit.
-    if (totalPrimitiveIDOffset > PRIMITIVE_INDEX_MAX_VALUE) {
-      ONCE(Logger::err(str::format("DxvkRaytrace: total primitive count (", totalPrimitiveIDOffset,
-        ") exceeds the maximum primitive index (", PRIMITIVE_INDEX_MAX_VALUE,
-        ") representable in ", PRIMITIVE_INDEX_BIT_COUNT, " bits. "
-        "Downstream systems (NEE cache, prefix-sum lookups) may produce incorrect results.")));
-    }
+    DxvkBufferCreateInfo info;
+    info.usage = kSurfaceTableBufferUsage;
+    info.stages = kSurfaceTableBufferStages;
+    info.access = VK_ACCESS_TRANSFER_WRITE_BIT;
+    const auto ensureSize = [&](PrimitiveIdPrefixSum& prefixSum, uint32_t elementCount) {
+      info.size = VkDeviceSize(elementCount) * sizeof(uint32_t);
+      if (prefixSum.buffer == nullptr || info.size > prefixSum.buffer->info().size) {
+        prefixSum.buffer = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXAccelerationStructure, "Prefixsum Buffer");
+        prefixSum.table.forget();
+      }
+    };
+    const uint32_t elementCount = m_surfaceTable.slotCount() + 1;
+    ensureSize(current, elementCount);
+    // The NEE cache binds the previous frame's buffer on the first frame too.
+    ensureSize(previous, 1);
+    current.table.upload(elementCount, [&](size_t offset, size_t size, const void* data) {
+      ctx->writeToBuffer(current.buffer, offset, size, data);
+    });
   }
 
-  // rtx.parallelSurfaceUpload: the body of uploadSurfaceData up to the surface-index mapping, as one
-  // pass split across worker threads plus the parts that must stay in slot order.
-  //
-  // Per slot, in parallel: the GPU record (unless the slot is a GPU-owned point-instancer slot),
-  // its comparison with what the buffer holds, and -- on the first slot of each instance -- the
-  // surface-index bookkeeping. An instance's slots are contiguous in m_reorderedSurfaces (buckets
-  // append a split instance's geometries back to back, a point instancer's slots follow its first
-  // one, everything else appears once), so each instance is written by exactly one worker. The
-  // previous-frame mapping entries are recorded per slot and written in slot order afterwards, so
-  // when two slots map the same previous index the later one wins, as in the sequential loop.
-  void AccelManager::uploadSurfaceDataParallel(Rc<DxvkContext> ctx, std::vector<unsigned char>& surfacesGPUData,
-                                               std::vector<uint32_t>& surfaceIndexMapping) {
-    const auto passStart = std::chrono::steady_clock::now();
-    const uint32_t surfaceCount = uint32_t(m_reorderedSurfaces.size());
-    const size_t surfacesGPUSize = size_t(surfaceCount) * kSurfaceGPUSize;
-    surfacesGPUData.resize(surfacesGPUSize);
+  // Writes the record of each run's first slot, and on the first run of each instance does the surface-index
+  // bookkeeping. An instance's runs are contiguous (buckets append a split instance's geometries back to back, everything
+  // else has one run), so each instance is written by exactly one worker.
+  uint32_t AccelManager::writeSurfaceRecords(uint64_t textureScrollTimeUs) {
+    const std::vector<slot_ranges::SlotRun>& runs = m_surfaceTable.runs();
+    RtInstance* const* instances = m_surfaceTable.instances.data();
+    const uint32_t* firstIndexOffsets = m_surfaceTable.firstIndexOffsets.data();
+    const uint32_t runCount = uint32_t(runs.size());
+    m_surfaceRecords.begin(runs);
 
-    std::vector<uint8_t>& slotFlags = uploadSurfaceDataFuncState.slotFlags;
-    std::vector<uint32_t>& slotPrevIndex = uploadSurfaceDataFuncState.slotPrevIndex;
-    slotFlags.resize(surfaceCount);
-    slotPrevIndex.resize(surfaceCount);
+    auto& state = uploadSurfaceDataFuncState;
+    state.previousIndices.resize(runCount);
+    const bool gatherParticles = RtxOptions::trackParticleObjects();
+    state.particles.resize(gatherParticles ? runCount : 0);
+    m_primitiveCounts.resize(runCount);
 
-    const bool incremental = RtxOptions::incrementalSurfaceUpload();
-    const bool canDiff = incremental &&
-      m_uploadedSurfaceBuffer == m_surfaceBuffer &&
-      m_uploadedSurfaceData.size() >= kSurfaceGPUSize;
-    const size_t comparable = canDiff ? std::min(m_uploadedSurfaceData.size(), surfacesGPUData.size()) / kSurfaceGPUSize : 0;
-
-    RtInstance* const* surfaces = m_reorderedSurfaces.data();
-    const uint32_t* firstIndexOffsets = m_reorderedSurfacesFirstIndexOffset.data();
     // Writes each record's SCCR shell slot. SceneManager::prepareSceneData already ran the shell manager's frame.
     const SccrShellManager& sccrShell = m_device->getCommon()->metaSccrShell();
-    unsigned char* gpuData = surfacesGPUData.data();
-    const unsigned char* uploadedData = m_uploadedSurfaceData.data();
-    const uint64_t textureScrollTimeUs = GlobalTime::get().absoluteTimeUs();
+    const SceneManager& scene = m_device->getCommon()->getSceneManager();
 
     constexpr uint32_t kChunk = 512;
-    const uint32_t chunkCount = (surfaceCount + kChunk - 1) / kChunk;
-    std::vector<uint32_t> chunkMaxPrev(chunkCount, 0);
-
-    // Primitive counts for the prefix sum (see mergeInstancesIntoBlas), and the particle-tracking
-    // surface info (rtx.trackParticleObjects), gathered while each surface is at hand.
-    const bool fillPrimitiveCounts = m_prefixSumDeferred &&
-      m_reorderedSurfacesPrimitiveIDPrefixSum.size() == size_t(surfaceCount) + 1;
-    uint32_t* primitiveCounts = fillPrimitiveCounts ? m_reorderedSurfacesPrimitiveIDPrefixSum.data() + 1 : nullptr;
-    const bool gatherParticles = RtxOptions::trackParticleObjects();
-    SurfaceInfo* particleInfos = nullptr;
-    if (gatherParticles) {
-      auto& infos = buildParticleSurfaceMappingFuncState.surfaceInfoLists[buildParticleSurfaceMappingFuncState.currIndex];
-      infos.resize(surfaceCount);
-      particleInfos = infos.data();
-    }
-
+    const uint32_t chunkCount = (runCount + kChunk - 1) / kChunk;
+    std::vector<uint32_t> chunkMaxPrevious(chunkCount, 0);
     const auto processChunk = [&](uint32_t chunk) {
       const uint32_t begin = chunk * kChunk;
-      const uint32_t end = std::min(surfaceCount, begin + kChunk);
-      uint32_t maxPrev = 0;
-      for (uint32_t i = begin; i < end; ++i) {
-        RtInstance& instance = *surfaces[i];
+      const uint32_t end = std::min(runCount, begin + kChunk);
+      uint32_t maxPrevious = 0;
+      for (uint32_t r = begin; r < end; ++r) {
+        const uint32_t slot = runs[r].first;
+        RtInstance& instance = *instances[r];
         const RtSurface& surface = instance.surface;
         const bool isPointInstancer = surface.instancesToObject != nullptr;
-        const bool gpuOwned = isPointInstancer && surface.surfaceIndexOfFirstInstance != SIZE_MAX && i > surface.surfaceIndexOfFirstInstance;
-        uint8_t flags = 0;
-        if (gpuOwned) {
-          // Written by the point-instancer culling pass; left as it is here (and never compared).
-          flags |= kSlotGpuOwned;
-        } else {
-          size_t offset = size_t(i) * kSurfaceGPUSize;
-          surface.writeGPUData(gpuData, offset, i, firstIndexOffsets[i], textureScrollTimeUs);
-          // data15.w. The lookup is read-only, so it is safe on the workers.
-          sccrShell.patchSurfaceRecord(gpuData + size_t(i) * kSurfaceGPUSize, instance);
-          const bool dirty = !canDiff || i >= comparable ||
-            std::memcmp(gpuData + size_t(i) * kSurfaceGPUSize, uploadedData + size_t(i) * kSurfaceGPUSize, kSurfaceGPUSize) != 0;
-          if (dirty) {
-            flags |= kSlotDirty;
-          }
-        }
-        if (primitiveCounts != nullptr) {
-          int primitiveCount = 0;
-          for (const auto& buildRange : instance.getBlas()->buildRanges) {
-            primitiveCount += buildRange.primitiveCount;
-          }
-          primitiveCounts[i] = primitiveCount;
-        }
-        if (particleInfos != nullptr) {
-          // What buildParticleSurfaceMapping's first loop records for this slot.
-          if (instance.usesUnorderedApproximations() && firstIndexOffsets[i] == 0) {
-            const BlasEntry& blas = *instance.getBlas();
-            particleInfos[i] = { surface.surfaceMaterialIndex,
-                                 blas.input.getGeometryData().boundingBox.getTransformedCentroid(instance.getTransform()) };
-            if (blas.buildRanges.size() > 0 && blas.buildGeometries.size() > 0) {
-              flags |= kSlotParticle;
-            }
-          } else {
-            particleInfos[i].surfaceMaterialIndex = kSurfaceInvalidSurfaceMaterialIndex;
-          }
-        }
-        slotFlags[i] = flags;
 
-        uint32_t mapPrev = SURFACE_INDEX_INVALID;
-        const bool firstSlotOfInstance = i == 0 || surfaces[i - 1] != &instance;
-        if (firstSlotOfInstance) {
-          // All slots of one instance hold the same previous index, so the first slot's value
-          // (read before it is changed below) gives the maximum the mapping is sized from.
-          const uint32_t prevIdx = instance.getPreviousSurfaceIndex();
-          if (prevIdx != SURFACE_INDEX_INVALID) {
-            maxPrev = std::max(maxPrev, prevIdx);
+        size_t offset = size_t(r) * kSurfaceGPUSize;
+        surface.writeGPUData(m_surfaceRecords.records(), offset, slot, firstIndexOffsets[r], textureScrollTimeUs);
+        // data15.w. The lookup is read-only, so it is safe on the workers.
+        sccrShell.patchSurfaceRecord(m_surfaceRecords.record(r), instance);
+        m_surfaceRecords.noteRecord(r);
+
+        // Counted in every frame, because a surface can start or stop to emit light while the table stays.
+        m_primitiveCounts[r] = countPrimitiveIds(instance, scene);
+
+        if (gatherParticles) {
+          // Only objects that use unordered approximations. Some generate a set of billboards that each take a slot, and
+          // differ only in their first index (see fillGeometryInfoFromBlasEntry). The first one stands for all of them.
+          ParticleSurfaces& particles = state.particles[r];
+          particles = {};
+          if (instance.usesUnorderedApproximations() && firstIndexOffsets[r] == 0) {
+            const BlasEntry& blas = *instance.getBlas();
+            particles.slots = runs[r];
+            particles.surfaceMaterialIndex = surface.surfaceMaterialIndex;
+            particles.worldPosition = blas.input.getGeometryData().boundingBox.getTransformedCentroid(instance.getTransform());
+            particles.isCandidate = !blas.buildRanges.empty() && !blas.buildGeometries.empty();
+          }
+        }
+
+        uint32_t mapPrevious = SURFACE_INDEX_INVALID;
+        const bool isFirstRunOfInstance = r == 0 || instances[r - 1] != &instance;
+        if (isFirstRunOfInstance) {
+          const uint32_t previousIndex = instance.getPreviousSurfaceIndex();
+          if (previousIndex != SURFACE_INDEX_INVALID) {
+            maxPrevious = std::max(maxPrevious, previousIndex);
           }
           if (instance.getSurfaceIndex() == SURFACE_INDEX_INVALID) {
-            instance.setSurfaceIndex(i);
+            instance.setSurfaceIndex(slot);
             // For PointInstancers, all instances share a single surface entry
             if (isPointInstancer) {
-              assert(i == surface.surfaceIndexOfFirstInstance);
-              mapPrev = instance.getPreviousSurfaceIndex();
-              instance.setPreviousSurfaceIndex(i);
+              assert(slot == surface.surfaceIndexOfFirstInstance);
+              mapPrevious = instance.getPreviousSurfaceIndex();
+              instance.setPreviousSurfaceIndex(slot);
             }
           }
           if (instance.getBillboardCount() == 0 && !isPointInstancer) {
-            mapPrev = instance.getPreviousSurfaceIndex();
-            instance.setPreviousSurfaceIndex(i);
+            mapPrevious = instance.getPreviousSurfaceIndex();
+            instance.setPreviousSurfaceIndex(slot);
           }
         }
-        slotPrevIndex[i] = mapPrev;
+        state.previousIndices[r] = mapPrevious;
       }
-      chunkMaxPrev[chunk] = maxPrev;
+      chunkMaxPrevious[chunk] = maxPrevious;
     };
 
     // Small tables are not worth the hand-off.
-    if (chunkCount <= 2) {
+    if (!RtxOptions::parallelSurfaceUpload() || chunkCount <= 2) {
       for (uint32_t chunk = 0; chunk < chunkCount; ++chunk) {
         processChunk(chunk);
       }
@@ -4005,153 +4241,143 @@ namespace dxvk {
       concurrency::parallel_for<uint32_t>(0, chunkCount, processChunk);
     }
 
-    const auto gpuDataStart = std::chrono::steady_clock::now();
-
-    if (fillPrimitiveCounts) {
-      finishPrimitiveIdPrefixSum();
-      m_prefixSumDeferred = false;
-    }
-    m_particleInfoGathered = gatherParticles;
-
-    uint32_t maxPreviousSurfaceIndex = 0;
-    for (uint32_t m : chunkMaxPrev) {
-      maxPreviousSurfaceIndex = std::max(maxPreviousSurfaceIndex, m);
-    }
-
-    // rtx.accelIncrementalSelfCheckFrames: rebuild the records one by one, the way the sequential
-    // path does, and compare. (The mapping inputs were consumed above; the slot-contiguity they
-    // rely on is checked instead.)
-    const uint32_t selfCheckFrames = RtxOptions::accelIncrementalSelfCheckFrames();
-    if (selfCheckFrames != 0 && m_device->getCurrentFrameId() % selfCheckFrames == 0) {
-      std::vector<unsigned char> record(kSurfaceGPUSize);
-      uint32_t recordMismatches = 0, splitInstances = 0;
-      std::unordered_set<const RtInstance*> seen;
-      for (uint32_t i = 0; i < surfaceCount; ++i) {
-        const RtInstance& instance = *surfaces[i];
-        if (i == 0 || surfaces[i - 1] != &instance) {
-          if (!seen.insert(&instance).second) {
-            ++splitInstances; // an instance whose slots are not contiguous
-          }
-        }
-        if ((slotFlags[i] & kSlotGpuOwned) != 0) {
-          continue;
-        }
-        RtSurface& surface = surfaces[i]->surface;
-        size_t offset = 0;
-        surface.firstIndex += firstIndexOffsets[i];
-        surface.writeGPUData(record.data(), offset, i, 0, textureScrollTimeUs);
-        surface.firstIndex -= firstIndexOffsets[i];
-        sccrShell.patchSurfaceRecord(record.data(), *surfaces[i]);
-        if (std::memcmp(record.data(), gpuData + size_t(i) * kSurfaceGPUSize, kSurfaceGPUSize) != 0) {
-          ++recordMismatches;
-        }
-      }
-      // The prefix sum filled from the parallel pass, against the sequential loop's.
-      if (fillPrimitiveCounts) {
-        uint32_t running = 0;
-        for (uint32_t i = 0; i < surfaceCount; ++i) {
-          if (m_reorderedSurfacesPrimitiveIDPrefixSum[i] != running) {
-            ++recordMismatches;
-            break;
-          }
-          int primitiveCount = 0;
-          for (const auto& buildRange : surfaces[i]->getBlas()->buildRanges) {
-            primitiveCount += buildRange.primitiveCount;
-          }
-          running += uint32_t(primitiveCount);
-        }
-      }
-      if (recordMismatches + splitInstances != 0) {
-        m_surfaceUploadCheckMismatches += recordMismatches + splitInstances;
-        Logger::warn(str::format("[SurfaceUploadCheck] frame ", m_device->getCurrentFrameId(), ": ", recordMismatches,
-          " surface records differ from the sequential path, ", splitInstances, " instances with non-contiguous slots. Total so far ",
-          m_surfaceUploadCheckMismatches, "."));
-      } else {
-        ONCE(Logger::info(str::format("[SurfaceUploadCheck] parallel surface upload matches the sequential path (",
-          surfaceCount, " surfaces). Further matches are not logged.")));
+    m_particleSurfaces.clear();
+    for (const ParticleSurfaces& particles : state.particles) {
+      if (particles.slots.count != 0) {
+        m_particleSurfaces.push_back(particles);
       }
     }
+    return *std::max_element(chunkMaxPrevious.begin(), chunkMaxPrevious.end());
+  }
 
-    // The GPU's SharedSurfaceIndex texture may reference any surface index from the
-    // previous frame.  Ensure the mapping covers at least the previous frame's surface
-    // count so those GPU lookups read SURFACE_INDEX_INVALID rather than stale buffer data.
-    auto& previousFrameSurfaceCount = uploadSurfaceDataFuncState.previousFrameSurfaceCount;
-    if (previousFrameSurfaceCount > 0) {
-      maxPreviousSurfaceIndex = std::max(maxPreviousSurfaceIndex, previousFrameSurfaceCount - 1);
-    }
-    previousFrameSurfaceCount = surfaceCount;
-
-    // Upload: whole table, or the dirty runs (same run merging as the sequential path).
-    m_buildStats.surfaceBytesTotal += surfacesGPUData.size();
-    if (!canDiff) {
-      ctx->writeToBuffer(m_surfaceBuffer, 0, surfacesGPUData.size(), surfacesGPUData.data());
-      m_buildStats.surfaceBytesUploaded += surfacesGPUData.size();
-    } else {
-      constexpr size_t kMergeGap = 8;
-      size_t runStart = SIZE_MAX, runEnd = 0; // [runStart, runEnd) in surfaces
-      auto flushRun = [&]() {
-        if (runStart != SIZE_MAX) {
-          const size_t offset = runStart * kSurfaceGPUSize;
-          const size_t size = (runEnd - runStart) * kSurfaceGPUSize;
-          ctx->writeToBuffer(m_surfaceBuffer, offset, size, surfacesGPUData.data() + offset);
-          m_buildStats.surfaceBytesUploaded += size;
-          runStart = SIZE_MAX;
-        }
-      };
-      for (size_t s = 0; s < surfaceCount; ++s) {
-        if ((slotFlags[s] & kSlotDirty) == 0) {
-          continue; // clean, or written by the point-instancer culling pass
-        }
-        if (runStart != SIZE_MAX && s > runEnd + kMergeGap) {
-          flushRun();
-        }
-        if (runStart == SIZE_MAX) {
-          runStart = s;
-        }
-        runEnd = s + 1;
-      }
-      flushRun();
-    }
-    if (incremental) {
-      m_uploadedSurfaceBuffer = m_surfaceBuffer;
-      // Swap instead of copying (see the sequential path), and poison the GPU-owned slots.
-      m_uploadedSurfaceData.swap(surfacesGPUData);
-      for (size_t s = 0; s < surfaceCount; ++s) {
-        if ((slotFlags[s] & kSlotGpuOwned) != 0) {
-          std::memset(m_uploadedSurfaceData.data() + s * kSurfaceGPUSize, 0xA5, kSurfaceGPUSize);
-        }
-      }
-    } else {
-      m_uploadedSurfaceBuffer = nullptr;
-      m_uploadedSurfaceData.clear();
-    }
-
-    // Previous -> current surface index mapping, written in slot order. An index counts only when the previous
-    // frame's table held this instance there. A stored index goes stale while an instance is out of the table, and
-    // would otherwise take over the entry of the instance the previous frame's TLAS has at that index.
-    surfaceIndexMapping.resize(maxPreviousSurfaceIndex + 1);
-    std::fill(surfaceIndexMapping.begin(), surfaceIndexMapping.end(), SURFACE_INDEX_INVALID);
+  // Previous -> current surface index mapping, sorted by the previous index. An index counts only when the previous
+  // frame's table held this instance there. A stored index goes stale while an instance is out of the table, and
+  // would otherwise take over the entry of the instance the previous frame's TLAS has at that index.
+  void AccelManager::collectSurfaceMappings() {
+    auto& state = uploadSurfaceDataFuncState;
+    state.mappings.clear();
     uint32_t staleMappings = 0;
-    for (uint32_t i = 0; i < surfaceCount; ++i) {
-      const uint32_t prev = slotPrevIndex[i];
-      if (prev == SURFACE_INDEX_INVALID) {
+    uint32_t hint = 0;
+    for (size_t r = 0; r < m_surfaceTable.runCount(); ++r) {
+      const uint32_t previous = state.previousIndices[r];
+      if (previous == SURFACE_INDEX_INVALID) {
         continue;
       }
-      if (previousSurfaceSlotHeldBy(prev, m_reorderedSurfaces[i])) {
-        surfaceIndexMapping[prev] = i;
+      const uint32_t previousRun = m_previousSurfaceTable.layout.findRun(previous, hint);
+      if (previousRun != slot_ranges::kNoRun && m_previousSurfaceTable.instances[previousRun] == m_surfaceTable.instances[r]) {
+        state.mappings.push_back({ previous, m_surfaceTable.runs()[r].first });
       } else {
         ++staleMappings;
       }
     }
     noteStaleSurfaceMappings(staleMappings);
 
-    // [PerfCpu] prep.merge.surfaceUpload.gpuData: the parallel pass (everything before the ordered part).
-    m_mergeSubMs[8] += std::chrono::duration<double, std::milli>(gpuDataStart - passStart).count();
+    // When two surfaces map the same previous index, the later one wins.
+    const auto byPrevious = [](const SurfaceMapping& a, const SurfaceMapping& b) { return a.previous < b.previous; };
+    if (!std::is_sorted(state.mappings.begin(), state.mappings.end(), byPrevious)) {
+      std::stable_sort(state.mappings.begin(), state.mappings.end(), byPrevious);
+    }
+    size_t kept = 0;
+    for (const SurfaceMapping& mapping : state.mappings) {
+      if (kept != 0 && state.mappings[kept - 1].previous == mapping.previous) {
+        state.mappings[kept - 1] = mapping;
+      } else {
+        state.mappings[kept++] = mapping;
+      }
+    }
+    state.mappings.resize(kept);
+  }
+
+  // rtx.accelIncrementalSelfCheckFrames ([SurfaceUploadCheck]): builds the uploaded tables slot by slot and compares
+  // them with the ones built from runs, and those with full copies of what was written to the buffers.
+  void AccelManager::selfCheckSurfaceUpload(uint64_t textureScrollTimeUs, uint32_t mappingSize) {
+    const uint32_t surfaceCount = m_surfaceTable.slotCount();
+    const std::vector<slot_ranges::SlotRun>& runs = m_surfaceTable.runs();
+    const auto expandInstances = [](const SurfaceTable& table) {
+      std::vector<const RtInstance*> slots;
+      slots.reserve(table.slotCount());
+      for (size_t r = 0; r < table.runCount(); ++r) {
+        slots.insert(slots.end(), table.runs()[r].count, table.instances[r]);
+      }
+      return slots;
+    };
+    const std::vector<const RtInstance*> instances = expandInstances(m_surfaceTable);
+    const std::vector<const RtInstance*> previousInstances = expandInstances(m_previousSurfaceTable);
+
+    uint32_t recordMismatches = 0, prefixSumMismatches = 0, mappingMismatches = 0, splitInstances = 0;
+    const SccrShellManager& sccrShell = m_device->getCommon()->metaSccrShell();
+    const SceneManager& scene = m_device->getCommon()->getSceneManager();
+    const std::vector<uint32_t> prefixSum = m_primitiveIdPrefixSums[m_currentPrefixSum].table.uploadedEntries();
+    std::vector<unsigned char> record(kSurfaceGPUSize);
+    std::unordered_set<const RtInstance*> seen;
+    std::vector<uint32_t> mapping(mappingSize, SURFACE_INDEX_INVALID);
+    uint64_t running = 0;
+    size_t run = 0;
+    for (uint32_t i = 0; i < surfaceCount; ++i) {
+      run += i == runs[run].end() ? 1 : 0;
+      const RtInstance& instance = *instances[i];
+      const RtSurface& surface = instance.surface;
+      if ((i == 0 || instances[i - 1] != &instance) && !seen.insert(&instance).second) {
+        ++splitInstances; // an instance whose slots are not contiguous
+      }
+
+      const bool gpuOwned = surface.instancesToObject != nullptr && surface.surfaceIndexOfFirstInstance != SIZE_MAX &&
+        i > surface.surfaceIndexOfFirstInstance;
+      if (gpuOwned != (i != runs[run].first)) {
+        ++recordMismatches;
+      } else if (!gpuOwned) {
+        size_t offset = 0;
+        surface.writeGPUData(record.data(), offset, i, m_surfaceTable.firstIndexOffsets[run], textureScrollTimeUs);
+        sccrShell.patchSurfaceRecord(record.data(), instance);
+        recordMismatches += std::memcmp(record.data(), m_surfaceRecords.uploadedRecord(run), kSurfaceGPUSize) != 0 ? 1 : 0;
+
+        const uint32_t previous = uploadSurfaceDataFuncState.previousIndices[run];
+        if (previous < previousInstances.size() && previousInstances[previous] == &instance) {
+          mapping[previous] = i;
+        }
+      }
+
+      prefixSumMismatches += prefixSum[i] != std::min<uint64_t>(running, PRIMITIVE_INDEX_MAX_VALUE) ? 1 : 0;
+      running += countPrimitiveIds(instance, scene);
+    }
+    prefixSumMismatches += prefixSum.size() != size_t(surfaceCount) + 1 ||
+      prefixSum[surfaceCount] != std::min<uint64_t>(running, PRIMITIVE_INDEX_MAX_VALUE) ? 1 : 0;
+
+    for (const ParticleSurfaces& previous : m_previousParticleSurfaces) {
+      for (uint32_t i = previous.slots.first; i < previous.slots.end() && i < mappingSize; ++i) {
+        float minDistanceSq = FLT_MAX;
+        for (const ParticleSurfaces& candidate : m_particleSurfaces) {
+          const float distanceSq = lengthSqr(candidate.worldPosition - previous.worldPosition);
+          if (candidate.isCandidate && candidate.surfaceMaterialIndex == previous.surfaceMaterialIndex &&
+              distanceSq < minDistanceSq && (minDistanceSq != FLT_MAX || mapping[i] == SURFACE_INDEX_INVALID)) {
+            minDistanceSq = distanceSq;
+            mapping[i] = candidate.slots.first;
+          }
+        }
+      }
+    }
+    mappingMismatches += mapping != m_surfaceMappingTable.uploadedEntries() ? 1 : 0;
+
+    recordMismatches += m_surfaceRecords.countMirrorMismatches();
+    prefixSumMismatches += m_primitiveIdPrefixSums[0].table.countMirrorMismatches() + m_primitiveIdPrefixSums[1].table.countMirrorMismatches();
+    mappingMismatches += m_surfaceMappingTable.countMirrorMismatches();
+    const uint32_t mismatches = recordMismatches + prefixSumMismatches + mappingMismatches + splitInstances;
+    if (mismatches != 0) {
+      m_surfaceUploadCheckMismatches += mismatches;
+      Logger::warn(str::format("[SurfaceUploadCheck] frame ", m_device->getCurrentFrameId(), ": ", recordMismatches,
+        " surface records, ", prefixSumMismatches, " primitive prefix sums and ", mappingMismatches,
+        " surface mappings differ from the tables built slot by slot, ", splitInstances,
+        " instances with non-contiguous slots. Total so far ", m_surfaceUploadCheckMismatches, "."));
+    } else {
+      ONCE(Logger::info(str::format("[SurfaceUploadCheck] the surface upload matches the tables built slot by slot (",
+        surfaceCount, " surfaces in ", runs.size(), " runs). Further matches are not logged.")));
+    }
   }
 
   void AccelManager::uploadSurfaceData(Rc<DxvkContext> ctx) {
     ScopedCpuProfileZone();
-    if (m_reorderedSurfaces.empty()) {
+    const uint32_t surfaceCount = m_surfaceTable.slotCount();
+    if (surfaceCount == 0) {
       return;
     }
     // [PerfCpu] prep.merge.surfaceUpload
@@ -4161,77 +4387,41 @@ namespace dxvk {
       ~AddElapsed() { ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(); }
     } addElapsed { m_mergeSubMs[4], std::chrono::steady_clock::now() };
 
-    // Simplify syntax for accessing the persistent containers
-    auto& surfacesGPUData = uploadSurfaceDataFuncState.surfacesGPUData;
-    auto& surfaceIndexMapping = uploadSurfaceDataFuncState.surfaceIndexMapping;
-
     // Surface buffer
-    const auto surfacesGPUSize = m_reorderedSurfaces.size() * kSurfaceGPUSize;
-
-    // Allocate the instance buffer and copy its contents from host to device memory
     // STORAGE_BUFFER_BIT is required for the GPU PointInstancer culling shader
     // which writes per-instance surface data (transforms) directly into this buffer.
     DxvkBufferCreateInfo info;
-    info.usage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
-      VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-    info.stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+    info.usage = kSurfaceTableBufferUsage;
+    info.stages = kSurfaceTableBufferStages;
     // The point instancer culling pass reads and writes surface records in a compute shader.
     info.access = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-    info.size = align(surfacesGPUSize, kBufferAlignment);
+    info.size = align(size_t(surfaceCount) * kSurfaceGPUSize, kBufferAlignment);
     if (m_surfaceBuffer == nullptr || info.size > m_surfaceBuffer->info().size) {
       m_surfaceBuffer = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXAccelerationStructure, "Surface Buffer");
     }
 
-    m_particleInfoGathered = false;
-    if (RtxOptions::parallelSurfaceUpload()) {
-      // One pass on worker threads (records, comparison, GPU-owned slots, mapping inputs), then the
-      // ordered parts. Leaves the same buffer contents, uploads, instance indices and mapping.
-      uploadSurfaceDataParallel(ctx, surfacesGPUData, surfaceIndexMapping);
+    const uint32_t selfCheckFrames = RtxOptions::accelIncrementalSelfCheckFrames();
+    m_surfaceRecords.setMirror(selfCheckFrames != 0);
+    m_surfaceMappingTable.setMirror(selfCheckFrames != 0);
+    m_primitiveIdPrefixSums[0].table.setMirror(selfCheckFrames != 0);
+    m_primitiveIdPrefixSums[1].table.setMirror(selfCheckFrames != 0);
+    if (m_uploadedSurfaceBuffer != m_surfaceBuffer || !RtxOptions::incrementalSurfaceUpload()) {
+      m_surfaceRecords.forget();
+      m_uploadedSurfaceBuffer = m_surfaceBuffer;
     }
-    if (m_prefixSumDeferred) {
-      // The parallel pass did not run (option off) or could not fill it, so use the sequential loop.
-      if (m_reorderedSurfacesPrimitiveIDPrefixSum.size() != m_reorderedSurfaces.size() + 1) {
-        m_reorderedSurfacesPrimitiveIDPrefixSum.resize(m_reorderedSurfaces.size() + 1);
-        m_reorderedSurfacesPrimitiveIDPrefixSum[0] = 0;
-      }
-      fillPrimitiveCountsSerial();
-      finishPrimitiveIdPrefixSum();
-      m_prefixSumDeferred = false;
-    }
-    if (!RtxOptions::parallelSurfaceUpload()) {
-    uint32_t maxPreviousSurfaceIndex = 0;
 
-    // Write surface data
-    std::size_t dataOffset = 0;
-    surfacesGPUData.resize(surfacesGPUSize);
-    // Writes each record's SCCR shell slot. SceneManager::prepareSceneData already ran the shell manager's frame.
-    const SccrShellManager& sccrShell = m_device->getCommon()->metaSccrShell();
-
+    const auto recordsStart = std::chrono::steady_clock::now();
     const uint64_t textureScrollTimeUs = GlobalTime::get().absoluteTimeUs();
-    for (uint32_t i = 0; i < m_reorderedSurfaces.size(); ++i) {
-      const auto& currentInstance = *m_reorderedSurfaces[i];
-      RtSurface& currentSurface = m_reorderedSurfaces[i]->surface;
+    uint32_t maxPreviousSurfaceIndex = writeSurfaceRecords(textureScrollTimeUs);
+    // [PerfCpu] prep.merge.surfaceUpload.gpuData
+    m_mergeSubMs[8] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - recordsStart).count();
 
-      // For PointInstancer entries beyond the first, do nothing.  The GPU culling shader will 
-      // patch per-instance transforms and set per-instance customInstanceIndex later.
-      if (currentSurface.instancesToObject != nullptr &&  currentSurface.surfaceIndexOfFirstInstance != SIZE_MAX && i > currentSurface.surfaceIndexOfFirstInstance) {
-        dataOffset += kSurfaceGPUSize;
-      } else {
-        // Split instance geometry need to have their first index offset set in their corresponding surface instances
-        currentSurface.firstIndex += m_reorderedSurfacesFirstIndexOffset[i];
-        currentSurface.writeGPUData(surfacesGPUData.data(), dataOffset, i, 0, textureScrollTimeUs);
-        currentSurface.firstIndex -= m_reorderedSurfacesFirstIndexOffset[i];
-        sccrShell.patchSurfaceRecord(surfacesGPUData.data() + dataOffset - kSurfaceGPUSize, currentInstance);
-      }
+    m_buildStats.surfaceBytesTotal += size_t(surfaceCount) * kSurfaceGPUSize;
+    m_buildStats.surfaceBytesUploaded += m_surfaceRecords.upload([&](size_t offset, size_t size, const void* data) {
+      ctx->writeToBuffer(m_surfaceBuffer, offset, size, data);
+    });
 
-      // Find the size of the surface mapping buffer
-      // Skip SURFACE_INDEX_INVALID (new instances with no previous-frame data) to avoid
-      // oversizing the mapping vector 
-      const uint32_t prevIdx = currentInstance.getPreviousSurfaceIndex();
-      if (prevIdx != SURFACE_INDEX_INVALID) {
-        maxPreviousSurfaceIndex = std::max(maxPreviousSurfaceIndex, prevIdx);
-      }
-    }
+    uploadPrimitiveIdPrefixSum(ctx);
 
     // The GPU's SharedSurfaceIndex texture may reference any surface index from the
     // previous frame.  Ensure the mapping covers at least the previous frame's surface
@@ -4240,161 +4430,33 @@ namespace dxvk {
     if (previousFrameSurfaceCount > 0) {
       maxPreviousSurfaceIndex = std::max(maxPreviousSurfaceIndex, previousFrameSurfaceCount - 1);
     }
-    previousFrameSurfaceCount = static_cast<uint32_t>(m_reorderedSurfaces.size());
+    previousFrameSurfaceCount = surfaceCount;
+    const uint32_t mappingSize = maxPreviousSurfaceIndex + 1;
 
-    assert(dataOffset == surfacesGPUSize);
-    assert(surfacesGPUData.size() == surfacesGPUSize);
-
-    // rtx.incrementalSurfaceUpload: write only the runs of surfaces whose bytes differ from what
-    // the buffer already holds. The GPU point-instancer culling pass writes the slots of every
-    // point-instancer element after the first; those slots are never written from here (the
-    // loop above skips them) and are poisoned in the shadow copy below, so a slot that stops
-    // being GPU-owned is always re-uploaded.
-    std::vector<bool>& gpuOwnedSurface = uploadSurfaceDataFuncState.gpuOwnedSurface;
-    gpuOwnedSurface.assign(m_reorderedSurfaces.size(), false);
-    for (uint32_t i = 0; i < m_reorderedSurfaces.size(); ++i) {
-      const RtSurface& s = m_reorderedSurfaces[i]->surface;
-      gpuOwnedSurface[i] = s.instancesToObject != nullptr && s.surfaceIndexOfFirstInstance != SIZE_MAX && i > s.surfaceIndexOfFirstInstance;
+    collectSurfaceMappings();
+    m_surfaceMappingTable.begin();
+    for (const SurfaceMapping& mapping : uploadSurfaceDataFuncState.mappings) {
+      m_surfaceMappingTable.add(mapping.previous, 1, mapping.current);
     }
-    const bool canDiff = RtxOptions::incrementalSurfaceUpload() &&
-      m_uploadedSurfaceBuffer == m_surfaceBuffer &&
-      m_uploadedSurfaceData.size() >= kSurfaceGPUSize;
-    m_buildStats.surfaceBytesTotal += surfacesGPUData.size();
-    if (!canDiff) {
-      ctx->writeToBuffer(m_surfaceBuffer, 0, surfacesGPUData.size(), surfacesGPUData.data());
-      m_buildStats.surfaceBytesUploaded += surfacesGPUData.size();
-    } else {
-      // Compare per surface over the range both hold; anything past the old size is new.
-      const size_t comparable = std::min(m_uploadedSurfaceData.size(), surfacesGPUData.size()) / kSurfaceGPUSize;
-      const size_t total = surfacesGPUData.size() / kSurfaceGPUSize;
-      // Merge dirty runs separated by fewer than this many clean surfaces into one write.
-      constexpr size_t kMergeGap = 8;
-      size_t runStart = SIZE_MAX, runEnd = 0; // [runStart, runEnd) in surfaces
-      auto flushRun = [&]() {
-        if (runStart != SIZE_MAX) {
-          const size_t offset = runStart * kSurfaceGPUSize;
-          const size_t size = (runEnd - runStart) * kSurfaceGPUSize;
-          ctx->writeToBuffer(m_surfaceBuffer, offset, size, surfacesGPUData.data() + offset);
-          m_buildStats.surfaceBytesUploaded += size;
-          runStart = SIZE_MAX;
-        }
-      };
-      for (size_t s = 0; s < total; ++s) {
-        if (gpuOwnedSurface[s]) {
-          continue; // written by the point-instancer culling pass
-        }
-        const bool dirty = s >= comparable ||
-          std::memcmp(surfacesGPUData.data() + s * kSurfaceGPUSize,
-                      m_uploadedSurfaceData.data() + s * kSurfaceGPUSize, kSurfaceGPUSize) != 0;
-        if (!dirty) {
-          continue;
-        }
-        if (runStart != SIZE_MAX && s > runEnd + kMergeGap) {
-          flushRun();
-        }
-        if (runStart == SIZE_MAX) {
-          runStart = s;
-        }
-        runEnd = s + 1;
-      }
-      flushRun();
-    }
-    if (RtxOptions::incrementalSurfaceUpload()) {
-      m_uploadedSurfaceBuffer = m_surfaceBuffer;
-      // Swap instead of copying the whole table (several MB a frame): next frame's
-      // surfacesGPUData is resized and rewritten before use, except the GPU-owned slots, whose
-      // CPU bytes are never compared (skipped above) and are overwritten on the GPU.
-      m_uploadedSurfaceData.swap(surfacesGPUData);
-      // The buffer's GPU-owned slots hold whatever the culling pass wrote, not these bytes.
-      // Poison their shadow so no CPU surface landing there later compares equal.
-      for (size_t s = 0; s < gpuOwnedSurface.size(); ++s) {
-        if (gpuOwnedSurface[s]) {
-          std::memset(m_uploadedSurfaceData.data() + s * kSurfaceGPUSize, 0xA5, kSurfaceGPUSize);
-        }
-      }
-    } else {
-      // The culling pass (or a later full upload) owns the content: no valid shadow.
-      m_uploadedSurfaceBuffer = nullptr;
-      m_uploadedSurfaceData.clear();
-    }
+    addParticleSurfaceMappings(mappingSize);
 
-    // Allocate and initialize the surface mapping buffer
-    surfaceIndexMapping.resize(maxPreviousSurfaceIndex + 1);
-    std::fill(surfaceIndexMapping.begin(), surfaceIndexMapping.end(), SURFACE_INDEX_INVALID);
-
-    // A previous index counts only when the previous frame's table held this instance there (see the parallel path).
-    uint32_t staleMappings = 0;
-    const auto mapPreviousSurface = [&](const RtInstance& instance, uint32_t surfaceIndex) {
-      const uint32_t prev = instance.getPreviousSurfaceIndex();
-      if (prev == SURFACE_INDEX_INVALID) {
-        return;
-      }
-      if (previousSurfaceSlotHeldBy(prev, &instance)) {
-        surfaceIndexMapping[prev] = surfaceIndex;
-      } else {
-        ++staleMappings;
-      }
-    };
-
-    // Assign surface indices to instances that don't have one yet (i.e. those that
-    // entered m_reorderedSurfaces via addBlas or bucket insertion rather than the
-    // early setSurfaceIndex path for zero-mask OMM/billboard instances).
-    // Also populate the previous-->current frame surface index mapping.
-    for (uint32_t surfaceIndex = 0; surfaceIndex < m_reorderedSurfaces.size(); surfaceIndex++) {
-      RtInstance& surface = *m_reorderedSurfaces[surfaceIndex];
-
-      if (surface.getSurfaceIndex() == SURFACE_INDEX_INVALID) {
-        surface.setSurfaceIndex(surfaceIndex);
-
-        // For PointInstancers, all instances share a single surface entry
-        if (surface.surface.instancesToObject) {
-          assert(surfaceIndex == surface.surface.surfaceIndexOfFirstInstance);
-          mapPreviousSurface(surface, surfaceIndex);
-          surface.setPreviousSurfaceIndex(surfaceIndex);
-        }
-      }
-
-      if (surface.getBillboardCount() == 0 && !surface.surface.instancesToObject) {
-        mapPreviousSurface(surface, surfaceIndex);
-        surface.setPreviousSurfaceIndex(surfaceIndex);
-      }
-    }
-    noteStaleSurfaceMappings(staleMappings);
-    } // !rtx.parallelSurfaceUpload
-
-    if (RtxOptions::trackParticleObjects()) {
-      buildParticleSurfaceMapping(surfaceIndexMapping, m_particleInfoGathered);
-    }
-
-    // Create and upload the primitive id prefix sum buffer
     info.access = VK_ACCESS_TRANSFER_WRITE_BIT;
-    auto updatePrefixSumBuffer = [&info, this, ctx](std::vector<uint32_t>& prefixSumList, Rc<DxvkBuffer>& prefixSumBuffer) {
-      info.size = std::max(prefixSumList.size(), 1llu) * sizeof(prefixSumList[0]);
+    info.size = align(size_t(mappingSize) * sizeof(uint32_t), kBufferAlignment);
+    if (m_surfaceMappingBuffer == nullptr || info.size > m_surfaceMappingBuffer->info().size) {
+      m_surfaceMappingBuffer = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXAccelerationStructure, "Surface Mapping Buffer");
+      m_surfaceMappingTable.forget();
+    }
+    m_surfaceMappingTable.upload(mappingSize, [&](size_t offset, size_t size, const void* data) {
+      ctx->writeToBuffer(m_surfaceMappingBuffer, offset, size, data);
+    });
 
-      if (prefixSumBuffer == nullptr || info.size > prefixSumBuffer->info().size) {
-        prefixSumBuffer = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXAccelerationStructure, "Prefixsum Buffer");
-      }
-
-      if (prefixSumList.size() > 0) {
-        ctx->writeToBuffer(prefixSumBuffer, 0, prefixSumList.size() * sizeof(prefixSumList[0]), prefixSumList.data());
-      }
-    };
-
-    updatePrefixSumBuffer(m_reorderedSurfacesPrimitiveIDPrefixSum, m_primitiveIDPrefixSumBuffer);
-    updatePrefixSumBuffer(m_reorderedSurfacesPrimitiveIDPrefixSumLastFrame, m_primitiveIDPrefixSumBufferLastFrame);
-
-    // Create and upload the surface mapping buffer
-    if (!surfaceIndexMapping.empty()) {
-      info.size = align(surfaceIndexMapping.size() * sizeof(int), kBufferAlignment);
-      if (m_surfaceMappingBuffer == nullptr || info.size > m_surfaceMappingBuffer->info().size) {
-        m_surfaceMappingBuffer = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXAccelerationStructure, "Surface Mapping Buffer");
-      }
-
-      ctx->writeToBuffer(m_surfaceMappingBuffer, 0, surfaceIndexMapping.size() * sizeof(surfaceIndexMapping[0]), surfaceIndexMapping.data());
+    if (selfCheckFrames != 0 && m_device->getCurrentFrameId() % selfCheckFrames == 0) {
+      selfCheckSurfaceUpload(textureScrollTimeUs, mappingSize);
     }
 
-    // This frame's table, which next frame's mapping is checked against.
-    m_previousFrameSurfaces.assign(m_reorderedSurfaces.begin(), m_reorderedSurfaces.end());
+    // This frame's tables, which next frame's mapping is made from.
+    m_previousSurfaceTable = m_surfaceTable;
+    m_previousParticleSurfaces.swap(m_particleSurfaces);
   }
 
   // [SurfaceMappingCheck] (rtx.accelIncrementalSelfCheckFrames): stored previous surface indices that the previous
@@ -4567,7 +4629,8 @@ namespace dxvk {
     m_gpuCrashRecorder.recordScene(
       m_device->getCurrentFrameId(),
       m_lastProcessedGeneration,
-      m_reorderedSurfaces,
+      m_surfaceTable.instances,
+      m_surfaceTable.runs(),
       m_blasPool,
       m_activeDynamicBlases);
 
@@ -4941,30 +5004,17 @@ namespace dxvk {
     // fully populated on the CPU; the GPU culling shader copies the template
     // surface data and patches per-instance transforms for the rest.
     const auto& transforms = rtInstance->surface.instancesToObject;
-    uint32_t instanceCount = static_cast<uint32_t>(transforms->size());
-
-    // Reserve N surface entries — same RtInstance* for each, but each gets
-    // a unique surfaceIndex.  The first entry is the "template" that
-    // uploadSurfaceData writes fully; entries 1..N-1 are copies.
-    const uint32_t surfaceIndex = static_cast<uint32_t>(m_reorderedSurfaces.size());
-
-    // Clamp instance count so the last reserved surface index stays within the 21-bit limit.
-    // Exceeding SURFACE_INDEX_MAX_VALUE would cause the GPU culling shader to write
-    // truncated customInstanceIndex values, leading to surface/material aliasing or OOB access.
-    // An empty instancer needs no slot. The instanceCount check keeps 0 - 1 from wrapping.
-    if (instanceCount != 0 && surfaceIndex + instanceCount - 1 > SURFACE_INDEX_MAX_VALUE) {
-      const uint32_t maxAllowed = (surfaceIndex <= SURFACE_INDEX_MAX_VALUE) ? (SURFACE_INDEX_MAX_VALUE - surfaceIndex + 1) : 0;
-      ONCE(Logger::err(str::format("DxvkRaytrace: PointInstancer needs ", instanceCount, " surface slots starting at ", surfaceIndex, " but only ", maxAllowed,
-                                   " fit within SURFACE_INDEX_MAX_VALUE (", SURFACE_INDEX_MAX_VALUE, "). Clamping to ", maxAllowed, " instances.")));
-      instanceCount = maxAllowed;
-      if (instanceCount == 0) {
-        return;
-      }
+    const uint32_t surfaceIndex = m_surfaceTable.slotCount();
+    const uint32_t instanceCount = std::min(getPointInstancerSlots(rtInstance), kMaxSurfaceCount - surfaceIndex);
+    rtInstance->surface.surfaceIndexOfFirstInstance = SIZE_MAX;
+    if (instanceCount == 0) {
+      return;
     }
 
+    // Reserve N surface slots in one run.  The first one is the "template" that
+    // uploadSurfaceData writes fully; slots 1..N-1 are copies.
     rtInstance->surface.surfaceIndexOfFirstInstance = surfaceIndex;
-    m_reorderedSurfaces.insert(m_reorderedSurfaces.end(), instanceCount, rtInstance);
-    m_reorderedSurfacesFirstIndexOffset.insert(m_reorderedSurfacesFirstIndexOffset.end(), instanceCount, 0);
+    m_surfaceTable.append(rtInstance, instanceCount);
 
     // Determine TLAS type
     const bool isUnordered = rtInstance->usesUnorderedApproximations() &&
@@ -4989,6 +5039,7 @@ namespace dxvk {
     batch.prevObjectToWorld = rtInstance->surface.prevObjectToWorld;
     batch.instanceCount = instanceCount;
     batch.baseSurfaceIndex = surfaceIndex;
+    batch.surfaceRun = uint32_t(m_surfaceTable.runCount() - 1);
     batch.customIndexFlags = upperBits;
     batch.instanceMask = rtInstance->getVkInstance().mask;
     batch.sbtOffsetAndFlags = (rtInstance->getVkInstance().instanceShaderBindingTableRecordOffset & 0x00FFFFFFu) | (static_cast<uint32_t>(flags) << 24);
@@ -5041,7 +5092,8 @@ namespace dxvk {
       ++i;
     }
 
-    const bool enabled = RtxOptions::compactStableBlas() || vram_budget::forceBlasCompaction();
+    // With both off, only the BLASes of shared models carry the build flag a compaction needs.
+    const bool enabled = RtxOptions::compactStableBlas() || vram_budget::forceBlasCompaction() || m_hasSharedModels;
     if (!enabled && m_compactionQueries.empty()) {
       return;
     }
@@ -5384,7 +5436,7 @@ namespace dxvk {
 
     out.frameBufferBytes = bufferSize(m_vkInstanceBuffer) + bufferSize(m_surfaceBuffer) +
       bufferSize(m_surfaceMappingBuffer) + bufferSize(m_transformBuffer) +
-      bufferSize(m_primitiveIDPrefixSumBuffer) + bufferSize(m_primitiveIDPrefixSumBufferLastFrame) +
+      bufferSize(m_primitiveIdPrefixSums[0].buffer) + bufferSize(m_primitiveIdPrefixSums[1].buffer) +
       bufferSize(m_billboardsBuffer) + bufferSize(m_aabbBuffer);
   }
 

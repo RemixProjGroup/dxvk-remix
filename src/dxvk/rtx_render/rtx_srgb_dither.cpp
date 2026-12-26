@@ -41,6 +41,7 @@ namespace dxvk {
       BEGIN_PARAMETER()
         TEXTURE2DARRAY(SRGB_DITHER_BLUE_NOISE_TEXTURE_INPUT)
         RW_TEXTURE2D(SRGB_DITHER_COLOR_INPUT_OUTPUT)
+        CONSTANT_BUFFER(SRGB_DITHER_INVERSE_RAMP_INPUT)
       END_PARAMETER()
     };
     PREWARM_SHADER_PIPELINE(SRGBDitherShader);
@@ -51,6 +52,14 @@ namespace dxvk {
 
   void DxvkSRGBDither::showImguiSettings() {
     RemixGui::Combo("Dither Mode", &ditherModeObject(), "Disabled\0Spatial\0Spatial + Temporal\0");
+    RemixGui::Checkbox("Keep the Game's Gamma Ramp Off the Ray Traced Picture", &undoGameGammaRampObject());
+  }
+
+  void DxvkSRGBDither::setGameGammaRamp(uint32_t cpCount, const DxvkGammaCp* cpData) {
+    std::vector<InverseGammaRampEntry> inverse = invertGammaRamp(cpCount, cpData);
+    std::lock_guard<dxvk::mutex> lock(m_rampMutex);
+    m_inverseRamp = std::move(inverse);
+    ++m_rampVersion;
   }
 
   void DxvkSRGBDither::dispatch(
@@ -77,6 +86,26 @@ namespace dxvk {
     pushArgs.hdrOutput = DxvkToneMapping::hdrOutputActive() ? 1u : 0u;
     pushArgs.hdrSceneScale = DxvkToneMapping::hdrOutputActive() ? DxvkToneMapping::hdrSceneToBackBufferScale() : 1.0f;
 
+    if (m_inverseRampBuffer == nullptr) {
+      DxvkBufferCreateInfo info = {};
+      info.size = sizeof(SRGBDitherInverseRamp);
+      info.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+      info.stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+      info.access = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_UNIFORM_READ_BIT;
+      m_inverseRampBuffer = ctx->getDevice()->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXBuffer, "Inverse Gamma Ramp Constant Buffer");
+    }
+    // Without the sRGB conversion the image is not the one the ramp is applied to, and the HDR present ignores the ramp.
+    if (undoGameGammaRamp() && performSRGBConversion && !DxvkToneMapping::hdrOutputActive()) {
+      static_assert(sizeof(SRGBDitherInverseRamp) == sizeof(InverseGammaRampEntry) * kInverseGammaRampSize);
+      std::lock_guard<dxvk::mutex> lock(m_rampMutex);
+      pushArgs.undoGammaRamp = m_inverseRamp.empty() ? 0u : 1u;
+      if (!m_inverseRamp.empty() && m_uploadedRampVersion != m_rampVersion) {
+        ctx->writeToBuffer(m_inverseRampBuffer, 0, sizeof(SRGBDitherInverseRamp), m_inverseRamp.data());
+        m_uploadedRampVersion = m_rampVersion;
+      }
+    }
+
+    ctx->bindResourceBuffer(SRGB_DITHER_INVERSE_RAMP_INPUT, DxvkBufferSlice(m_inverseRampBuffer));
     ctx->bindResourceView(SRGB_DITHER_BLUE_NOISE_TEXTURE_INPUT, ctx->getResourceManager().getBlueNoiseTexture(ctx), nullptr);
     ctx->bindResourceView(SRGB_DITHER_COLOR_INPUT_OUTPUT, inoutColorBuffer.view, nullptr);
 
