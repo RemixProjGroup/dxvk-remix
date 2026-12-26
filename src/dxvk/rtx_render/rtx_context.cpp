@@ -1799,6 +1799,7 @@ namespace dxvk {
     constants.emissiveBlendOverrideEmissiveIntensity = glm::packHalf1x16(RtxOptions::emissiveBlendOverrideEmissiveIntensity());
     constants.emissiveIntensity = glm::packHalf1x16(RtxOptions::emissiveIntensity());
     constants.particleSoftnessFactor = glm::packHalf1x16(RtxOptions::particleSoftnessFactor());
+    constants.particleSoftnessMaxDistance = std::max(RtxOptions::particleSoftnessMaxMeters(), 0.0f) * RtxOptions::getMeterToWorldUnitScale();
 
     constants.psrrMaxBounces = RtxOptions::psrrMaxBounces();
     constants.pstrMaxBounces = RtxOptions::pstrMaxBounces();

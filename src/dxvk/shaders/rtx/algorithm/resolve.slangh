@@ -995,6 +995,18 @@ float oitMeanTransmittance(float transmittance)
   return opticalDepth > 0.001f ? (1.0f - transmittance) / opticalDepth : 1.0f;
 }
 
+// The part of a particle that shows this close to the surface behind it: all of it from the fade's range on, nothing at the
+// surface. The range is a share of the view distance (rtx.particleSoftnessFactor), at most rtx.particleSoftnessMaxMeters.
+float particleSoftBlendFactor(float hitDistance, float surfaceDistance)
+{
+  float range = surfaceDistance * uint16BitsToF32(cb.particleSoftnessFactor);
+  if (cb.particleSoftnessMaxDistance > 0.0f)
+  {
+    range = min(range, cb.particleSoftnessMaxDistance);
+  }
+  return saturate((surfaceDistance - hitDistance) / range);
+}
+
 // rtx.unorderedResolve.skipTransparentHits: true when an unordered hit on an opaque-type material adds nothing to the
 // unordered blend, so the caller can skip it before the full material evaluation (all texture reads, the froxel
 // lighting and the volumetric attenuation). The hit's weight in the blend is its opacity times the soft-particle fade
@@ -1029,7 +1041,7 @@ bool unorderedHitIsTransparent(
   }
 
   // Same fade as the resolve loops apply after the material evaluation.
-  const float softBlendFactor = saturate((tMax - hitDistance) / (tMax * uint16BitsToF32(cb.particleSoftnessFactor)));
+  const float softBlendFactor = particleSoftBlendFactor(hitDistance, tMax);
   const float blendFactor = surface.isParticle ? softBlendFactor : 1.0f;
 
   if (blendFactor > 0.0f &&
@@ -1303,7 +1315,7 @@ void resolveVertexUnorderedParticles<
       continue;
     }
 
-    const float softBlendFactor = saturate((ray.tMax - rayHitInfo.hitDistance) / (ray.tMax * uint16BitsToF32(cb.particleSoftnessFactor)));
+    const float softBlendFactor = particleSoftBlendFactor(rayHitInfo.hitDistance, ray.tMax);
     const float blendFactor = surface.isParticle ? softBlendFactor : 1.0f;
 
     currentRadianceAttenuation = mix(1.0f, currentRadianceAttenuation, blendFactor);
@@ -1785,7 +1797,7 @@ void resolveVertexUnordered<
       // Note: This is done to avoid raster particles handled by this seprated logic from clipping in ugly ways against geometry by
       // fading out portions of particles closer to walls. Only done for Surfaces labeled as particles.
 
-      const float softBlendFactor = saturate((ray.tMax - rayHitInfo.hitDistance) / (ray.tMax * uint16BitsToF32(cb.particleSoftnessFactor)));
+      const float softBlendFactor = particleSoftBlendFactor(rayHitInfo.hitDistance, ray.tMax);
       const float blendFactor = surface.isParticle ? softBlendFactor : 1.0f;
 
       currentRadianceAttenuation = mix(1.0f, currentRadianceAttenuation, blendFactor);

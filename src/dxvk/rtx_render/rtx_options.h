@@ -1267,6 +1267,11 @@ namespace dxvk {
                "the override otherwise replaces with one global value. Materials without emission are unchanged.");
     RTX_OPTION_ARGS("rtx", float, particleSoftnessFactor, 0.05f, "Multiplier for the view distance that is used to calculate the particle blending range.",
                args.minValue = 0.0f, args.maxValue = 1.0f);
+    RTX_OPTION_ARGS("rtx", float, particleSoftnessMaxMeters, 0.0f,
+               "The longest distance, in meters, over which a particle fades out in front of the surface behind it. Without a "
+               "limit the fade grows with the view distance (rtx.particleSoftnessFactor), so a fire in front of its logs or a "
+               "wall nearly disappears from afar. 0 = no limit.",
+               args.minValue = 0.0f);
     RTX_OPTION("rtx", float, forceCutoutAlpha, 0.5f,
                "When an object is added to the cutout textures list it will have a cutout alpha mode forced on it, using this value for the alpha test.\n"
                "This is meant to improve the look of some legacy mode materials using low-resolution textures and alpha blending instead of alpha cutout as this can cause blurry halos around edges due to the difficulty of handling this sort of blending in Remix.\n"

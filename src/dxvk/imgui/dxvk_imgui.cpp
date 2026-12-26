@@ -5365,6 +5365,9 @@ namespace dxvk {
 
       RemixGui::Separator();
       RemixGui::SliderFloat("Particle Softness", &RtxOptions::particleSoftnessFactorObject(), 0.f, 0.5f);
+      RemixGui::DragFloat("Particle Softness: Longest Fade (m)", &RtxOptions::particleSoftnessMaxMetersObject(), 0.01f, 0.0f, 10.0f, "%.2f", sliderFlags);
+      RemixGui::SetTooltipToLastWidgetOnHover("Particles fade out in front of the surface behind them, over a share of the view distance. This limits how far that "
+                                              "reaches, so distant fires keep their brightness. 0 = no limit.");
       RemixGui::Checkbox("Skip See-Through Particle Spots", &RtxOptions::skipTransparentHitsObject());
       RemixGui::SetTooltipToLastWidgetOnHover("Skips the lighting work where a ray crosses a fully see-through part of a particle (smoke sprite corners and edges). "
                                               "Faster in thick smoke, with no change to the image at a threshold of 0.");
