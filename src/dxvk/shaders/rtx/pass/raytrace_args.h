@@ -91,7 +91,8 @@ struct NeeCacheArgs {
   float triangleExplorationProbability;
   float triangleExplorationAcceptRangeRatio;
 
-  uint padding;
+  // The number of surfaces in the previous frame's primitive ID prefix sum.
+  uint previousSurfaceCount;
   uint enableReshuffleResilience;
   uint reshuffleMaxAge;
   uint enableSpatialReuse;

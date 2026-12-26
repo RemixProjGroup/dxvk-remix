@@ -263,6 +263,13 @@ Some games paint grass, asphalt and roofs with a base colour of only about 0.02,
 
 ## 2026-12-24
 
+### Surface tables grow with headroom, and the NEE cache searches the previous frame's table with its own size
+The surface, surface material, surface mapping, billboard and primitive ID prefix sum buffers were created again whenever the scene outgrew them, at exactly the size it needed. While a world streams in, that repeats every few frames, and each new surface or material buffer is also filled in full instead of with its changes. They now grow by an extra quarter, as the transform and instance buffers already do.
+The NEE cache translates the triangles it remembers with the previous frame's prefix sum, but searched it with this frame's surface count. When the scene grew or shrank, triangles near the end of the table were looked up on a wrong surface for that frame. The search now uses the count the table was made with.
+- Options: none.
+- Measured: calculated for a scene that grows by 50 surfaces per frame to 60,000: the surface buffer is created 17 times instead of 235, the surface material buffer 11 times instead of 59, and the two prefix sums 8 times instead of 1,200. Cold compile time on an RTX 5080: `update_nee_cache` 0.77 to 0.78 s, `update_nee_cache_layers` 0.76 to 0.77 s, the other shaders are the same.
+- Commits: the commit that adds this entry.
+
 ### Shader compile times can be measured on a busy PC
 `scripts/measure_shader_compile.py` counted only the wall time, so other programs made a compile look several times slower and two runs of one shader differ by tens of seconds. A run now counts the wall time or the processor time of the compile, whichever is shorter, and a changed shader is compiled side by side with its base in every run, so both see the same load. A base shader that does not compile is named in the report, and its pipeline is left out of the comparison and the total.
 - Options: none.

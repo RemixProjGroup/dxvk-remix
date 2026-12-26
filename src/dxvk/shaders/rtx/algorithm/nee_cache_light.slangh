@@ -67,9 +67,10 @@ struct NEECacheUtils
     return primitiveIndex + prefixSum;
   }
 
-  static bool convertPrefixSumIDToID(int prefixSumID, StructuredBuffer<uint> PrimitiveIDPrefixSumBuffer, out int surfaceID, out int primitiveID)
+  // surfaceCount is the number of surfaces the prefix sum was made with. The buffer holds undefined values past them.
+  static bool convertPrefixSumIDToID(int prefixSumID, StructuredBuffer<uint> PrimitiveIDPrefixSumBuffer, uint surfaceCount, out int surfaceID, out int primitiveID)
   {
-    if (cb.surfaceCount == 0 || prefixSumID == -1)
+    if (surfaceCount == 0 || prefixSumID == -1)
     {
       surfaceID = NEE_CACHE_INVALID_ID;
       primitiveID = NEE_CACHE_INVALID_ID;
@@ -77,7 +78,7 @@ struct NEECacheUtils
     }
 
     int minSurfaceID = 0;
-    int maxSurfaceID = cb.surfaceCount - 1;
+    int maxSurfaceID = surfaceCount - 1;
     while (minSurfaceID < maxSurfaceID)
     {
       int midSurfaceID = (minSurfaceID + maxSurfaceID) / 2 + 1;

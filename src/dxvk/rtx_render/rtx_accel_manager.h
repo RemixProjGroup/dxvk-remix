@@ -224,6 +224,12 @@ public:
     return m_primitiveIdPrefixSums[m_currentPrefixSum ^ 1].buffer;
   }
 
+  // Returns the number of surfaces in the previous frame's prefix sum.
+  // Returns 0 when this frame has no surfaces, since the two prefix sums do not swap then.
+  uint32_t getLastFramePrimitiveIDPrefixSumSurfaceCount() const {
+    return m_surfaceTable.slotCount() != 0 ? m_primitiveIdPrefixSums[m_currentPrefixSum ^ 1].surfaceCount : 0;
+  }
+
   const Rc<DxvkBuffer> getBillboardsBuffer() const { return m_billboardsBuffer; }
 
   // Clear all instances currently tracked by manager, and release the instance, surface and TLAS buffers.
@@ -807,6 +813,7 @@ private:
   struct PrimitiveIdPrefixSum {
     Rc<DxvkBuffer> buffer;
     slot_ranges::SlotValueTable table { 0 };
+    uint32_t surfaceCount = 0;
   };
   PrimitiveIdPrefixSum m_primitiveIdPrefixSums[2];
   uint32_t m_currentPrefixSum = 0;

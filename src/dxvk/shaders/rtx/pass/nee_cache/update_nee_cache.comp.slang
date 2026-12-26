@@ -70,7 +70,7 @@ int convertToThisFramePrefixSumID(int lastID, out int surfaceID, out int primiti
     return NEE_CACHE_INVALID_ID;
   }
   int surfaceIDLast, primitiveIDLast;
-  if (!NEECacheUtils.convertPrefixSumIDToID(lastID, LastPrimitiveIDPrefixSum, surfaceIDLast, primitiveIDLast))
+  if (!NEECacheUtils.convertPrefixSumIDToID(lastID, LastPrimitiveIDPrefixSum, cb.neeCacheArgs.previousSurfaceCount, surfaceIDLast, primitiveIDLast))
   {
     return NEE_CACHE_INVALID_ID;
   }
@@ -363,7 +363,7 @@ void updateTriangleTask(NEECell cell, uint2 localIndex)
       uint newValue = data.x;
 
       int newSurfaceID, newPrimitiveID;
-      NEECacheUtils.convertPrefixSumIDToID(newPrefixSumID, PrimitiveIDPrefixSum, newSurfaceID, newPrimitiveID);
+      NEECacheUtils.convertPrefixSumIDToID(newPrefixSumID, PrimitiveIDPrefixSum, cb.surfaceCount, newSurfaceID, newPrimitiveID);
       int primitiveCount = NEECacheUtils.getSurfacePrimitiveCount(newSurfaceID, PrimitiveIDPrefixSum);
       int gab = min(cb.neeCacheArgs.triangleExplorationMaxRange, cb.neeCacheArgs.triangleExplorationRangeRatio * primitiveCount) * 
         cb.neeCacheArgs.triangleExplorationAcceptRangeRatio + 1;
@@ -429,7 +429,7 @@ void updateTriangleTask(NEECell cell, uint2 localIndex)
     int candidateID = localIndex.x;
     uint2 task = s_candidateList[candidateID][localIndex.y];
     int surfaceID, primitiveID;
-    NEECacheUtils.convertPrefixSumIDToID(task.x & PRIMITIVE_INDEX_MAX_VALUE, PrimitiveIDPrefixSum, surfaceID, primitiveID);
+    NEECacheUtils.convertPrefixSumIDToID(task.x & PRIMITIVE_INDEX_MAX_VALUE, PrimitiveIDPrefixSum, cb.surfaceCount, surfaceID, primitiveID);
     NEECandidate candidate = NEECandidate.create(surfaceID, primitiveID, max(1, task.x >> PRIMITIVE_INDEX_BIT_COUNT));
 
     candidate.setSampleProbability(s_candidateLight[candidateID][localIndex.y]);
