@@ -223,8 +223,17 @@ You can choose another value because it looks better. Then every option in metre
 
 1. Set the strength of the sun or sky.
 2. Do step 6. Then set the strength of the game's lamps against the sky with `rtx.hostCalibration.lightsEv`. One step is a factor of two.
-3. Compare a dark room and a night street with your original pictures. Too bright: raise `rtx.autoExposure.halo.meanFloorEv` or lower `rtx.autoExposure.halo.maxEv`. Both stop the exposure from rising further.
+3. Compare a dark room and a night street with your original pictures. Too bright: raise `rtx.autoExposure.halo.meanFloorEv` or lower `rtx.autoExposure.halo.maxEv`. Both stop the exposure from rising further. Too dark, or nearly black: raise `rtx.autoExposure.halo.maxEv`, so that the exposure can rise further.
 4. Move the whole picture with `rtx.tonemap.exposureBias` last.
+
+**The new sky needs a wider range.** It works in real units, where a night is many thousand times darker than noon. The default `rtx.autoExposure.halo.maxEv` of 4 suits a game in its own light units. With `rtx.skyMode = 1` use about 16, or nights stay nearly black.
+
+| Option | What it does |
+|---|---|
+| `rtx.autoExposure.halo.maxEv = 16` | Lets the exposure rise far enough for a night |
+| `rtx.autoExposure.halo.compensationNightStops = -2` | Then keeps dark scenes dark on purpose, here by two steps. Without it a night is nearly as bright on the screen as a day. |
+| `rtx.autoExposure.halo.compensationNightEv`, `rtx.autoExposure.halo.compensationDayEv` | Where that starts and ends. We use 10 and 14: rooms and nights get all of it, a sunny day nothing. |
+| `rtx.atmosphere.nightGainStops` | Brightens the moon, the stars and the night sky together. The default 0 is a real night. We use 5. In the menu it is **Night Brightness** (Alt+X → Graphics). |
 
 **Check it:** wait ten seconds in each place, then compare the average brightness of the same part of both pictures. Do it for noon, night, a bright room and a dark room before you change anything again. A value that fits one place only is wrong.
 
@@ -256,11 +265,13 @@ Find out how your game lights its world:
 |---|---|
 | `emissiveSamplers` | Names the glow maps of the game's shaders |
 | `emissiveColorConstants` | Names the constants the game multiplies them by |
-| `emissiveIntensity` | How strong a glow of 1 is. Start at 1 and raise it. |
+| `emissiveIntensity` | How strong a glow of 1 is. Start at 1 and raise it until a sign looks as in the original. |
 | `rtx.materialProbe.measureEmission`, `rtx.materialProbe.measureSmallEmission`, `rtx.materialProbe.emissionPattern` | Measures how much each shader adds, also for small lamps, and keeps the pattern of the glow map |
 | `unlitColorIntensity` above 0, with `unlitTextures` and `unlitBrightLayers` | Lets surfaces glow that the game shows without any light on them: window backdrops, bulbs, neon tubes, screens |
 | `materialGlowIntensity` above 0 | Takes the glow from D3D9's material state, for a game or proxy that sets it |
 | `renderedPictures` | Shows screens the game draws its own picture for. Without it they are empty. |
+
+`rtx.hostCalibration.lightsEv` also scales the glow, so set it before the three intensities. With `lightsEv` at -3 we use 64 for all three.
 
 You see that it works in the debug view **Emissive Radiance**: what should glow is bright, everything else is black. If signs burn out to white, set `rtx.hostCalibration.seenEmissiveDisplayLevel` (we use 0.0625): the sign keeps its colour on the screen and still lights the room as before.
 
@@ -541,9 +552,10 @@ Each mesh is in the capture once, under the hash its replacement is found by, wi
 | A shell or shapes around you in the sky | The sky dome is in the scene | `autoCategories`, `farPlaneSky`, `rtx.skyBoxTextures` |
 | Sun on the floor of a closed room | Walls behind you are not drawn | Step 13 |
 | Night and cellars as bright as day | The exposure rises without limit | `rtx.autoExposure.halo.meanFloorEv`, `rtx.autoExposure.halo.maxEv` |
+| Nights are nearly black | The exposure cannot rise far enough | With the new sky: `rtx.autoExposure.halo.maxEv = 16`, then `rtx.atmosphere.nightGainStops`. With the game's own sky: raise `rtx.autoExposure.halo.maxEv` in steps of 2. |
 | A lamp keeps shining after it was switched off | Remix keeps old lights | `rtx.suppressLightKeeping` |
 | Signs are pure white | Their glow is above what the screen can show | `rtx.hostCalibration.seenEmissiveDisplayLevel` |
-| Screens and bulbs are dark | Remix does not know that they glow | Step 7 |
+| Signs, screens and bulbs are dark | Remix does not know that they glow | Step 7 |
 | Smoke black in the shade, rain dark in front of the sky | Effects are lit and blended like solid paint | `rtx.particles.skyLitGameParticles`, `rtx.wboitAdditiveBlending` |
 | White cones or sheets that the game does not show | An effect that is switched off, or a pass that only adds light | `skipDrawsThatAddNothing`, `skipRepeatPasses` |
 | Water is a purple or white sheet | The game's refraction is off, or the rule is off | The game's water setting, `sceneCopyWater` |
@@ -559,7 +571,7 @@ Each mesh is in the capture once, under the hash its replacement is found by, wi
 
 ## An example rtx.conf
 
-These settings come from a game we set up this way, reduced to what helps other games too. They use way C (the camera comes from `SetTransform`). The last block depends on the game.
+These settings come from a game we set up this way, reduced to what helps other games too. They use way C (the camera comes from `SetTransform`) and the new sky. The last block depends on the game.
 
 ```
 # --- Capture and camera ---
@@ -592,7 +604,14 @@ rtx.worldSpaceCapture.skipRepeatPasses = True
 rtx.worldSpaceCapture.skipDistanceFog = True
 rtx.worldSpaceCapture.skipDrawsThatAddNothing = True
 
-# --- Glow and effects keep their brightness on the screen ---
+# --- Glow and effects ---
+# Signs, screens and bulbs glow as strongly as the game shows them.
+rtx.materialProbe.measureEmission = True
+rtx.materialProbe.measureSmallEmission = True
+rtx.materialProbe.emissionPattern = True
+rtx.worldSpaceCapture.unlitTextures = True
+rtx.worldSpaceCapture.unlitBrightLayers = True
+# Effects keep their brightness on the screen by day and by night.
 rtx.hostCalibration.exposureRelativeEmissiveBlends = True
 rtx.hostCalibration.emissiveBlendsFollowExposure = True
 rtx.hostCalibration.seenEmissiveDisplayLevel = 0.0625
@@ -623,6 +642,15 @@ rtx.deferVertexUploads = True
 rtx.present.holdGameSubmits = True
 rtx.opacityMicromap.changingGeometryFrames = 8
 
+# --- The new sky, with the exposure it needs. Leave this block out to keep the game's own sky. ---
+rtx.skyMode = 1
+rtx.atmosphere.nightGainStops = 5
+rtx.autoExposure.halo.maxEv = 16
+rtx.autoExposure.halo.meanFloorEv = -20
+rtx.autoExposure.halo.compensationDayEv = 14
+rtx.autoExposure.halo.compensationNightEv = 10
+rtx.autoExposure.halo.compensationNightStops = -2
+
 # --- Your game's own values (the names and numbers here are examples) ---
 rtx.zUp = True
 rtx.sceneScale = 0.7
@@ -631,6 +659,10 @@ rtx.hostCalibration.lightsEv = -3
 rtx.suppressLightKeeping = True
 rtx.worldSpaceCapture.emissiveSamplers = GlowMap
 rtx.worldSpaceCapture.emissiveColorConstants = GlowColor
+# These three follow lightsEv.
+rtx.worldSpaceCapture.unlitColorIntensity = 64
+rtx.worldSpaceCapture.emissiveIntensity = 64
+rtx.worldSpaceCapture.materialGlowIntensity = 64
 rtx.worldSpaceCapture.sceneCopyWater = True
 rtx.worldSpaceCapture.waterColorConstants = ShallowColor, DeepColor
 rtx.worldSpaceCapture.waterColorShareConstant = WaterAmounts.z
