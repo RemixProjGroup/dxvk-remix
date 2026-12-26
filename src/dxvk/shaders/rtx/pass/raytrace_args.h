@@ -694,6 +694,10 @@ struct RaytraceArgs {
   // a blended emitter's white is at emissiveBlendExposureScale, whether that brightens or dims it. 0 = only dimmed.
   float emissiveBlendReferenceIntensity;
 
+  // rtx.particleSoftnessMaxMeters in world units: the longest distance over which a particle fades in front of a surface
+  // (particleSoftBlendFactor, resolve.slangh). 0 = no limit.
+  float particleSoftnessMaxDistance;
+
   // NOTE: Add structs to the top section of RaytraceArgs, not the bottom.
   // NOTE: bool does not work in debug builds, use uint instead.
 };
