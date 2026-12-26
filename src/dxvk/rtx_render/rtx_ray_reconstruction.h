@@ -74,6 +74,9 @@ namespace dxvk {
     RTX_OPTION("rtx.rayreconstruction", bool, preserveSettingsInNativeMode, false, "Preserve settings when switched to native mode, otherwise the default preset will be applied.\n");
     RTX_OPTION("rtx.rayreconstruction", bool, combineSpecularAlbedo, true, "Combine primary and secondary specular albedo to improve DLSS-RR reflection quality.\n");
     RTX_OPTION("rtx.rayreconstruction", bool, enableDetailEnhancement, true, "Enable detail enhancement filter to enhance normal map details.\n");
+    RTX_OPTION("rtx.rayreconstruction", bool, smoothPreExposureSteps, true,
+               "Keeps DLSS Ray Reconstruction's input at a steady brightness scale when the pre-exposure steps, and only moves it, slowly, when it is more than 6 stops away. "
+               "Without it, each step looks like all light changing at once, and the image darkens and blurs for about a second. The final brightness is the same.\n");
     RTX_OPTION("rtx.rayreconstruction", bool, demodulateRoughness, true, "Demodulate roughness to enhance roughness details.\n");
     RTX_OPTION("rtx.rayreconstruction", float, upscalerRoughnessDemodulationOffset, 1.5f, "Strength of upscaler roughness demodulation. Only used by DLSS-RR.");
     RTX_OPTION("rtx.rayreconstruction", float, upscalerRoughnessDemodulationMultiplier, 0.15f, "Multiplier of upscaler roughness demodulation to suppress noise. Only used by DLSS-RR.");
@@ -102,10 +105,13 @@ namespace dxvk {
 
   private:
     void initializeRayReconstruction(Rc<DxvkContext> pRenderContext);
+    // This frame's multiplier on the pre-exposed input (1 until a pre-exposure step, then held, see dispatch).
+    float updateInputScale(bool resetHistory);
 
     bool                        m_biasCurrentColorEnabled = true;
     RayReconstructionPreset     m_prevPreset;
     bool                        m_cnnPresetWarningLogged = false;
+    float                       m_inputScaleStops = 0.0f;  // log2 of the input's scale over P
 
     Rc<DxvkBuffer> m_constants;
     std::unique_ptr<NGXRayReconstructionContext> m_rayReconstructionContext;

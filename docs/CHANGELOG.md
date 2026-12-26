@@ -301,6 +301,21 @@ The presenting thread and the render thread both look for changed options, to pr
 
 ## 2026-12-22
 
+### Pre-exposure steps only after 4.5 stops of drift (default changed for every game)
+The pre-exposure now steps to a new power of two only when the exposure has moved more than 4.5 stops from it (was 1.5). Every step restarts the histories that cannot be rescaled (NRC, the froxel radiance, the volume reservoirs) and moves the DLSS-RR input scale, so steps should be rare; 16-bit buffers have the range for several stops of drift, and the Fallout 4 line has run with 4 since 2026-12-13. This is a default change for every game that runs with pre-exposure (`rtx.preExposure.enable`, on by default): fewer steps, the same final brightness. The old behaviour: `rtx.preExposure.hysteresisStops = 1` in the game's `rtx.conf`.
+- Options: default changed `rtx.preExposure.hysteresisStops` 1 → 4.
+- Commits: ported from the Fallout 4 line, the pre-exposure part of 5fe93e0f6fa.
+
+### Fix: DLSS Ray Reconstruction keeps its history when the pre-exposure steps
+DLSS-RR was reset on every pre-exposure step, so each step restarted it from sparse frames: the image lost its detail for about a second, and the auto exposure meter, which reads its output, could adapt to those frames far enough to cause the next step (the indoor brightness and green-tint cycle seen in Fallout 4 and New Vegas). DLSS-RR supports neither exposure nor pre-exposure (DLSS-RR Integration Guide, 3.7), so its history is now kept across a step and on a step its input keeps the old scale (it moves back, at 0.004 stops per frame, only when it is more than 6 stops from the pre-exposure) and its output is scaled back. Two small compute passes (a multiply of the DLSS-RR input and output, clamped to the 16-bit range) run only while DLSS-RR is active and the input scale is not exactly 1: never before the first step after a history reset, and after a step until the pre-exposure steps back, the history resets or the option is turned off. A faster return to the new scale (tried on the Fallout 4 line at about 100 frames and at 0.05 stops per frame) visibly darkened the image and wore the history down. Changes every game that runs DLSS-RR with pre-exposure (both on by default); `rtx.rayreconstruction.smoothPreExposureSteps = False` keeps the history and drops the scale passes, and the old reset on each step is not kept as an option.
+- Options: added `rtx.rayreconstruction.smoothPreExposureSteps` (default on).
+- Commits: ported from the Fallout 4 line, 66b6f0b3c9e, the Ray Reconstruction part of 606caf5b1ac and of 5fe93e0f6fa.
+
+### Fix: auto exposure no longer pumps after a pre-exposure step
+A pre-exposure step restarts the temporal histories that are not rescaled (the froxel radiance, NRC), and the auto exposure meter adapted to those restarted frames far enough to cause the next step: a repeating brightness and colour cycle indoors (seen in Fallout 4 and New Vegas; forcing the pre-exposure to 1 stopped it). The meter now holds the exposure for 8 frames after a step; a step needs at least `rtx.preExposure.hysteresisStops` + 0.5 stops of drift, so the hold is not visible, and snaps after a reset still happen. Two histories that were kept in the wrong units on a step are fixed too: the NEE cache's preserved light samples are now rescaled by the step like the other preserved radiance, and Volume ReSTIR no longer reuses its reservoirs on a step frame (their weights are in the units of the frame that wrote them; the froxel radiance was already reset there). Changes every game that runs with pre-exposure (`rtx.preExposure.enable`, on by default), only on the frames after a step.
+- Options: none.
+- Commits: ported from the Fallout 4 line, 8b81f4bb514 and the volumetric part of 606caf5b1ac.
+
 ### Fix: a shader compile or a capture no longer waits forever for a sleeping worker thread
 The thread pool that finishes ray tracing pipelines and writes a capture's buffers and textures woke a worker before it counted the new task. A worker that looked in between saw no work and slept again, so the task stayed in the queue until another one was scheduled. When none followed, the last compile of a start, a frame that needed the pipeline, a quit or a capture waited forever. The task is now counted first.
 - Options: none.

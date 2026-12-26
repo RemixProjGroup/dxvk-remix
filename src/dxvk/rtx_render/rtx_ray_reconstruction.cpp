@@ -29,6 +29,7 @@
 #include "rtx_options.h"
 #include "rtx/pass/tonemap/tonemapping.h"
 #include "rtx/pass/ray_reconstruction/ray_reconstruction.h"
+#include "rtx/pass/ray_reconstruction/ray_reconstruction_scale.h"
 #include "dxvk_device.h"
 #include "rtx_dlss.h"
 #include "dxvk_scoped_annotation.h"
@@ -42,6 +43,7 @@
 #include "rtx_ngx_wrapper.h"
 
 #include "rtx_shaders/prepare_ray_reconstruction.h"
+#include "rtx_shaders/ray_reconstruction_scale.h"
 #include "rtx_shader_manager.h"
 #include "rtx_ray_reconstruction.h"
 #include "rtx_restir_gi_rayquery.h"
@@ -81,6 +83,28 @@ namespace dxvk {
 
         END_PARAMETER()
     };
+
+    class RayReconstructionScaleShader : public ManagedShader {
+      SHADER_SOURCE(RayReconstructionScaleShader, VK_SHADER_STAGE_COMPUTE_BIT, ray_reconstruction_scale)
+
+      PUSH_CONSTANTS(RayReconstructionScaleArgs)
+
+      BEGIN_PARAMETER()
+        RW_TEXTURE2D(RAY_RECONSTRUCTION_SCALE_COLOR_INPUT_OUTPUT)
+      END_PARAMETER()
+    };
+
+    void scaleColor(const Rc<RtxContext>& ctx, const Rc<DxvkImageView>& view, const VkExtent3D& extent, float scale) {
+      RayReconstructionScaleArgs args = {};
+      args.extent = { extent.width, extent.height };
+      args.scale = scale;
+      ctx->setPushConstantBank(DxvkPushConstantBank::RTX);
+      ctx->pushConstants(0, sizeof(args), &args);
+      ctx->bindResourceView(RAY_RECONSTRUCTION_SCALE_COLOR_INPUT_OUTPUT, view, nullptr);
+      ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, RayReconstructionScaleShader::getShader());
+      const VkExtent3D workgroups = util::computeBlockCount(extent, VkExtent3D { 16, 16, 1 });
+      ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
+    }
   }
 
   // Preset combo shared with dxvk_imgui.cpp.
@@ -104,6 +128,27 @@ namespace dxvk {
     }
 
     PrepareRayReconstructionShader::getShader();
+    RayReconstructionScaleShader::getShader();
+  }
+
+  float DxvkRayReconstruction::updateInputScale(bool resetHistory) {
+    // The input may stay this far from P: 16-bit floats have the range, and P often steps back soon after.
+    constexpr float kHeldStops = 6.0f;
+    if (resetHistory || !smoothPreExposureSteps()) {
+      m_inputScaleStops = 0.0f;
+      return 1.0f;
+    }
+    if (PreExposure::stepped()) {
+      // P moved by a power of two: this frame's input stays at the scale of the history.
+      m_inputScaleStops -= std::log2(PreExposure::historyRatio());
+    } else if (std::fabs(m_inputScaleStops) > kHeldStops) {
+      // Too far from P: back to the edge of the held range. To DLSS-RR every move is a change of all light, and a faster
+      // one (0.05 stops per frame) visibly darkens the image and wears the history down.
+      constexpr float kStopsPerFrame = 0.004f;
+      const float excess = std::fabs(m_inputScaleStops) - kHeldStops;
+      m_inputScaleStops -= std::copysign(std::min(kStopsPerFrame, excess), m_inputScaleStops);
+    }
+    return std::exp2(m_inputScaleStops);
   }
 
   bool DxvkRayReconstruction::supportsRayReconstruction() const {
@@ -145,6 +190,8 @@ namespace dxvk {
     if (mRecreate) {
       mRecreate = false;
       Logger::info(str::format("[HistoryReset] frame ", device()->getCurrentFrameId(), ": DLSS-RR created again"));
+      // A new context has no history, so the input scale restarts at P.
+      resetHistory = true;
       initializeRayReconstruction(ctx);
     }
 
@@ -227,6 +274,15 @@ namespace dxvk {
       ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, PrepareRayReconstructionShader::getShader());
 
       ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
+    }
+
+    // 1 until the first pre-exposure step after a history reset. After a step the input is held at the scale of the
+    // history until P steps back, the history resets or the option is turned off; the two scale passes run only while
+    // it is not 1.
+    const float inputScale = updateInputScale(resetHistory);
+    if (inputScale != 1.0f) {
+      ScopedGpuProfileZone(ctx, "Scale DLSS-RR Input");
+      scaleColor(ctx, rtOutput.m_compositeOutput.view(Resources::AccessType::ReadWrite), rtOutput.m_compositeOutputExtent, inputScale);
     }
 
     {
@@ -328,12 +384,12 @@ namespace dxvk {
         : &rtOutput.m_primaryDisocclusionThresholdMix;
 
       NGXRayReconstructionContext::NGXSettings settings;
-      // DLSS-RR takes no exposure input, so it reads the colour at the scale it is given. The colour stays
-      // pre-exposed (rtx_pre_exposure.h), which keeps it near display range whatever the scene's physical level,
-      // and NGX is not told about P. Its history is reset on the rare frames P steps.
-      settings.resetAccumulation = resetHistory || PreExposure::stepped();
+      // DLSS-RR supports neither exposure nor pre-exposure (DLSS-RR Integration Guide, 3.7), so a step of P would look
+      // like all light changing at once and drop its history. updateInputScale keeps the input's scale continuous,
+      // and the history is kept across a step. The value passed is continuous across a step too.
+      settings.resetAccumulation = resetHistory;
       settings.antiGhost = m_biasCurrentColorEnabled || device()->getCommon()->metaNumos().writesUpscalerBiasMask();
-      settings.preExposure = mPreExposure;
+      settings.preExposure = mPreExposure * PreExposure::get() * inputScale;
       settings.jitterOffset[0] = jitterOffset[0];
       settings.jitterOffset[1] = jitterOffset[1];
       settings.motionVectorScale[0] = motionVectorScale[0];
@@ -363,6 +419,11 @@ namespace dxvk {
         RtxOptions::replaceFailedUpscaler(device(), UpscalerType::DLSS, "DLSS Ray Reconstruction", /* hadStarted */ true, m_rayReconstructionContext->ranOutOfVideoMemory());
         RtxContext::stretchCompositeToOutput(ctx.ptr(), rtOutput);
       }
+    }
+
+    if (inputScale != 1.0f) {
+      ScopedGpuProfileZone(ctx, "Scale DLSS-RR Output");
+      scaleColor(ctx, rtOutput.m_finalOutput.view(Resources::AccessType::ReadWrite), rtOutput.m_finalOutputExtent, 1.0f / inputScale);
     }
   }
 

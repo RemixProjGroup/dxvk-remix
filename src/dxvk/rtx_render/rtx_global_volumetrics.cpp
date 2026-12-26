@@ -682,7 +682,8 @@ namespace dxvk {
     volumeArgs.enablevisibilityReuse = visibilityReuse();
     const bool isViewHistoryInvalidated = mainCamera.isViewHistoryInvalidated(m_device->getCurrentFrameId());
     // Note: We need to invalidate the volumetric reservoir when detecting camera cut to avoid accumulating the history from different scenes
-    volumeArgs.enableVolumeTemporalResampling = enableTemporalResampling() && !isViewHistoryInvalidated;
+    // The reservoir weights are in the units of the frame that wrote them, so a pre-exposure step drops them.
+    volumeArgs.enableVolumeTemporalResampling = enableTemporalResampling() && !isViewHistoryInvalidated && !PreExposure::stepped();
     volumeArgs.enableVolumeSpatialResampling = enableSpatialResampling() && !isViewHistoryInvalidated;
     volumeArgs.numSpatialSamples = effectiveSpatialReuseMaxSampleCount();
     volumeArgs.spatialSamplingRadius = spatialReuseSamplingRadius();
