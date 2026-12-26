@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-26
 
+### Materials that glow with an intensity of zero take no light sample numbers
+Only surfaces that can emit light take one of the 134,217,727 triangle numbers of the NEE cache. A material with emission turned on and an intensity of 0 still counted as one, so many copies of such a model could leave lamps and signs elsewhere without a number.
+- Options: none.
+- Commits: the commit that adds this entry.
+
 The entries of this day bring the world-space capture work of December to the trunk. World-space capture ray traces D3D9 games that draw with vertex shaders. [WorldSpaceShaderCaptureGuide.md](../documentation/WorldSpaceShaderCaptureGuide.md) is the way to set up a game, and [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md) is the reference. Every option named here is off by default unless the entry says otherwise, and `rtx.worldSpaceCapture.enable` is off by default as before. "Quiet mode" in the measurements is an RTX 5080 Laptop at reduced power.
 
 ### World-space capture: more draws find their place

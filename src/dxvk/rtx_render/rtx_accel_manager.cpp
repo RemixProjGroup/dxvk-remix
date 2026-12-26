@@ -4097,9 +4097,11 @@ namespace dxvk {
     const RtSurface& surface = instance.surface;
     if (!instance.usesUnorderedApproximations() && !surface.isEmissive && !surface.alphaState.emissiveBlend) {
       const RtSurfaceMaterial* material = scene.getSurfaceMaterialOrNull(surface.surfaceMaterialIndex);
-      if (material != nullptr && material->getType() == RtSurfaceMaterialType::Opaque &&
-          !material->getOpaqueSurfaceMaterial().getEnableEmission()) {
-        return 0;
+      if (material != nullptr && material->getType() == RtSurfaceMaterialType::Opaque) {
+        const RtOpaqueSurfaceMaterial& opaque = material->getOpaqueSurfaceMaterial();
+        if (!opaque.getEnableEmission() || opaque.getEmissiveIntensity() == 0.f) {
+          return 0;
+        }
       }
     }
     uint32_t primitiveCount = 0;
