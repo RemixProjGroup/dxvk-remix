@@ -993,7 +993,7 @@ namespace dxvk {
     if (dstTexInfo->IsAutomaticMip() && mipLevels != dstTexInfo->Desc()->MipLevels)
       MarkTextureMipsDirty(dstTexInfo);
 
-    ConsiderFlush(GpuFlushType::ImplicitWeakHint);
+    ConsiderHintFlush(GpuFlushType::ImplicitWeakHint);
 
     return D3D_OK;
   }
@@ -1016,6 +1016,7 @@ namespace dxvk {
 
     D3D9CommonTexture* dstTexInfo = GetCommonTexture(dst);
     D3D9CommonTexture* srcTexInfo = GetCommonTexture(src);
+    m_rtx.noteTargetRead(srcTexInfo);
 
     if (srcTexInfo->Desc()->Format != dstTexInfo->Desc()->Format)
       return D3DERR_INVALIDCALL;
@@ -1027,6 +1028,7 @@ namespace dxvk {
       return this->StretchRect(pRenderTarget, nullptr, pDestSurface, nullptr, D3DTEXF_NONE);
 
     Rc<DxvkBuffer> dstBuffer = dstTexInfo->GetBuffer(dst->GetSubresource());
+    m_rtx.noteMainViewCopy(srcTexInfo, dstTexInfo);
 
     Rc<DxvkImage>  srcImage                 = srcTexInfo->GetImage();
     const DxvkFormatInfo* srcFormatInfo     = imageFormatInfo(srcImage->info().format);
@@ -1058,6 +1060,13 @@ namespace dxvk {
     });
 
     dstTexInfo->SetWrittenByGPU(dst->GetSubresource(), true);
+
+    // The copy is submitted at once. In the command list of the rest of the frame it would only be
+    // complete when that frame is ray traced, and a game that locks the copy early in the next frame, to avoid a wait,
+    // would wait for all of it. The sequence number is taken after the flush: once the CS thread has reached it, the copy
+    // is submitted, so a read-only lock waits for the copy alone (see LockImage).
+    Flush();
+    dstTexInfo->SetReadBackSequenceNumber(dst->GetSubresource(), GetCurrentSequenceNumber());
     TrackTextureMappingBufferSequenceNumber(dstTexInfo, dst->GetSubresource());
 
     return D3D_OK;
@@ -1103,6 +1112,8 @@ namespace dxvk {
     Rc<DxvkImage> dstImage = dstTextureInfo->GetImage();
     Rc<DxvkImage> srcImage = srcTextureInfo->GetImage();
     m_rtx.traceStretchRect(srcTextureInfo, dstTextureInfo);
+    m_rtx.noteMainViewCopy(srcTextureInfo, dstTextureInfo);
+    m_rtx.noteTargetCopy(srcTextureInfo, dstTextureInfo, pDestRect == nullptr);
 
     if (dstImage == nullptr || srcImage == nullptr)
         return D3DERR_INVALIDCALL;
@@ -1316,6 +1327,8 @@ namespace dxvk {
                   && extent == mipExtent;
     }
 
+    m_rtx.noteTargetFill(dstTextureInfo, isFullExtent);
+
     Rc<DxvkImageView> rtView = dst->GetRenderTargetView(false);
 
     VkClearValue clearValue;
@@ -1433,7 +1446,7 @@ namespace dxvk {
       return D3D_OK;
 
     // Do a strong flush if the first render target is changed.
-    ConsiderFlush(RenderTargetIndex == 0 
+    ConsiderHintFlush(RenderTargetIndex == 0 
       ? GpuFlushType::ImplicitStrongHint
       : GpuFlushType::ImplicitWeakHint);
     m_flags.set(D3D9DeviceFlag::DirtyFramebuffer);
@@ -1534,7 +1547,7 @@ namespace dxvk {
     if (m_state.depthStencil == ds)
       return D3D_OK;
 
-    ConsiderFlush(GpuFlushType::ImplicitWeakHint);
+    ConsiderHintFlush(GpuFlushType::ImplicitWeakHint);
     m_flags.set(D3D9DeviceFlag::DirtyFramebuffer);
 
     if (ds != nullptr) {
@@ -1596,7 +1609,7 @@ namespace dxvk {
     if (unlikely(!m_flags.test(D3D9DeviceFlag::InScene)))
       return D3DERR_INVALIDCALL;
 
-    ConsiderFlush(GpuFlushType::ImplicitStrongHint);
+    ConsiderHintFlush(GpuFlushType::ImplicitStrongHint);
 
     m_flags.clr(D3D9DeviceFlag::InScene);
 
@@ -1642,6 +1655,11 @@ namespace dxvk {
       else if (pRects[0].x1 <= offset.x                         && pRects[0].y1 <= offset.y
             && pRects[0].x2 >= offset.x + int32_t(extent.width) && pRects[0].y2 >= offset.y + int32_t(extent.height))
         Count = 0;
+    }
+
+    m_rtx.noteTargetClear(Count, offset, extent, Flags, Color);
+    if (Flags & D3DCLEAR_TARGET) {
+      m_rtx.noteMainViewClear();
     }
 
     // Here, Count of 0 will denote whether or not to care about user rects.
@@ -2676,7 +2694,9 @@ namespace dxvk {
         cPrimCount = PrimitiveCount,
         cStartVertex = StartVertex,
         cInstanceCount = GetInstanceCount(),
-        cDrawCall = bool( drawPrepare & PrepareDrawFlag::OriginalDrawCall )
+        cDrawCall = bool( drawPrepare & PrepareDrawFlag::OriginalDrawCall ),
+        cNoPixels = drawPrepare & PrepareDrawFlag::NoPixelWork,
+        cGpuWork = m_rtx.rasterGpuWork()
       ](DxvkContext* ctx) {
         auto drawInfo = GenerateDrawInfo(cPrimType, cPrimCount, cInstanceCount);
 
@@ -2684,15 +2704,25 @@ namespace dxvk {
 
         ctx->setPushConstantBank(DxvkPushConstantBank::D3D9);
         if (cDrawCall) {
+          ctx->setGpuWork(cGpuWork); // rtx.profile.detailedLogging: BeforeInject.Raster*
+          // rtx.worldSpaceCapture.captureWithoutPixels: the state comes back after the draw, before any replay reads it.
+          if (cNoPixels) {
+            ctx->beginNoPixels(cNoPixels == PrepareDrawFlag::NoColour);
+          }
           ctx->draw(
             drawInfo.vertexCount, drawInfo.instanceCount,
             cStartVertex, 0);
+          if (cNoPixels) {
+            ctx->endNoPixels();
+          }
         }
       });
     }
 
     if (drawPrepare & PrepareDrawFlag::CommitToRayTracing) {
       m_rtx.CommitGeometryToRT(drawContext);
+    } else {
+      m_rtx.EmitProbeWithoutCommit(drawContext);
     }
     // NV-DXVK end
 
@@ -2732,7 +2762,9 @@ namespace dxvk {
         cStartIndex = StartIndex,
         cBaseVertexIndex = BaseVertexIndex,
         cInstanceCount = GetInstanceCount(),
-        cDrawCall = bool( drawPrepare & PrepareDrawFlag::OriginalDrawCall )
+        cDrawCall = bool( drawPrepare & PrepareDrawFlag::OriginalDrawCall ),
+        cNoPixels = drawPrepare & PrepareDrawFlag::NoPixelWork,
+        cGpuWork = m_rtx.rasterGpuWork()
       ](DxvkContext* ctx) {
         auto drawInfo = GenerateDrawInfo(cPrimType, cPrimCount, cInstanceCount);
 
@@ -2740,16 +2772,26 @@ namespace dxvk {
 
         ctx->setPushConstantBank(DxvkPushConstantBank::D3D9);
         if (cDrawCall) {
+          ctx->setGpuWork(cGpuWork); // rtx.profile.detailedLogging: BeforeInject.Raster*
+          // rtx.worldSpaceCapture.captureWithoutPixels: the state comes back after the draw, before any replay reads it.
+          if (cNoPixels) {
+            ctx->beginNoPixels(cNoPixels == PrepareDrawFlag::NoColour);
+          }
           ctx->drawIndexed(
             drawInfo.vertexCount, drawInfo.instanceCount,
             cStartIndex,
             cBaseVertexIndex, 0);
+          if (cNoPixels) {
+            ctx->endNoPixels();
+          }
         }
       });
     }
 
     if (drawPrepare & PrepareDrawFlag::CommitToRayTracing) {
       m_rtx.CommitGeometryToRT(drawContext);
+    } else {
+      m_rtx.EmitProbeWithoutCommit(drawContext);
     }
     // NV-DXVK end
 
@@ -2795,7 +2837,9 @@ namespace dxvk {
         cPrimCount = PrimitiveCount,
         cInstanceCount = GetInstanceCount(),
         cStride = VertexStreamZeroStride,
-        cDrawCall = bool( drawPrepare & PrepareDrawFlag::OriginalDrawCall )
+        cDrawCall = bool( drawPrepare & PrepareDrawFlag::OriginalDrawCall ),
+        cNoPixels = drawPrepare & PrepareDrawFlag::NoPixelWork,
+        cGpuWork = m_rtx.rasterGpuWork()
       ](DxvkContext* ctx) {
         auto drawInfo = GenerateDrawInfo(cPrimType, cPrimCount, cInstanceCount);
 
@@ -2804,7 +2848,15 @@ namespace dxvk {
         ctx->setPushConstantBank(DxvkPushConstantBank::D3D9);
         ctx->bindVertexBuffer(0, cBufferSlice, cStride);
         if (cDrawCall) {
+          ctx->setGpuWork(cGpuWork); // rtx.profile.detailedLogging: BeforeInject.Raster*
+          // rtx.worldSpaceCapture.captureWithoutPixels: the state comes back after the draw, before any replay reads it.
+          if (cNoPixels) {
+            ctx->beginNoPixels(cNoPixels == PrepareDrawFlag::NoColour);
+          }
           ctx->draw(drawInfo.vertexCount, drawInfo.instanceCount, 0, 0);
+          if (cNoPixels) {
+            ctx->endNoPixels();
+          }
         }
         ctx->bindVertexBuffer(0, DxvkBufferSlice(), 0);
       });
@@ -2816,6 +2868,8 @@ namespace dxvk {
 
     if (drawPrepare & PrepareDrawFlag::CommitToRayTracing) {
       m_rtx.CommitGeometryToRT(drawContext);
+    } else {
+      m_rtx.EmitProbeWithoutCommit(drawContext);
     }
     // NV-DXVK end
 
@@ -2874,7 +2928,9 @@ namespace dxvk {
         cStride = VertexStreamZeroStride,
         cInstanceCount = GetInstanceCount(),
         cIndexType = DecodeIndexType(static_cast<D3D9Format>(IndexDataFormat)),
-        cDrawCall = bool( drawPrepare & PrepareDrawFlag::OriginalDrawCall )
+        cDrawCall = bool( drawPrepare & PrepareDrawFlag::OriginalDrawCall ),
+        cNoPixels = drawPrepare & PrepareDrawFlag::NoPixelWork,
+        cGpuWork = m_rtx.rasterGpuWork()
       ](DxvkContext* ctx) {
         auto drawInfo = GenerateDrawInfo(cPrimType, cPrimCount, cInstanceCount);
 
@@ -2883,7 +2939,15 @@ namespace dxvk {
         ctx->bindVertexBuffer(0, cBufferSlice.subSlice(0, cVertexSize), cStride);
         ctx->bindIndexBuffer(cBufferSlice.subSlice(cVertexSize, cBufferSlice.length() - cVertexSize), cIndexType);
         if (cDrawCall) {
+          ctx->setGpuWork(cGpuWork); // rtx.profile.detailedLogging: BeforeInject.Raster*
+          // rtx.worldSpaceCapture.captureWithoutPixels: the state comes back after the draw, before any replay reads it.
+          if (cNoPixels) {
+            ctx->beginNoPixels(cNoPixels == PrepareDrawFlag::NoColour);
+          }
           ctx->drawIndexed(drawInfo.vertexCount, drawInfo.instanceCount, 0, 0, 0);
+          if (cNoPixels) {
+            ctx->endNoPixels();
+          }
         }
         ctx->bindVertexBuffer(0, DxvkBufferSlice(), 0);
         ctx->bindIndexBuffer(DxvkBufferSlice(), VK_INDEX_TYPE_UINT32);
@@ -2898,6 +2962,8 @@ namespace dxvk {
 
     if (drawPrepare & PrepareDrawFlag::CommitToRayTracing) {
       m_rtx.CommitGeometryToRT(drawContext);
+    } else {
+      m_rtx.EmitProbeWithoutCommit(drawContext);
     }
     // NV-DXVK end
 
@@ -3011,6 +3077,7 @@ namespace dxvk {
     }
 
     dst->SetWrittenByGPU(true);
+    dst->DropRewriteCopy();
     // The GPU rewrote the destination: anything keyed on its content version (the geometry hash memo, D3D9 v2) must
     // see a new one. Write locks are the only other place it is bumped.
     dst->remixContentVersion = D3D9CommonBuffer::nextRemixContentVersion();
@@ -4328,7 +4395,9 @@ namespace dxvk {
     // NV-DXVK start: Override filtering to be anisotropic for RTX Remix
     // Todo: Control this override behavior with some sort of option for the RTX Remastering project, ideally
     // shouldn't be forced at all times.
-    if (key.MagFilter != D3DTEXF_POINT || key.MinFilter != D3DTEXF_POINT) {
+    // A draw into a texture of the game's own keeps the game's filters: a mip level the game never asked for can be empty,
+    // and the game reads the result back.
+    if (!m_rtx.isDrawingGameTexture() && (key.MagFilter != D3DTEXF_POINT || key.MinFilter != D3DTEXF_POINT)) {
       // Note: Default to anisotropic filtering when any sort of non-point filtering is requested
       key.MagFilter = D3DTEXF_ANISOTROPIC;
       key.MinFilter = D3DTEXF_ANISOTROPIC;
@@ -4626,6 +4695,24 @@ namespace dxvk {
   }
 
 
+  // Waits for one GetRenderTargetData copy, not for what the CS thread and the GPU do after it.
+  bool D3D9DeviceEx::WaitForReadBack(
+  const Rc<DxvkResource>&                 Resource,
+        uint64_t                          SequenceNumber,
+        DWORD                             MapFlags) {
+    ScopedCpuProfileZone();
+    m_csThread.synchronize(SequenceNumber);
+
+    if (Resource->isInUse(DxvkAccess::Write)) {
+      if (MapFlags & D3DLOCK_DONOTWAIT) {
+        return false;
+      }
+      m_dxvkDevice->waitForResource(Resource, DxvkAccess::Write);
+    }
+    return true;
+  }
+
+
   uint32_t D3D9DeviceEx::CalcImageLockOffset(
             uint32_t                SlicePitch,
             uint32_t                RowPitch,
@@ -4663,6 +4750,7 @@ namespace dxvk {
     D3D9DeviceLock lock = LockDevice();
 
     UINT Subresource = pResource->CalcSubresource(Face, MipLevel);
+    m_rtx.noteTargetRead(pResource);
 
     // Don't allow multiple lockings.
     if (unlikely(pResource->GetLocked(Subresource)))
@@ -4786,6 +4874,15 @@ namespace dxvk {
 
       if (alloced) {
         std::memset(physSlice.mapPtr, 0, physSlice.length);
+      }
+      // Read-only lock of a GetRenderTargetData copy, the last GPU write to this memory.
+      else if (!skipWait && readOnly && systemmem && wasWrittenByGPU && pResource->GetReadBackSequenceNumber(Subresource) != 0) {
+        const uint64_t sequenceNumber = pResource->GetReadBackSequenceNumber(Subresource);
+        if (!WaitForReadBack(mappedBuffer, sequenceNumber, Flags)) {
+          pResource->SetWrittenByGPU(Subresource, true);
+          pResource->SetReadBackSequenceNumber(Subresource, sequenceNumber);
+          return D3DERR_WASSTILLDRAWING;
+        }
       }
       else if (!skipWait) {
         if (!(Flags & D3DLOCK_DONOTWAIT) && !WaitForResource(mappedBuffer, D3DLOCK_DONOTWAIT))
@@ -5072,7 +5169,7 @@ namespace dxvk {
       });
 
       // NV-DXVK start: This is needed to avoid race condition with texture uploads (similar to FlushBuffer)
-      ConsiderFlush(GpuFlushType::ImplicitWeakHint);
+      ConsiderHintFlush(GpuFlushType::ImplicitWeakHint);
       // NV-DXVK end
     }
     else {
@@ -5215,8 +5312,12 @@ namespace dxvk {
       const bool noOverwrite = Flags & D3DLOCK_NOOVERWRITE;
       const bool usesStagingBuffer = pResource->DoesStagingBufferUploads();
       const bool directMapping = pResource->GetMapMode() == D3D9_COMMON_BUFFER_MAP_MODE_DIRECT;
-      const bool skipWait = (!wasWrittenByGPU && (usesStagingBuffer || readOnly || (noOverlap && !directMapping))) || noOverwrite;
+      const bool usesRewriteCopy = pResource->GetRewriteCopy() != nullptr;
+      const bool neverRead = directMapping && !pResource->WasBound();
+      const bool skipWait = (!wasWrittenByGPU && (usesStagingBuffer || readOnly || usesRewriteCopy || neverRead ||
+                                                  (noOverlap && !directMapping))) || noOverwrite;
       if (!skipWait) {
+        const perf::WorkScope waitScope { directMapping ? perf::Work::LockWaitDirect : perf::Work::LockWaitManaged };
         if (!(Flags & D3DLOCK_DONOTWAIT) && !WaitForResource(mappingBuffer, D3DLOCK_DONOTWAIT))
           pResource->EnableStagingBufferUploads();
 
@@ -5225,6 +5326,19 @@ namespace dxvk {
 
         pResource->SetWrittenByGPU(false);
         pResource->GPUReadingRange().Clear();
+
+        // A buffer the game fills in place frame after frame would wait for the CS thread every time.
+        constexpr uint32_t kMinRewriteFrames = 3;
+        if (pResource->remixRewriteFrames >= kMinRewriteFrames) {
+          // The copy of a large buffer costs more than the wait.
+          constexpr uint32_t kMaxRewriteCopySize = 256 << 10;
+          if (!directMapping) {
+            // Uploads only the range the game wrote. A GPU that waits for frames is never found reading above.
+            pResource->EnableStagingBufferUploads();
+          } else if (!wasWrittenByGPU && !usesRewriteCopy && desc.Size <= kMaxRewriteCopySize) {
+            pResource->EnableRewriteCopy();
+          }
+        }
       }
 
       // NV-DXVK start: Implement memoization for some expensive CPU operations
@@ -5240,7 +5354,9 @@ namespace dxvk {
       // NV-DXVK end
     }
 
-    uint8_t* data = reinterpret_cast<uint8_t*>(physSlice.mapPtr);
+    uint8_t* data = pResource->GetRewriteCopy() != nullptr
+      ? pResource->GetRewriteCopy()
+      : reinterpret_cast<uint8_t*>(physSlice.mapPtr);
     // The offset/size is not clamped to or affected by the desc size.
     data += OffsetToLock;
 
@@ -5250,8 +5366,10 @@ namespace dxvk {
 
     // We need to remove the READONLY flags from the map flags
     // if there was ever a non-readonly upload.
-    if (!(Flags & D3DLOCK_READONLY))
+    if (!(Flags & D3DLOCK_READONLY)) {
       oldFlags &= ~D3DLOCK_READONLY;
+      pResource->SetRewriteCopyWritten();
+    }
 
     pResource->SetMapFlags(Flags | oldFlags);
     pResource->IncrementLockCount();
@@ -5295,7 +5413,7 @@ namespace dxvk {
     pResource->GPUReadingRange().Conjoin(pResource->DirtyRange());
     pResource->DirtyRange().Clear();
 
-    ConsiderFlush(GpuFlushType::ImplicitWeakHint);
+    ConsiderHintFlush(GpuFlushType::ImplicitWeakHint);
 
     return D3D_OK;
   }
@@ -5308,6 +5426,17 @@ namespace dxvk {
 
     if (pResource->DecrementLockCount() != 0)
       return D3D_OK;
+
+    if (pResource->TakeRewriteCopyWritten()) {
+      const DxvkBufferSliceHandle slice = pResource->DiscardMapSlice();
+      std::memcpy(slice.mapPtr, pResource->GetRewriteCopy(), pResource->Desc()->Size);
+      EmitCs([
+        cBuffer      = pResource->GetBuffer<D3D9_COMMON_BUFFER_TYPE_MAPPING>(),
+        cBufferSlice = slice
+      ] (DxvkContext* ctx) {
+        ctx->invalidateBuffer(cBuffer, cBufferSlice);
+      });
+    }
 
     if (pResource->GetMapMode() != D3D9_COMMON_BUFFER_MAP_MODE_BUFFER)
       return D3D_OK;
@@ -5357,6 +5486,19 @@ namespace dxvk {
 
     if (m_flushTracker.considerFlush(FlushType, chunkId, submissionId))
       Flush();
+  }
+
+
+  void D3D9DeviceEx::ConsiderHintFlush(GpuFlushType FlushType) {
+    if (m_rtx.holdsGameSubmits()) {
+      // Bounds the staging memory that uploads hold until their command list has run.
+      constexpr uint64_t kMaxHeldChunks = 4096;
+      D3D9DeviceLock lock = LockDevice();
+      if (GetCurrentSequenceNumber() - m_flushSeqNum < kMaxHeldChunks) {
+        return;
+      }
+    }
+    ConsiderFlush(FlushType);
   }
 
 
@@ -6674,6 +6816,12 @@ namespace dxvk {
     if (m_flags.test(D3D9DeviceFlag::DirtyFramebuffer))
       BindFramebuffer();
 
+    // The game's own filters for draws into its own textures (CreateSamplerKey).
+    if (unlikely(m_gameSamplerFilters != m_rtx.isDrawingGameTexture())) {
+      m_gameSamplerFilters = !m_gameSamplerFilters;
+      m_dirtySamplerStates = ~0u;
+    }
+
     if (m_flags.test(D3D9DeviceFlag::DirtyViewportScissor))
       BindViewportAndScissor();
 
@@ -6960,6 +7108,9 @@ namespace dxvk {
         UINT                              Offset,
         UINT                              Stride) {
     ScopedCpuProfileZone();
+    if (pBuffer != nullptr) {
+      pBuffer->GetCommonBuffer()->SetBound();
+    }
     EmitCs([
       cSlotId       = Slot,
       cBufferSlice  = pBuffer != nullptr ?
@@ -6980,6 +7131,9 @@ namespace dxvk {
                       : D3D9Format::INDEX32;
 
     const VkIndexType indexType = DecodeIndexType(format);
+    if (buffer != nullptr) {
+      buffer->SetBound();
+    }
 
     EmitCs([
       cBufferSlice = buffer != nullptr ? buffer->GetBufferSlice<D3D9_COMMON_BUFFER_TYPE_REAL>() : DxvkBufferSlice(),
@@ -7666,6 +7820,9 @@ namespace dxvk {
       return;
     }
 
+    // The resolve reads the whole depth buffer into the texture, as a StretchRect would.
+    m_rtx.noteTargetCopy(srcTextureInfo, dstTextureInfo, true);
+
     const D3D9_VK_FORMAT_MAPPING srcFormatInfo = LookupFormat(srcDesc->Format);
     const D3D9_VK_FORMAT_MAPPING dstFormatInfo = LookupFormat(dstDesc->Format);
 
@@ -7989,6 +8146,7 @@ namespace dxvk {
     }
 
     m_dirtySamplerStates = 0;
+    m_gameSamplerFilters = m_rtx.isDrawingGameTexture();
 
     for (uint32_t i = 0; i < caps::MaxClipPlanes; i++) {
       float plane[4] = { 0, 0, 0, 0 };

@@ -744,14 +744,26 @@ namespace dxvk {
   void D3D9CommonTexture::SetupForRtxFrom(const D3D9CommonTexture* source) {
     ScopedCpuProfileZone();
 
+    remixProbeRewritten = remixProbeRewritten || remixProbeSampled;
+    ++remixUploads;
+
     if (nullptr == source)
       return;
 
     if (m_type != D3DRTYPE_TEXTURE || (m_desc.Usage & D3DUSAGE_DEPTHSTENCIL))
       return;
 
+    ReadAverageFrom(*source);
+    ReadAlphaFrom(*source);
+
     if (m_image->getHash() != kEmptyHash) {
       // Already setup.
+      if (D3D9Rtx::WorldSpaceCapture::logChangingConstants() && !IsRenderTarget() && !RtxOptions::useObsoleteHashOnTextureUpload()) {
+        const auto& hashed = source->m_buffers[0];
+        if (hashed.ptr() != nullptr && XXH3_64bits(hashed->mapPtr(0), hashed->info().size) != m_image->getHash()) {
+          ++hashedRefills;
+        }
+      }
       return;
     }
 
@@ -786,6 +798,72 @@ namespace dxvk {
 
       ImGUI::AddTexture(descriptorHash, m_sampleView.Color, ImGUI::kTextureFlagsRenderTarget);
     }
+  }
+
+  void D3D9CommonTexture::ReadAverageFrom(const D3D9CommonTexture& source) {
+    if (!D3D9Rtx::WorldSpaceCapture::enable() || (m_desc.Usage & D3DUSAGE_DYNAMIC)) {
+      return;
+    }
+    // The largest level of at most 16 texels a side still shows whether the texture is even or a mask. A texture without
+    // such a level is read from its smallest one when that costs little.
+    constexpr uint32_t kSmallSide = 16;
+    constexpr uint32_t kLargestSide = 256;
+    const auto& extent = source.m_desc;
+    uint32_t level = 0;
+    while (!source.IsAutomaticMip() && level + 1 < extent.MipLevels && std::max(extent.Width >> level, extent.Height >> level) > kSmallSide) {
+      ++level;
+    }
+    const uint32_t width = std::max(extent.Width >> level, 1u);
+    const uint32_t height = std::max(extent.Height >> level, 1u);
+    remixAverage = material_probe::AverageColour();
+    if (std::max(width, height) > kLargestSide || level >= source.m_buffers.size() || source.m_buffers[level] == nullptr) {
+      return;
+    }
+    const DxvkFormatInfo* pFormat = imageFormatInfo(source.GetFormatMapping().FormatColor);
+    const uint32_t pitch = align(util::computeBlockCount({ width, height, 1 }, pFormat->blockSize).width * uint32_t(pFormat->elementSize), 4);
+    const auto& slice = source.m_mappedSlices[level];
+    remixAverage = material_probe::averageColour(static_cast<const uint8_t*>(slice.mapPtr), slice.length, width, height, pitch,
+                                                 uint32_t(source.m_desc.Format));
+  }
+
+  void D3D9CommonTexture::ReadAlphaFrom(const D3D9CommonTexture& source) {
+    const bool wanted = D3D9Rtx::solidBlendedCutouts() || D3D9Rtx::cutoutTransmission() > 0.f;
+    if (!wanted || (m_desc.Usage & D3DUSAGE_DYNAMIC) || source.m_buffers[0] == nullptr) {
+      return;
+    }
+    const DxvkFormatInfo* pFormat = imageFormatInfo(source.GetFormatMapping().FormatColor);
+    const VkExtent3D extent = { source.m_desc.Width, source.m_desc.Height, 1 };
+    const uint32_t pitch = align(util::computeBlockCount(extent, pFormat->blockSize).width * uint32_t(pFormat->elementSize), 4);
+    const auto& slice = source.m_mappedSlices[0];
+    remixAlpha = material_probe::alphaShares(static_cast<const uint8_t*>(slice.mapPtr), slice.length, extent.width, extent.height, pitch,
+                                             uint32_t(source.m_desc.Format));
+  }
+
+  const Rc<DxvkImageView>& D3D9CommonTexture::GetProbeView(bool srgb, material_probe::Op op) {
+    const Rc<DxvkImageView>& base = GetSampleView(srgb);
+    if (op == material_probe::Op::Real || base == nullptr) {
+      return base;
+    }
+    if (m_probeBase != base) {
+      m_probeBase = base;
+      m_probeViews = {};
+    }
+    Rc<DxvkImageView>& view = m_probeViews[static_cast<uint32_t>(op) - 1];
+    if (view == nullptr) {
+      // The forced channels replace the view's own swizzle, which maps the D3D9 format onto the Vulkan one.
+      DxvkImageViewCreateInfo info = base->info();
+      const VkComponentSwizzle one = VK_COMPONENT_SWIZZLE_ONE;
+      const VkComponentSwizzle zero = VK_COMPONENT_SWIZZLE_ZERO;
+      switch (op) {
+      case material_probe::Op::White: info.swizzle.r = one;  info.swizzle.g = one;  info.swizzle.b = one;  break;
+      case material_probe::Op::Black: info.swizzle.r = zero; info.swizzle.g = zero; info.swizzle.b = zero; break;
+      case material_probe::Op::Red:   info.swizzle.r = one;  info.swizzle.g = zero; info.swizzle.b = zero; break;
+      case material_probe::Op::Green: info.swizzle.r = zero; info.swizzle.g = one;  info.swizzle.b = zero; break;
+      default:                        info.swizzle.r = zero; info.swizzle.g = zero; info.swizzle.b = one;  break;
+      }
+      view = m_device->GetDXVKDevice()->createImageView(base->image(), info);
+    }
+    return view;
   }
 
   void D3D9CommonTexture::SetupForRtx() {

@@ -34,6 +34,7 @@
 #include "../util/util_sentry.h"
 #include "../util/util_string.h"
 #include "../dxvk/rtx_render/rtx_bridge_message_channel.h"
+#include "../dxvk/rtx_render/rtx_context.h"
 #include "../dxvk/rtx_render/rtx_overlay_window.h"
 #include "../dxvk/dxvk_scoped_annotation.h"
 
@@ -1226,10 +1227,9 @@ namespace dxvk {
                  && cp[i].b == identity;
     }
 
-    if (!isIdentity && !m_presentParams.Windowed)
-      m_blitter->setGammaRamp(NumControlPoints, cp.data());
-    else
-      m_blitter->setGammaRamp(0, nullptr);
+    const uint32_t cpCount = !isIdentity && !m_presentParams.Windowed ? NumControlPoints : 0;
+    m_blitter->setGammaRamp(cpCount, cpCount != 0 ? cp.data() : nullptr);
+    m_device->getCommon()->metaSRGBDither().setGameGammaRamp(cpCount, cpCount != 0 ? cp.data() : nullptr);
   }
 
 
@@ -1587,7 +1587,11 @@ namespace dxvk {
 
       m_device->submitCommandList(cCommandList,
         cSync.acquire, cSync.present);
-      
+
+      if (cPresentsScene) {
+        static_cast<RtxContext*>(ctx)->chargeGapToPresent();
+      }
+
       // NV-DXVK start: DLFG integration
       if (cHud != nullptr && !cFrameId) {
         if (m_dlfgPresenter != nullptr) {

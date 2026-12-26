@@ -55,6 +55,30 @@ namespace dxvk {
            presenterParams.BackBufferHeight == renderTargetDesc->Height;
   }
 
+  bool isPictureFormat(D3D9Format format) {
+    switch (format) {
+    case D3D9Format::R8G8B8:
+    case D3D9Format::A8R8G8B8:
+    case D3D9Format::X8R8G8B8:
+    case D3D9Format::R5G6B5:
+    case D3D9Format::X1R5G5B5:
+    case D3D9Format::A1R5G5B5:
+    case D3D9Format::A4R4G4B4:
+    case D3D9Format::X4R4G4B4:
+    case D3D9Format::A2B10G10R10:
+    case D3D9Format::A8B8G8R8:
+    case D3D9Format::X8B8G8R8:
+    case D3D9Format::A2R10G10B10:
+    case D3D9Format::A16B16G16R16:
+    case D3D9Format::A16B16G16R16F:
+    case D3D9Format::A32B32G32R32F:
+    case D3D9Format::A2B10G10R10_XR_BIAS:
+      return true;
+    default:
+      return false;
+    }
+  }
+
   DxvkRtTextureOperation convertTextureOp(uint32_t op) {
     // TODO: support more D3DTEXTUREOP member when necessary
     switch (op) {

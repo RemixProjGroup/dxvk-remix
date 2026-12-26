@@ -1,4 +1,5 @@
 #include <vector>
+#include "d3d9_capture_inputs.h"
 #include "d3d9_device.h"
 #include "d3d9_rtx.h"
 #include "d3d9_rtx_utils.h"
@@ -16,6 +17,7 @@ namespace dxvk {
     enum Type : uint32_t {
       Position = 0,
       Texcoord,
+      Color,
       Count
     };
   }
@@ -44,6 +46,20 @@ namespace dxvk {
     outResult.ref = buffer.buffer().ptr();
     assert(outResult.ref);
     return true;
+  }
+
+  // Returns false when the buffer holds no colors that vertex_color_tint::mean reads.
+  bool vertexColorLayout(const RasterBuffer& buffer, vertex_color_tint::Layout& layoutOut) {
+    if (!buffer.defined()) {
+      return false;
+    }
+    switch (buffer.vertexFormat()) {
+    case VK_FORMAT_B8G8R8A8_UNORM: layoutOut = vertex_color_tint::Layout::Bgra8; return true;
+    case VK_FORMAT_R8G8B8A8_UNORM: layoutOut = vertex_color_tint::Layout::Rgba8; return true;
+    case VK_FORMAT_R32G32B32_SFLOAT:
+    case VK_FORMAT_R32G32B32A32_SFLOAT: layoutOut = vertex_color_tint::Layout::Float3; return true;
+    default: return false;
+    }
   }
 
   // Sorts and deduplicates a set of integers, storing the result in a vector
@@ -137,25 +153,52 @@ namespace dxvk {
     }
   }
 
-  Future<GeometryHashes> D3D9Rtx::computeHash(RasterGeometry& geoData, const uint32_t maxIndexValue, const XXH64_hash_t memoizationKey) {
+  Future<GeometryHashes> D3D9Rtx::computeHash(RasterGeometry& geoData, const uint32_t maxIndexValue, const XXH64_hash_t memoizationKey,
+                                              const XXH64_hash_t captureStreams) {
     ScopedCpuProfileZone();
+
+    // Assume the GPU changed the data via shaders, include the constant buffer data in hash
+    const auto hashVertexShader = [&]() -> XXH64_hash_t {
+      if (!m_parent->UseProgrammableVS() || !useVertexCapture() ||
+          !RtxOptions::geometryHashGenerationRule().test(HashComponents::GeometryDescriptor)) {
+        return kEmptyHash;
+      }
+      // Hashed once when the shader was created.
+      const XXH64_hash_t shader = d3d9State().vertexShader->GetCommonShader()->GetBytecodeHash();
+      DxsoKeptConstants kept;
+      return captureShaderHash(hashVertexShaderConstants(shader, keptConstants(kept)), captureStreams);
+    };
 
     // rtx.geometryHashMemoSelfCheckFrames: on a self-check frame a memo hit is re-hashed in full, and
     // the worker compares the result with the memoized entry before replacing it.
     bool selfCheck = false;
 
     if (memoizationKey != 0) {
-      std::lock_guard<dxvk::mutex> lock(m_geometryHashCacheMutex);
-      auto it = m_geometryHashCache.find(memoizationKey);
-      if (it != m_geometryHashCache.end()) {
+      GeometryHashes hashes;
+      bool known = false;
+      {
+        std::lock_guard<dxvk::mutex> lock(m_geometryHashCacheMutex);
+        if (const auto it = m_geometryHashCache.find(memoizationKey); it != m_geometryHashCache.end()) {
+          hashes = it->second;
+          known = true;
+        }
+      }
+      if (known) {
         const uint32_t selfCheckFrames = geometryHashMemoSelfCheckFrames();
         selfCheck = selfCheckFrames != 0 && (m_d3d9FrameIndex % selfCheckFrames) == 0;
         if (!selfCheck) {
           ++m_geometryHashCacheHits;
           perf::countD3D9(perf::D3D9Ctr::MemoHits);
 
+          if (m_parent->UseProgrammableVS()) {
+            hashes[HashComponents::VertexShader] = hashVertexShader();
+            if (RtxOptions::geometryHashGenerationRule().test(HashComponents::VertexLayout)) {
+              hashes[HashComponents::VertexLayout] = hashVertexLayout(geoData);
+            }
+            hashes.precombine();
+          }
           // The memoized hashes are returned as a ready Future, which takes no worker task slot.
-          return Future<GeometryHashes>::ready(GeometryHashes(it->second));
+          return Future<GeometryHashes>::ready(std::move(hashes));
         }
         perf::countD3D9(perf::D3D9Ctr::MemoSelfCheckRuns);
       } else {
@@ -184,6 +227,14 @@ namespace dxvk {
       vertexRegions[VertexRegions::Texcoord].ref->incRef();
     }
 
+    // The mean vertex color tints a mesh replacement (documentation/MeshReplacementTints.md).
+    vertex_color_tint::Layout colorLayout = vertex_color_tint::Layout::Bgra8;
+    if (vertexColorLayout(geoData.color0Buffer, colorLayout) &&
+        getVertexRegion(geoData.color0Buffer, vertexCount, vertexRegions[VertexRegions::Color])) {
+      vertexRegions[VertexRegions::Color].ref->acquire(DxvkAccess::Read);
+      vertexRegions[VertexRegions::Color].ref->incRef();
+    }
+
     // Make sure we hold a ref to the index buffer while hashing.
     const Rc<DxvkBuffer> indexBufferRef = geoData.indexBuffer.buffer();
     if (indexBufferRef.ptr()) {
@@ -194,17 +245,7 @@ namespace dxvk {
     const size_t indexStride = geoData.indexBuffer.stride();
     const size_t indexDataSize = indexCount * indexStride;
 
-    // Assume the GPU changed the data via shaders, include the constant buffer data in hash
-    XXH64_hash_t vertexShaderHash = kEmptyHash;
-    if (m_parent->UseProgrammableVS() && useVertexCapture()) {
-      if (RtxOptions::geometryHashGenerationRule().test(HashComponents::GeometryDescriptor)) {
-        const D3D9CommonShader* pVertexShader = d3d9State().vertexShader->GetCommonShader();
-        // Hashed once when the shader was created.
-        vertexShaderHash = pVertexShader->GetBytecodeHash();
-        DxsoConstantMask kept;
-        vertexShaderHash = hashVertexShaderConstants(vertexShaderHash, keptConstants(kept));
-      }
-    }
+    const XXH64_hash_t vertexShaderHash = hashVertexShader();
 
     // Calculate this based on the RasterGeometry input data
     XXH64_hash_t geometryDescriptorHash = kEmptyHash;
@@ -224,7 +265,7 @@ namespace dxvk {
     return m_pGeometryWorkers->ScheduleOrRun([this, memoizationKey, vertexRegions, indexBufferRef = indexBufferRef.ptr(),
                                  pIndexData, indexStride, indexDataSize, indexCount,
                                  maxIndexValue, vertexShaderHash, geometryDescriptorHash,
-                                 vertexLayoutHash, selfCheck]() -> GeometryHashes {
+                                 vertexLayoutHash, selfCheck, colorLayout, vertexCount]() -> GeometryHashes {
       ScopedCpuProfileZone();
 
       GeometryHashes hashes;
@@ -233,6 +274,10 @@ namespace dxvk {
       hashes[HashComponents::GeometryDescriptor] = geometryDescriptorHash;
       hashes[HashComponents::VertexLayout] = vertexLayoutHash;
       hashes[HashComponents::VertexShader] = vertexShaderHash;
+
+      // hashGeometryData releases the regions, so the colors are read first.
+      const HashQuery& colors = vertexRegions[VertexRegions::Color];
+      hashes.meanVertexColor = vertex_color_tint::mean(colors.pBase, colors.stride, colors.size != 0 ? vertexCount : 0, colorLayout);
 
       // Index hash
       switch (indexStride) {
@@ -266,6 +311,10 @@ namespace dxvk {
             std::string differing;
             for (uint32_t i = 0; i < (uint32_t) HashComponents::Count; i++) {
               const HashComponents component = (HashComponents) i;
+              // Not from the buffers, and never taken from the memo.
+              if (component == HashComponents::VertexShader) {
+                continue;
+              }
               if (it->second[component] != hashes[component]) {
                 differing += str::format(differing.empty() ? "" : ", ", getHashComponentName(component), " ",
                                          std::hex, it->second[component], " -> ", hashes[component]);
@@ -291,11 +340,18 @@ namespace dxvk {
     });
   }
 
-  Future<AxisAlignedBoundingBox> D3D9Rtx::computeAxisAlignedBoundingBox(const RasterGeometry& geoData) {
+  Future<AxisAlignedBoundingBox> D3D9Rtx::computeAxisAlignedBoundingBox(const RasterGeometry& geoData, const XXH64_hash_t memoizationKey) {
     ScopedCpuProfileZone();
 
     if (!RtxOptions::needsMeshBoundingBox()) {
       return Future<AxisAlignedBoundingBox>();
+    }
+
+    if (memoizationKey != 0) {
+      std::lock_guard<dxvk::mutex> lock(m_geometryHashCacheMutex);
+      if (const auto it = m_geometryBoundsCache.find(memoizationKey); it != m_geometryBoundsCache.end()) {
+        return Future<AxisAlignedBoundingBox>::ready(AxisAlignedBoundingBox(it->second));
+      }
     }
 
     const void* pVertexData = geoData.positionBuffer.mapPtr((size_t)geoData.positionBuffer.offsetFromSlice());
@@ -309,7 +365,7 @@ namespace dxvk {
     auto vertexBuffer = geoData.positionBuffer.buffer().ptr();
     vertexBuffer->incRef();
 
-    return m_pGeometryWorkers->ScheduleOrRun([pVertexData, vertexCount, vertexStride, vertexBuffer]()->AxisAlignedBoundingBox {
+    return m_pGeometryWorkers->ScheduleOrRun([this, memoizationKey, pVertexData, vertexCount, vertexStride, vertexBuffer]()->AxisAlignedBoundingBox {
       ScopedCpuProfileZone();
 
 #if defined(_M_ARM64) || defined(_M_ARM64EC)
@@ -360,6 +416,14 @@ namespace dxvk {
 #endif
 
       vertexBuffer->decRef();
+
+      if (memoizationKey != 0) {
+        std::lock_guard<dxvk::mutex> lock(m_geometryHashCacheMutex);
+        if (m_geometryBoundsCache.size() >= kMaxGeometryHashCacheEntries) {
+          m_geometryBoundsCache.clear();
+        }
+        m_geometryBoundsCache[memoizationKey] = boundingBox;
+      }
 
       return boundingBox;
     });
