@@ -207,7 +207,7 @@ With those rules the body is byte-identical on x86 and x64 (MSVC aligns `uint64_
 ### 4.1 What the backend already has
 
 - `RasterGeometry` holds position, normal, texcoord, color, index, blend weight and blend index `RasterBuffer`s, each a buffer slice with offset, stride and `VkFormat`. It takes 16-bit indices and shared buffers.
-- `SceneInterface::createMesh(RasterGeometry&, const DxvkBuffer* adopt)` copies each referenced range once into a runtime-owned buffer, or keeps referencing an adopted buffer.
+- `SceneInterface::createMesh(RasterGeometry&, const DxvkBuffer* adopt, const RasterGeometry* previous)` copies each referenced range once into a runtime-owned buffer, or keeps referencing an adopted buffer. `previous`, the object's last mesh with adopted positions, hands its index buffer on while the topology stays the same.
 - `interleave_geometry` (compute) already decodes `R16G16_SFLOAT`, `R8G8B8A8_UNORM`, `A2B10G10R10_SNORM_PACK32` and the 32-bit float formats into the canonical layout.
 - `generateTriangleList` (compute) turns strips and fans into lists.
 - `gpu_skinning` skins on the GPU from float weights and byte indices.

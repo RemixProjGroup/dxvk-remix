@@ -35,6 +35,7 @@
 #include "rtx_opacity_micromap_manager.h"
 #include "rtx_scene_manager.h"
 #include "rtx_accel_manager.h"
+#include "rtx_blas_refit.h"
 #include "rtx_mesh_refresh.h"
 #include "rtx_point_instancer_system.h"
 #include "rtx_scene_interface.h"
@@ -798,6 +799,37 @@ namespace dxvk {
     }
   }
 
+  const char* AccelManager::buildCauseName(BuildCause cause) {
+    switch (cause) {
+    case BuildCause::NewGeometry:     return "new geometry";
+    case BuildCause::OtherSize:       return "other size";
+    case BuildCause::OtherTriangles:  return "other triangles";
+    case BuildCause::OtherFlags:      return "other build flags";
+    case BuildCause::HiddenVertices:  return "hidden vertices";
+    case BuildCause::MicromapBinding: return "micromap bound or removed";
+    case BuildCause::HadMicromap:     return "has a micromap";
+    case BuildCause::Compacted:       return "compacted";
+    case BuildCause::RefitLimit:      return "refit limit";
+    case BuildCause::Particles:       return "particles";
+    default:                          return "unknown";
+    }
+  }
+
+  void AccelManager::noteFullBuild(const RtInstance& instance, BuildCause cause) {
+    m_buildStats.dynamicBuiltBy[uint32_t(cause)]++;
+    if (RtxOptions::accelDirtyLogTopN() == 0) {
+      return;
+    }
+    const BlasEntry* blas = instance.getBlas();
+    BuildAttribution& a = m_buildAttribution[blas->input.getMaterialData().getColorTexture().getImageHash()];
+    if (a.total == 0) {
+      a.prims = blas->modifiedGeometryData.calculatePrimitiveCount();
+      a.samplePos = instance.surface.objectToWorld[3].xyz();
+    }
+    a.counts[uint32_t(cause)]++;
+    a.total++;
+  }
+
   void AccelManager::noteDirtyInstance(const RtInstance& instance, DirtyReason reason) {
     const BlasEntry* blas = instance.getBlas();
     if (blas == nullptr) {
@@ -839,6 +871,24 @@ namespace dxvk {
         " pos=(", a.samplePos.x, ", ", a.samplePos.y, ", ", a.samplePos.z, ")"));
     }
     m_dirtyAttribution.clear();
+
+    // [AccelBuilt]: whose own BLASes were fully built.
+    std::vector<std::pair<uint64_t, BuildAttribution>> built(m_buildAttribution.begin(), m_buildAttribution.end());
+    std::sort(built.begin(), built.end(), [](const auto& a, const auto& b) { return a.second.total > b.second.total; });
+    Logger::info(str::format("[AccelBuilt] ", built.size(), " color textures with full builds of geometry with a BLAS of its own over ", frames,
+      " frames; top ", std::min<size_t>(topN, built.size()), ":"));
+    for (size_t i = 0; i < built.size() && i < topN; ++i) {
+      const BuildAttribution& a = built[i].second;
+      std::string causes;
+      for (uint32_t cause = 0; cause < uint32_t(BuildCause::Count); ++cause) {
+        if (a.counts[cause] != 0) {
+          causes += str::format(causes.empty() ? "" : ", ", buildCauseName(BuildCause(cause)), " ", a.counts[cause]);
+        }
+      }
+      Logger::info(str::format("[AccelBuilt]   texture=0x", std::hex, built[i].first, std::dec, " total=", a.total, " (", causes, ") tris=", a.prims,
+        " pos=(", a.samplePos.x, ", ", a.samplePos.y, ", ", a.samplePos.z, ")"));
+    }
+    m_buildAttribution.clear();
 
     // [AccelSpatial]: how much the merged buckets overlap in world space.
     std::unordered_set<const RtInstance*> live(liveInstances.begin(), liveInstances.end());
@@ -1052,6 +1102,7 @@ namespace dxvk {
     const bool optHoldBoundOmms = RtxOptions::ommHoldBoundMicromaps();
     // See rtx_fork_d3d9_alpha.h.
     const bool optBindSharedBlasOmm = D3d9Alpha::bindSharedBlas();
+    const uint32_t optChangingGeometryFrames = OpacityMicromapOptions::changingGeometryFrames();
     const bool d3d9AlphaStats = D3d9Alpha::statsActive();
     if (d3d9AlphaStats) {
       D3d9Alpha::noteFrame();
@@ -1063,6 +1114,22 @@ namespace dxvk {
     // surfaces instead of before them (see emitDynamicInstances).
     const bool deferDynamicEmission = RtxOptions::stableSurfaceOrder();
     const VkBuildAccelerationStructureFlagsKHR optExtraBlasFlags = additionalAccelerationStructureFlags() | compactionBuildFlag();
+
+    // Geometry that is not being refit can take trace-optimised flags (built once, traced
+    // every frame). If it starts changing, the flag mismatch fails validateUpdateMode and
+    // the BLAS is rebuilt with refit-able flags.
+    // "Not refit" = its vertex data has not changed since the frame it was created.
+    const auto ownBlasFlags = [&](const BlasEntry& blasEntry) -> VkBuildAccelerationStructureFlagsKHR {
+      const bool useFastTrace = (optPreferFastTraceForStaticBlas || blasEntry.sharedModel) &&
+        blasEntry.input.getSkinningState().numBones == 0 &&
+        blasEntry.frameCreated != kInvalidFrameIndex &&
+        blasEntry.frameLastUpdated == blasEntry.frameCreated;
+      return (useFastTrace
+          ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR
+          : (VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR))
+        | (blasEntry.sharedModel ? VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR : 0)
+        | optExtraBlasFlags;
+    };
 
     // Clean cached buckets keep their membership until something dirties them, so a change of
     // rtx.mergedBucketCellSize re-buckets everything once.
@@ -1500,7 +1567,6 @@ namespace dxvk {
     blasRangesToBuild.clear();
 
     m_surfaceTable.clear();
-    m_primitiveCountsStale = true;
     m_pointInstancerBatches.clear();
     m_pointInstancers.clear();
     m_droppedSurfaces.ordinary = 0;
@@ -1812,7 +1878,9 @@ namespace dxvk {
       // A deforming entry is rebuilt or refit in place every frame, so it gets its own BLAS at once
       // instead of after the chronic-dirty streak, and never dirties a merged bucket.
       const bool promoteDeforming = promotableGeometry && blasEntry->deforming;
-      const bool promoteToOwnBlas = promoteMoved || promoteToggled || promoteChronic || promoteDeforming;
+      const bool promoteModel = promotableGeometry && blasEntry->sharedModel;
+      m_hasSharedModels = m_hasSharedModels || promoteModel;
+      const bool promoteToOwnBlas = promoteMoved || promoteToggled || promoteChronic || promoteDeforming || promoteModel;
 
       const bool forceMergedBlas = !promoteToOwnBlas &&
                                    (blasEntry->buildGeometries.size() > 1 ||                                       // Currently we use multiple build geometries for particle billboards, which we prefer to merge into large BLAS
@@ -2098,6 +2166,15 @@ namespace dxvk {
           ommsCompatible = false;
         }
 
+        // The same holds for any other geometry whose vertices keep changing. The first upload is not a change.
+        if (optChangingGeometryFrames != 0) {
+          const bool changed = blasEntry->frameLastUpdated == currentFrame && blasEntry->frameLastUpdated != blasEntry->frameCreated;
+          if (blasEntry->vertexChanges.update(changed, currentFrame, optChangingGeometryFrames)) {
+            m_buildStats.changingWithoutOmm += ommsCompatible ? 1 : 0;
+            ommsCompatible = false;
+          }
+        }
+
         if (ommsCompatible) {
           ommBindTried = true;
           RtInstance* exemplarInstance = uniqueBlasEntry.instances[0];
@@ -2137,9 +2214,9 @@ namespace dxvk {
               forceRebuild = held.size() != 1 || held[0].buffers.ptr() != boundOmmBuffers;
             }
           }
-        } else if (blasEntry->dynamicBlas.ptr() && blasEntry->dynamicBlas->opacityMicromapSourceHash != kEmptyHash) {
+        } else {
           // If we had a OMM bound at some point, but now that OMM is invalid, force a rebuild
-          forceRebuild = true;
+          forceRebuild = blasEntry->dynamicBlas.ptr() && blasEntry->dynamicBlas->opacityMicromapSourceHash != kEmptyHash;
           // Clear stale OMM binding from cached geometry data
           blasEntry->buildGeometries[0].geometry.triangles.pNext = nullptr;
         }
@@ -2193,17 +2270,10 @@ namespace dxvk {
           const XXH64_hash_t boundOpacityMicromapHash = m_dynamicOmmScratch[uniqueBlasIdx].boundHash;
           const bool forceRebuild = m_dynamicOmmScratch[uniqueBlasIdx].forceRebuild;
           blasEntry->buildGeometries[0].geometry.triangles.transformData.deviceAddress = 0;
-          const bool useFastTrace = optPreferFastTraceForStaticBlas &&
-            blasEntry->input.getSkinningState().numBones == 0 &&
-            blasEntry->frameCreated != kInvalidFrameIndex &&
-            blasEntry->frameLastUpdated == blasEntry->frameCreated;
           VkAccelerationStructureBuildGeometryInfoKHR buildInfo {};
           buildInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
           buildInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-          buildInfo.flags = (useFastTrace
-              ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR
-              : (VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR))
-            | optExtraBlasFlags;
+          buildInfo.flags = ownBlasFlags(*blasEntry);
           buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
           buildInfo.geometryCount = 1;
           buildInfo.pGeometries = blasEntry->buildGeometries.data();
@@ -2276,22 +2346,10 @@ namespace dxvk {
       // geometry changes), and that slot now holds some other instance's transform.
       blasEntry->buildGeometries[0].geometry.triangles.transformData.deviceAddress = 0;
 
-      // Geometry that is not being refit can take trace-optimised flags (built once, traced
-      // every frame). If it starts changing, the flag mismatch fails validateUpdateMode below and
-      // the BLAS is rebuilt with refit-able flags.
-      // "Not refit" = its vertex data has not changed since the frame it was created.
-      const bool useFastTrace = optPreferFastTraceForStaticBlas &&
-        blasEntry->input.getSkinningState().numBones == 0 &&
-        blasEntry->frameCreated != kInvalidFrameIndex &&
-        blasEntry->frameLastUpdated == blasEntry->frameCreated;
-
       VkAccelerationStructureBuildGeometryInfoKHR buildInfo {};
       buildInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
       buildInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-      buildInfo.flags = (useFastTrace
-          ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR
-          : (VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR))
-        | optExtraBlasFlags;
+      buildInfo.flags = ownBlasFlags(*blasEntry);
       buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
       buildInfo.geometryCount = 1;
       buildInfo.pGeometries = blasEntry->buildGeometries.data();
@@ -2310,6 +2368,9 @@ namespace dxvk {
       // can never be refit, even when the build size happens to match.
       bool build = forceRebuild || !selectedBlas.ptr() || selectedBuildSize != sizeInfo.accelerationStructureSize ||
                    blasEntry->frameTopologyChanged == currentFrame;
+      BuildCause buildCause = !selectedBlas.ptr() ? BuildCause::NewGeometry
+        : blasEntry->frameTopologyChanged == currentFrame ? BuildCause::OtherTriangles
+        : forceRebuild ? BuildCause::MicromapBinding : BuildCause::OtherSize;
 
       // Validate that the selected blas is compatible with the current build info for update purposes
       bool update = blasEntry->frameLastUpdated == currentFrame;
@@ -2317,6 +2378,14 @@ namespace dxvk {
         // If an update is requested but the BLAS is not compatible with the current build info then force a rebuild
         update = false;
         build = true;
+        buildCause = BuildCause::OtherFlags;
+      }
+      const RasterGeometry& hiddenSetGeometry = blasEntry->input.getGeometryData();
+      if (update && !build && !blasRefitAllowed(hiddenSetGeometry.hiddenSetMayChange, hiddenSetGeometry.hiddenSetKey, selectedBlas->hiddenSetKey)) {
+        update = false;
+        build = true;
+        buildCause = BuildCause::HiddenVertices;
+        m_buildStats.hiddenVertexRebuilds++;
       }
 
       // An opacity micromap bound before or after the update requires a full build: updating a BLAS that contains
@@ -2324,12 +2393,14 @@ namespace dxvk {
       if (update && !build && (selectedBlas->hasOmm || blasEntry->buildGeometries[0].geometry.triangles.pNext != nullptr)) {
         update = false;
         build = true;
+        buildCause = BuildCause::HadMicromap;
       }
 
       // rtx.compactStableBlas: a compacted BLAS has no room for a build and is not refit.
       // Any GPU work on it goes into a fresh full-size BLAS instead (build always allocates one).
       if (selectedBlas.ptr() && selectedBlas->isCompacted() && update) {
         update = false;
+        buildCause = build ? buildCause : BuildCause::Compacted;
         build = true;
       }
 
@@ -2343,6 +2414,7 @@ namespace dxvk {
           !blasEntry->input.getSkinningState().wind.has_value()) {
         update = false;
         build = true;
+        buildCause = BuildCause::RefitLimit;
         m_buildStats.refitLimitRebuilds++;
       }
 
@@ -2362,6 +2434,7 @@ namespace dxvk {
           update = false;
           build = true;
           particleRebuild = true;
+          buildCause = BuildCause::Particles;
           m_buildStats.particleRebuilds++;
         }
       }
@@ -2405,12 +2478,15 @@ namespace dxvk {
           buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR;
           selectedBlas->refitCount++;
           m_buildStats.dynamicRefit++;
+          m_buildStats.hiddenVertexRefits += hiddenSetGeometry.hiddenSetMayChange ? 1 : 0;
         } else {
           selectedBlas->refitCount = 0;
           m_buildStats.dynamicBuilt++;
+          noteFullBuild(*uniqueBlasEntry.instances[0], buildCause);
         }
         selectedBlas->noteBuilt(currentFrame);
         selectedBlas->builtPose = blasEntry->skinnedPose;
+        selectedBlas->hiddenSetKey = hiddenSetGeometry.hiddenSetMayChange ? hiddenSetGeometry.hiddenSetKey : 0;
         selectedBlas->uncompactedSize = 0; // never compacted here: compacted ones are replaced above
         selectedBlas->hasOmm = boundOpacityMicromapHash != kEmptyHash;
         retireBoundOmms(ctx, *selectedBlas);
@@ -3290,6 +3366,8 @@ namespace dxvk {
       XXH64_hash_t vertexHash;
       XXH64_hash_t indexHash;
       XXH64_hash_t boneHash;
+      // Captured world-space positions also follow the vertex shader's constants, which the input's hashes do not show.
+      XXH64_hash_t shaderHash;
       VkTransformMatrixKHR transform;
       uint32_t primitiveCount;
       uint32_t pad;
@@ -3349,8 +3427,23 @@ namespace dxvk {
       };
 
       XXH64_hash_t newTopologyHash = kEmptyHash;
+      // The hidden-set keys of every geometry that can hide vertices, combined in bucket order. The positions of each of
+      // them in the BLAS must hide what they hide now, whether or not they are updated this frame.
+      uint64_t bucketHiddenSetKey = 0;
+      bool bucketHiddenSetKnown = true;
+      bool bucketHidesVertices = false;
+      bool bucketUpdatesHiddenSet = false;
       for (uint32_t geometryIndex = 0; geometryIndex < bucket->geometries.size(); ++geometryIndex) {
         const BlasEntry* blasEntry = bucket->originalInstances[geometryIndex]->getBlas();
+        const RasterGeometry& geometry = blasEntry->input.getGeometryData();
+        if (geometry.hiddenSetMayChange) {
+          bucketHidesVertices = true;
+          bucketHiddenSetKnown = bucketHiddenSetKnown && geometry.hiddenSetKey != 0;
+          const uint64_t part[2] = { geometryIndex, geometry.hiddenSetKey };
+          bucketHiddenSetKey = XXH3_64bits_withSeed(part, sizeof(part), bucketHiddenSetKey);
+          // Geometry that is not updated this frame keeps its positions, and with them its triangles' active states.
+          bucketUpdatesHiddenSet = bucketUpdatesHiddenSet || blasEntry->frameLastUpdated == currentFrame;
+        }
         const TopologyHashData topologyHashData {
           newTopologyHash,
           blasEntry->modifiedGeometryData.hashes[HashComponents::Indices],
@@ -3431,6 +3524,8 @@ namespace dxvk {
           hashData.vertexHash = geoHashes[HashComponents::VertexPosition];
           hashData.indexHash = geoHashes[HashComponents::Indices];
           hashData.boneHash = blasEntry->modifiedGeometryData.lastBoneHash;
+          hashData.shaderHash = blasEntry->input.getGeometryData().worldSpacePositions
+            ? geoHashes[HashComponents::VertexShader] : kEmptyHash;
           hashData.transform = inst->getVkInstance().transform;
           hashData.primitiveCount = bucket->primitiveCounts[gi];
         }
@@ -3442,6 +3537,7 @@ namespace dxvk {
               &BucketGeometryContentHashData::vertexHash,
               &BucketGeometryContentHashData::indexHash,
               &BucketGeometryContentHashData::boneHash,
+              &BucketGeometryContentHashData::shaderHash,
               &BucketGeometryContentHashData::transform,
               &BucketGeometryContentHashData::primitiveCount,
               &BucketGeometryContentHashData::pad>(contentHashData.data(), contentHashData.size());
@@ -3465,6 +3561,19 @@ namespace dxvk {
           maxRefits != 0 && selectedBlas->refitCount >= maxRefits) {
         buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
         m_buildStats.refitLimitRebuilds++;
+      }
+
+      const uint64_t writtenHiddenSetKey = bucketHidesVertices && bucketHiddenSetKnown ? bucketHiddenSetKey : 0;
+      if (!canSkipBuild && buildInfo.mode == VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR && bucketUpdatesHiddenSet) {
+        if (blasRefitAllowed(true, writtenHiddenSetKey, selectedBlas->hiddenSetKey)) {
+          m_buildStats.hiddenVertexRefits++;
+        } else {
+          buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+          m_buildStats.hiddenVertexRebuilds++;
+        }
+      }
+      if (!canSkipBuild) {
+        selectedBlas->hiddenSetKey = writtenHiddenSetKey;
       }
 
       if (canSkipBuild) {
@@ -3719,6 +3828,52 @@ namespace dxvk {
       // Write billboard data
       ctx->writeToBuffer(m_billboardsBuffer, 0, numActiveBillboards * sizeof(MemoryBillboard), memoryBillboards.data());
     }
+
+    if (logParticles()) {
+      logParticleInstances(instanceManager);
+    }
+  }
+
+  void AccelManager::logParticleInstances(const InstanceManager& instanceManager) const {
+    const uint32_t frame = m_device->getCurrentFrameId();
+    std::string lines;
+    uint32_t count = 0;
+    for (const RtInstance* pInstance : instanceManager.getInstanceTable()) {
+      if (!pInstance->testCategoryFlags(InstanceCategories::Particle)) {
+        continue;
+      }
+      ++count;
+      const VkAccelerationStructureInstanceKHR& instance = pInstance->getVkInstance();
+      const BlasEntry* pEntry = pInstance->getBlas();
+      const PooledBlas* pBlas = pEntry != nullptr ? pEntry->dynamicBlas.ptr() : nullptr;
+      std::string place = "no TLAS";
+      for (int t = 0; t < Tlas::Count && pBlas != nullptr; ++t) {
+        for (const VkAccelerationStructureInstanceKHR& entry : m_mergedInstances[t]) {
+          if (entry.accelerationStructureReference == pBlas->accelerationStructureReference) {
+            place = str::format("TLAS ", t, " mask 0x", std::hex, uint32_t(entry.mask), std::dec, " surface ", uint32_t(entry.instanceCustomIndex) & uint32_t(CUSTOM_INDEX_SURFACE_MASK));
+          }
+        }
+      }
+      const Vector3 position = pInstance->getWorldPosition();
+      lines += str::format("\n  #", pInstance->getId(), pInstance->isHidden() ? " hidden" : "", pInstance->isMarkedForGC() ? " leaving" : "",
+                           " ", place, " | mask 0x", std::hex, uint32_t(instance.mask), " flags 0x", uint32_t(instance.flags), std::dec,
+                           " | at (", position.x, ", ", position.y, ", ", position.z, ") | instance updated ",
+                           int32_t(pInstance->getFrameLastUpdated() - frame));
+      if (pEntry != nullptr) {
+        const RaytraceGeometry& geometry = pEntry->modifiedGeometryData;
+        lines += str::format(", vertices updated ", int32_t(pEntry->frameLastUpdated - frame), " | ", geometry.calculatePrimitiveCount(),
+                             " triangles, ", geometry.vertexCount, " vertices at 0x", std::hex,
+                             geometry.positionBuffer.defined() ? geometry.positionBuffer.getDeviceAddress() : 0, std::dec);
+      }
+      if (pBlas != nullptr) {
+        lines += str::format(" | BLAS 0x", std::hex, pBlas->accelerationStructureReference, std::dec, " built ", int32_t(pBlas->frameLastBuilt - frame),
+                             ", refits ", pBlas->refitCount, pBlas->hasOmm ? ", with opacity micromap" : "");
+      } else {
+        lines += " | no BLAS";
+      }
+    }
+    Logger::info(str::format("[Particles] frame ", frame, ": ", count, " particle instances, TLAS entries ", m_mergedInstances[Tlas::Opaque].size(),
+                             " and ", m_mergedInstances[Tlas::Unordered].size(), lines));
   }
 
   void AccelManager::dispatchPointInstancerCulling(Rc<DxvkContext> ctx, const CameraManager& cameraManager,
@@ -3935,6 +4090,25 @@ namespace dxvk {
     }
   }
 
+  // The number of prefix sum IDs a surface takes: one per triangle, or none when the surface cannot emit light. The NEE
+  // cache is the only reader of the IDs and holds emissive triangles only, so many copies of a dense model without
+  // emission do not use up the PRIMITIVE_INDEX_BIT_COUNT bits of an ID.
+  static uint32_t countPrimitiveIds(const RtInstance& instance, const SceneManager& scene) {
+    const RtSurface& surface = instance.surface;
+    if (!instance.usesUnorderedApproximations() && !surface.isEmissive && !surface.alphaState.emissiveBlend) {
+      const RtSurfaceMaterial* material = scene.getSurfaceMaterialOrNull(surface.surfaceMaterialIndex);
+      if (material != nullptr && material->getType() == RtSurfaceMaterialType::Opaque &&
+          !material->getOpaqueSurfaceMaterial().getEnableEmission()) {
+        return 0;
+      }
+    }
+    uint32_t primitiveCount = 0;
+    for (const auto& buildRange : instance.getBlas()->buildRanges) {
+      primitiveCount += buildRange.primitiveCount;
+    }
+    return primitiveCount;
+  }
+
   // Uploads this frame's primitive-ID prefix sum. The buffer of the last call keeps the previous frame's.
   void AccelManager::uploadPrimitiveIdPrefixSum(const Rc<DxvkContext>& ctx) {
     m_currentPrefixSum ^= 1;
@@ -3952,8 +4126,8 @@ namespace dxvk {
     slot_ranges::addPrefixSumRun(current.table, { m_surfaceTable.slotCount(), 1 }, 0, primitiveOffset, PRIMITIVE_INDEX_MAX_VALUE);
 
     if (primitiveOffset > PRIMITIVE_INDEX_MAX_VALUE) {
-      ONCE(Logger::warn(str::format("The scene has ", primitiveOffset, " triangles counting every point instancer copy, and the NEE cache can "
-        "address ", PRIMITIVE_INDEX_MAX_VALUE, ". It does not sample the emissive triangles of the surfaces past that.")));
+      ONCE(Logger::warn(str::format("The scene has ", primitiveOffset, " triangles on surfaces that can emit light, counting every point instancer "
+        "copy, and the NEE cache can address ", PRIMITIVE_INDEX_MAX_VALUE, ". It does not sample the emissive triangles of the surfaces past that.")));
     }
 
     DxvkBufferCreateInfo info;
@@ -3990,11 +4164,11 @@ namespace dxvk {
     state.previousIndices.resize(runCount);
     const bool gatherParticles = RtxOptions::trackParticleObjects();
     state.particles.resize(gatherParticles ? runCount : 0);
-    const bool gatherPrimitiveCounts = m_primitiveCountsStale;
     m_primitiveCounts.resize(runCount);
 
     // Writes each record's SCCR shell slot. SceneManager::prepareSceneData already ran the shell manager's frame.
     const SccrShellManager& sccrShell = m_device->getCommon()->metaSccrShell();
+    const SceneManager& scene = m_device->getCommon()->getSceneManager();
 
     constexpr uint32_t kChunk = 512;
     const uint32_t chunkCount = (runCount + kChunk - 1) / kChunk;
@@ -4015,13 +4189,8 @@ namespace dxvk {
         sccrShell.patchSurfaceRecord(m_surfaceRecords.record(r), instance);
         m_surfaceRecords.noteRecord(r);
 
-        if (gatherPrimitiveCounts) {
-          uint32_t primitiveCount = 0;
-          for (const auto& buildRange : instance.getBlas()->buildRanges) {
-            primitiveCount += buildRange.primitiveCount;
-          }
-          m_primitiveCounts[r] = primitiveCount;
-        }
+        // Counted in every frame, because a surface can start or stop to emit light while the table stays.
+        m_primitiveCounts[r] = countPrimitiveIds(instance, scene);
 
         if (gatherParticles) {
           // Only objects that use unordered approximations. Some generate a set of billboards that each take a slot, and
@@ -4071,7 +4240,6 @@ namespace dxvk {
     } else {
       concurrency::parallel_for<uint32_t>(0, chunkCount, processChunk);
     }
-    m_primitiveCountsStale = false;
 
     m_particleSurfaces.clear();
     for (const ParticleSurfaces& particles : state.particles) {
@@ -4138,6 +4306,7 @@ namespace dxvk {
 
     uint32_t recordMismatches = 0, prefixSumMismatches = 0, mappingMismatches = 0, splitInstances = 0;
     const SccrShellManager& sccrShell = m_device->getCommon()->metaSccrShell();
+    const SceneManager& scene = m_device->getCommon()->getSceneManager();
     const std::vector<uint32_t> prefixSum = m_primitiveIdPrefixSums[m_currentPrefixSum].table.uploadedEntries();
     std::vector<unsigned char> record(kSurfaceGPUSize);
     std::unordered_set<const RtInstance*> seen;
@@ -4169,9 +4338,7 @@ namespace dxvk {
       }
 
       prefixSumMismatches += prefixSum[i] != std::min<uint64_t>(running, PRIMITIVE_INDEX_MAX_VALUE) ? 1 : 0;
-      for (const auto& buildRange : instance.getBlas()->buildRanges) {
-        running += buildRange.primitiveCount;
-      }
+      running += countPrimitiveIds(instance, scene);
     }
     prefixSumMismatches += prefixSum.size() != size_t(surfaceCount) + 1 ||
       prefixSum[surfaceCount] != std::min<uint64_t>(running, PRIMITIVE_INDEX_MAX_VALUE) ? 1 : 0;
@@ -4925,7 +5092,8 @@ namespace dxvk {
       ++i;
     }
 
-    const bool enabled = RtxOptions::compactStableBlas() || vram_budget::forceBlasCompaction();
+    // With both off, only the BLASes of shared models carry the build flag a compaction needs.
+    const bool enabled = RtxOptions::compactStableBlas() || vram_budget::forceBlasCompaction() || m_hasSharedModels;
     if (!enabled && m_compactionQueries.empty()) {
       return;
     }

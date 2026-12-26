@@ -26,7 +26,9 @@ Word 0 is the flags word (`SURFACE_MATERIAL_EXTENSION_FLAG_*` in `shared_constan
 | 31 | vertex weight channels | `DETAIL_NORMAL_VERTEX_WEIGHT` (11), (12) |
 
 Bits 2-3 are the transmittance flags. Bit 13, `SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY`, says that entry B follows
-at the entry's index + 1. Bits 14 and 15 are free.
+at the entry's index + 1. Bit 14, `SURFACE_MATERIAL_EXTENSION_FLAG_SHADER_LAYERS`, says that the layer entries of a
+layered albedo follow, after entry B when there is one: two to four for each pass mixed into the surface, up to 16
+([ShaderLayers.md](ShaderLayers.md), "The record"). Bit 15 is free.
 
 The core material side table copies words 0-15 of entry A, so a flag in word 0 is visible there too.
 
@@ -66,8 +68,8 @@ entry B reads nothing more than before. Entry A reports B's coat-weight texture 
 
 - `RtSubsurfaceMaterial` keeps B's words with entry A (`setDielectricSpecular`, `setSpecularOcclusion`, `setOpenPbr`, `setCoat`, `setCoatWeightSources`) and makes the
   B entry with `bsdfEntry()`. Entry A has a B entry when any B flag is set.
-- `SceneManager::trackSurfaceExtension` stores the pair with `SparseUniqueCache::trackWithSuccessor`: entry A goes in
-  the cache's map, and entry B is appended right after it without a map entry. Entry A's hash folds in B's words, so two
+- `SceneManager::trackSurfaceExtension` stores the pair with `SparseUniqueCache::trackWithSuccessors`: entry A goes in
+  the cache's map, and entry B and any layer entries are appended right after it without a map entry. Entry A's hash folds in B's words, so two
   materials share a pair only when both entries match. The extension cache is never freed entry by entry, so a pair is
   never split.
 - A live material update (`remixapi_UpdateMaterial`) writes entry A in place and, when it has a B entry, writes B into

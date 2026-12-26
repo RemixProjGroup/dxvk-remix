@@ -98,6 +98,10 @@ Surface coreVisibilityLoadSurfaceGeometry(uint surfaceIndex, bool usePreviousTLA
   surface.data8 = surfaces[surfaceIndex].data8;
   surface.data9 = surfaces[surfaceIndex].data9;
   surface.data10 = surfaces[surfaceIndex].data10;
+  // A texture cutout's channel and sampler, and its mask texture.
+  surface.data13.z = surfaces[surfaceIndex].data13.z &
+    ((0x3u << SURFACE_CUTOUT_CHANNEL_SHIFT) | (0x3FFu << SURFACE_CUTOUT_SAMPLER_LOW_SHIFT) | SURFACE_CUTOUT_SAMPLER_HIGH_BIT);
+  surface.data15.w = surfaces[surfaceIndex].data15.w & 0xFFFF0000u;
 
   // As handleVisibilityVertex sets them.
   surface.hashPacked = 0;
@@ -202,7 +206,8 @@ void coreVisibilityLoadAlbedoOpacity(
 }
 
 // Returns the opacity opaqueSurfaceMaterialInteractionCreate gives this candidate, which is what handleVisibilityVertex uses.
-float coreVisibilityCalcOpacity(CoreSurfaceMaterial core, LegacyTextureOps ops, SurfaceInteraction surfaceInteraction)
+// geometrySurface is the candidate's surface from coreVisibilityLoadSurfaceGeometry, for its texture cutout.
+float coreVisibilityCalcOpacity(CoreSurfaceMaterial core, LegacyTextureOps ops, Surface geometrySurface, SurfaceInteraction surfaceInteraction)
 {
   vec3 albedo;
   float opacity;
@@ -221,6 +226,7 @@ float coreVisibilityCalcOpacity(CoreSurfaceMaterial core, LegacyTextureOps ops, 
   SurfaceInteraction opsSurfaceInteraction = surfaceInteraction;
   opaqueSurfaceMaterialApplyTextureOperations(flagsOnly, coreVisibilityMaterialSurface(core, ops), opsSurfaceInteraction,
     albedo, opacity, emissiveBlendOverrideInfluence);
+  surfaceApplyCutout(geometrySurface, surfaceInteraction, opacity);
   return opacity;
 }
 
@@ -292,5 +298,5 @@ vec3 handleVisibilityVertexCore<let VisibilityMode : uint>(Ray ray, RayHitInfo r
   // Alpha-test reads use the coarse visibility mip. This does nothing when the option is off.
   visibilityApplyCoarseAlphaFootprint(surfaceInteraction);
 
-  return vec3(1.0f - coreVisibilityCalcOpacity(core, ops, surfaceInteraction));
+  return vec3(1.0f - coreVisibilityCalcOpacity(core, ops, surface, surfaceInteraction));
 }

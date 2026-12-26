@@ -26,6 +26,16 @@ The bridge client waits after the semaphore and before it returns to the game. T
 
 The runtime posts the limit to the client over the Remix message channel (`kFrameRateLimitMsgName`, the limit in `wParam`) whenever it changes. The server does not set a Reflex interval in this case, so the game is never limited twice. Reflex still runs its low-latency sleep in the server when `rtx.reflexMode` asks for it.
 
+## A late answer from Reflex
+
+`RtxReflex::sleep()` asks the NVIDIA driver to signal a semaphore when the next frame should start, and waits for it. The driver answers from a thread of its own that enters the kernel driver. While another program or the driver itself holds the kernel driver, for example to read the graphics card's temperature or power draw, that thread waits, and the answer comes up to 50 ms late although the graphics card has nothing left to do. This also happens with `rtx.reflexMode` at None, because the sleep is still called then.
+
+`WaitLimit` (`src/util/util_wait_limit.h`) therefore ends the wait after 1.5 times its usual length plus 2 ms, or after the Reflex frame rate limit's interval plus 2 ms if that is longer. A sleep that really has to become longer reaches the limit, which raises the usual length, so it is granted in full within a few frames. A signal that comes after its wait ended does no harm: every sleep asks for a higher value than the one before. The log says once per 3600 frames how often the limit was used:
+
+```
+[Reflex] the driver answered late in 21 of 3600 frames, which went on without it. A sleep usually takes 3.1 ms.
+```
+
 ## Holding the frame start
 
 `FramePacer::waitForFrameStart` (`src/util/util_frame_pacer.h`) keeps a schedule of deadlines one interval apart and returns at each one.

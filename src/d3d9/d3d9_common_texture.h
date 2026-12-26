@@ -5,6 +5,7 @@
 #include "d3d9_caps.h"
 
 #include "../dxvk/dxvk_device.h"
+#include "../dxvk/rtx_render/rtx_material_probe_math.h"
 
 #include "../util/util_bit.h"
 #include "../frontends/translator/resource_stamp.h"
@@ -340,7 +341,23 @@ namespace dxvk {
 
     bool IsAnySubresourceLocked() const { return m_locked.any(); }
 
-    void SetWrittenByGPU(UINT Subresource, bool value) { m_wasWrittenByGPU.set(Subresource, value); }
+    void SetWrittenByGPU(UINT Subresource, bool value) {
+      m_wasWrittenByGPU.set(Subresource, value);
+      // Another write follows, so the number of an earlier read-back no longer tells when the data is complete.
+      if (value && Subresource < m_readBackSeqs.size())
+        m_readBackSeqs[Subresource] = 0;
+    }
+
+    // The CS sequence number at which the last GetRenderTargetData copy into this subresource has been
+    // submitted. 0 when something else wrote to it last.
+    void SetReadBackSequenceNumber(UINT Subresource, uint64_t Seq) {
+      if (Subresource < m_readBackSeqs.size())
+        m_readBackSeqs[Subresource] = Seq;
+    }
+
+    uint64_t GetReadBackSequenceNumber(UINT Subresource) const {
+      return Subresource < m_readBackSeqs.size() ? m_readBackSeqs[Subresource] : 0ull;
+    }
 
     bool WasWrittenByGPU(UINT Subresource) const { return m_wasWrittenByGPU.get(Subresource); }
 
@@ -353,6 +370,10 @@ namespace dxvk {
     const Rc<DxvkImageView>& GetSampleView(bool srgb) const {
       return m_sampleView.Pick(srgb && IsSrgbCompatible());
     }
+
+    // Returns a view of the sample view with its colour forced as the material probe asks, or the sample view for
+    // Op::Real. Alpha keeps the sample view's mapping. See documentation/ShaderMaterialProbe.md, "Forced textures".
+    const Rc<DxvkImageView>& GetProbeView(bool srgb, material_probe::Op op);
 
     VkImageLayout DetermineRenderTargetLayout() const {
       return m_image != nullptr &&
@@ -409,6 +430,10 @@ namespace dxvk {
     void PreLoadSubresource(UINT Subresource);
 
     void SetupForRtx();
+    // Reads remixAverage from the buffers the contents are uploaded from.
+    void ReadAverageFrom(const D3D9CommonTexture& source);
+    // Reads remixAlpha from the largest level's buffer.
+    void ReadAlphaFrom(const D3D9CommonTexture& source);
     void SetupForRtxFrom(const D3D9CommonTexture* source);
     void ClearHash();
     
@@ -481,6 +506,30 @@ namespace dxvk {
     // D3D9 v2: never-reused object id. Draws key the texture by (id, image hash).
     uint64_t remixResourceId = translator::nextStamp();
 
+    // With rtx.worldSpaceCapture.logChangingConstants, counts full refills whose contents differ from the hashed ones.
+    // Such a refill keeps the first hash, so the texture keeps the material of its first contents.
+    uint32_t hashedRefills = 0;
+
+    // Counts the uploads of new contents, so the terrain bake's draw key sees a refill that keeps the first image hash.
+    uint32_t remixUploads = 0;
+
+    // The D3D9 frame in which the material probe last saw this texture bound as a render target or written by StretchRect.
+    uint32_t remixWrittenFrame = UINT32_MAX;
+    // The last frame in which a captured draw sampled this texture without it being written in that frame or the one
+    // before (rtx.worldSpaceCapture.textureRolesFromShader).
+    uint32_t remixKeptFrame = UINT32_MAX;
+    // The material probe forced this texture, so a later upload marks it as written at run time.
+    bool remixProbeSampled = false;
+    bool remixProbeRewritten = false;
+
+    // The average colour of the texture's contents, for rtx.worldSpaceCapture.secondTextureTint. Read at each upload while
+    // rtx.worldSpaceCapture is enabled.
+    material_probe::AverageColour remixAverage;
+
+    // How much of the texture is half transparent and how much is clear, for rtx.solidBlendedCutouts and
+    // rtx.cutoutTransmission. Read at each upload while one of them is on.
+    material_probe::AlphaShares remixAlpha;
+
   private:
 
     D3D9DeviceEx*                 m_device;
@@ -497,6 +546,9 @@ namespace dxvk {
     D3D9SubresourceArray<
       uint64_t>                   m_seqs = { };
 
+    D3D9SubresourceArray<
+      uint64_t>                   m_readBackSeqs = { };
+
     D3D9_VK_FORMAT_MAPPING        m_mapping;
 
     bool                          m_shadow; //< Depth Compare-ness
@@ -509,6 +561,10 @@ namespace dxvk {
     bool                          m_hazardous = false;
 
     D3D9ColorView                 m_sampleView;
+
+    // The material probe's forced views and the sample view they were made from.
+    Rc<DxvkImageView>             m_probeBase;
+    std::array<Rc<DxvkImageView>, 5> m_probeViews;
 
     D3D9SubresourceBitset         m_locked = { };
 

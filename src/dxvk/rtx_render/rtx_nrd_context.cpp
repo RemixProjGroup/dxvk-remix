@@ -1123,6 +1123,7 @@ namespace dxvk {
   }
 
   void NRDContext::destroyPipelines() {
+    DxvkDescriptorPool::noteSetLayoutDestroyed();
     for (auto& pipeline : m_computePipelines) {
       m_vkd->vkDestroyPipeline(m_vkd->device(), pipeline.pipeline, nullptr);
       m_vkd->vkDestroyPipelineLayout(m_vkd->device(), pipeline.pipelineLayout, nullptr);

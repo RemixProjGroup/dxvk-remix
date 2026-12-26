@@ -26,6 +26,7 @@
 #include <memory>
 #include <vulkan/vulkan.h>
 
+#include "../../util/util_wait_limit.h"
 #include "rtx_resources.h"
 #include "rtx_options.h"
 
@@ -122,8 +123,9 @@ namespace dxvk {
     /**
       * \brief: Performs a Reflex sleep, should be placed typically right before the present function finishes to block the
       * application from starting its next frame (since input sampling typically happens near the start of an application frame).
+      * The sleep ends early when the driver answers much later than usual.
       */
-    void sleep() const;
+    void sleep();
     /**
       * \brief: Sets the thread latency ping requests will be sent to. Should match the thread latencyPing is called from.
       */
@@ -208,6 +210,10 @@ namespace dxvk {
   
   private:
     VkSemaphore m_lowLatencySemaphore;
+    // The last value a sleep asked the driver to signal. Every sleep asks for a higher one, also when an earlier signal is
+    // still to come.
+    uint64_t m_sleepValue = 0;
+    WaitLimit m_sleepLimit;
 
     // Note: The ID of this Reflex instance refcount wise, needed for some singleton-esque behavior. Not needed
     // if this Reflex class is ever reworked to more of a singleton itself.

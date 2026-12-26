@@ -41,6 +41,19 @@ static const uint16_t kInvalidLightIdx = 0xffff;
 // Light BVH sampling, used by sampleLightRIS when rtx.lightSampling.mode = LightBVH.
 #include "rtx/algorithm/light_bvh.slangh"
 
+// rtx.viewModel.minLightDistance: a lamp the player carries is a few units from what the player holds, and by the inverse
+// square law it would light that object hundreds of times brighter than the ground. A point of a light that is nearer than
+// the limit gives a view model as much as it would from the limit: what a point gives falls with its squared distance, so
+// the ratio of the two squares moves it there. Its direction and all other surfaces stay as they are.
+void limitViewModelLightDistance(uint customIndex, vec3 position, inout LightSample lightSample)
+{
+  if (cb.viewModelMinLightDistance > 0.0f && (customIndex & CUSTOM_INDEX_IS_VIEW_MODEL) != 0)
+  {
+    const vec3 toLight = lightSample.position - position;
+    lightSample.radiance *= saturate(dot(toLight, toLight) / (cb.viewModelMinLightDistance * cb.viewModelMinLightDistance));
+  }
+}
+
 // Selects and samples from a light using RTXDI. Returns if the sample and the is valid or not
 // Note: Camera used only for resolution purposes in RTXDI offset calculations.
 bool sampleLightRTXDI(
@@ -91,6 +104,7 @@ bool sampleLightRTXDI(
   inverseSelectionPdf = reservoir.weightSum;
   portalID = reservoir.portalIdx;
   lightIdx = reservoir.lightIdx;
+  limitViewModelLightDistance(customIndex, primarySurfaceInteraction.position, lightSample);
 
   // Check if the light sample has a valid PDF
 
@@ -348,21 +362,31 @@ bool sampleLightRIS(
 {
   // Every non-RTXDI light selection (indirect NEE, fallback, subsurface) goes through here.
   // A lightBvhCandidateCount of 0 selects the indirect candidate count.
+  bool isValid = false;
   if (cb.lightSamplingMode == lightSamplingModeLightBvh)
   {
-    return sampleLightBvh(randomState, surfaceInteraction, opaqueSurfaceMaterialInteraction, viewDirection,
-                          lightBvhCandidateCount != 0 ? lightBvhCandidateCount : cb.lightBvhIndirectCandidateCount, lightSample, inverseSelectionPdf, lightIndex, customIndex);
+    isValid = sampleLightBvh(randomState, surfaceInteraction, opaqueSurfaceMaterialInteraction, viewDirection,
+                             lightBvhCandidateCount != 0 ? lightBvhCandidateCount : cb.lightBvhIndirectCandidateCount, lightSample, inverseSelectionPdf, lightIndex, customIndex);
+  }
+  else
+  {
+    switch(kSurfaceRISType)
+    {
+    case 0:
+      isValid = sampleLightBasicRIS(randomState, surfaceInteraction, opaqueSurfaceMaterialInteraction, lightSample, inverseSelectionPdf);
+      break;
+    case 1:
+      isValid = sampleLightAdvancedRIS(randomState, surfaceInteraction, opaqueSurfaceMaterialInteraction, viewDirection, lightSample, inverseSelectionPdf, lightIndex, customIndex);
+      break;
+    case 2:
+      isValid = sampleLightNaive(randomState, surfaceInteraction, lightSample, inverseSelectionPdf, lightIndex);
+      break;
+    }
   }
 
-  switch(kSurfaceRISType)
+  if (isValid)
   {
-  case 0:
-    return sampleLightBasicRIS(randomState, surfaceInteraction, opaqueSurfaceMaterialInteraction, lightSample, inverseSelectionPdf);
-  case 1:
-    return sampleLightAdvancedRIS(randomState, surfaceInteraction, opaqueSurfaceMaterialInteraction, viewDirection, lightSample, inverseSelectionPdf, lightIndex, customIndex);
-  case 2:
-    return sampleLightNaive(randomState, surfaceInteraction, lightSample, inverseSelectionPdf, lightIndex);
-  default:
-    return false;
+    limitViewModelLightDistance(customIndex, surfaceInteraction.position, lightSample);
   }
+  return isValid;
 }

@@ -25,9 +25,10 @@
 
 #include <unknwn.h>
 #include <d3d9.h>
+#include "image_shadow.h"
 #include "util_gdi.h"
 
-#include <queue>
+#include <optional>
 
 /*
  * IDirect3DSurface9 LSS Interceptor Class
@@ -46,9 +47,9 @@ class Direct3DSurface9_LSS: public Direct3DResource9_LSS<IDirect3DSurface9> {
     SharedHeap::AllocId bufId = SharedHeap::kInvalidId;
     SharedHeap::AllocId discardBufId = SharedHeap::kInvalidId;
   };
-  std::queue<LockInfo> m_lockInfoQueue;
+  std::optional<LockInfo> m_lock;
 
-  std::unique_ptr<uint8_t[]> m_shadow;
+  ImageShadow m_shadow;
 
 public:
   Direct3DSurface9_LSS(BaseDirect3DDevice9Ex_LSS* const pDevice,

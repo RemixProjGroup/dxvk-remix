@@ -116,6 +116,9 @@
 // (OPAQUE_MATERIAL_BSDF_LAYERS=0) and is bound until a material with layers exists (RtFrameFeatures::bsdfLayers).
 // The other miss kernels (the non-SHaRC and NRC paths) carry the layer code always.
 //!twin layers OPAQUE_MATERIAL_BSDF_LAYERS=0 integrate_indirect_sharc_*
+// Each of them also gets a `paints` twin: the variant itself also compiles out the albedo mixed from several textures
+// (OPAQUE_MATERIAL_SHADER_LAYERS=0) and is bound until a layered material exists (RtFrameFeatures::shaderLayers).
+//!twin paints OPAQUE_MATERIAL_SHADER_LAYERS=0 integrate_indirect_sharc_* !*_layers
 //!end-variants
 #define ATMOSPHERE_AVAILABLE
 

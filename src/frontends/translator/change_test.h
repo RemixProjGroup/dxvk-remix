@@ -97,6 +97,8 @@ namespace dxvk {
       bool skinned = false;
       // The texture transform follows the free camera while it is on (view-space texture coordinate generation).
       bool viewSpaceTexgen = false;
+      // The scene takes the draw once more even when nothing changed.
+      bool takeAgain = false;
     };
 
     struct ChangeVerdict {
@@ -125,8 +127,8 @@ namespace dxvk {
            !followsFreeCamera(in.viewSpaceTexgen, derived->freeCamera || record.derivedFreeCamera));
         v.inputsSame = record.hasLast && in.comparable && in.inputsNoWorld == record.inputsNoWorld;
         v.current = record.reprepareEpoch == epoch;
-        v.repeat = v.inputsSame && v.derivedSame && v.current && in.inputs == record.inputs;
-        v.moved = v.inputsSame && v.derivedSame && v.current && !v.repeat && !in.preCombined && !in.skinned;
+        v.repeat = v.inputsSame && v.derivedSame && v.current && !in.takeAgain && in.inputs == record.inputs;
+        v.moved = v.inputsSame && v.derivedSame && v.current && !in.takeAgain && !v.repeat && !in.preCombined && !in.skinned;
         record.inputs = in.inputs;
         record.inputsNoWorld = in.inputsNoWorld;
         record.hasLast = true;

@@ -65,6 +65,14 @@ struct InterleaveGeometryArgs {
   float texcoordScaleY;
   float texcoordBiasX;
   float texcoordBiasY;
+
+  // A texture cutout's mask coordinates (R32G32_SFLOAT) and terms (one word), copied after the texcoord.
+  // Set only with hasTexcoord, and only outside the exact and skin decodes.
+  uint32_t hasCutout;
+  uint32_t texcoord1Offset;
+  uint32_t texcoord1Stride;
+  uint32_t cutoutTermsOffset;
+  uint32_t cutoutTermsStride;
 };
 
 // Every input format decodes with Vulkan's rules (UNORM to 0..1, SNORM to -1..1), followed by scale and bias.
@@ -87,3 +95,5 @@ struct InterleaveGeometryArgs {
 #define INTERLEAVE_GEOMETRY_BINDING_NORMAL_INPUT     2
 #define INTERLEAVE_GEOMETRY_BINDING_TEXCOORD_INPUT   3
 #define INTERLEAVE_GEOMETRY_BINDING_COLOR0_INPUT     4
+#define INTERLEAVE_GEOMETRY_BINDING_TEXCOORD1_INPUT  5
+#define INTERLEAVE_GEOMETRY_BINDING_CUTOUT_INPUT     6

@@ -8,4 +8,7 @@ namespace dxvk {
   class DxvkContext;
 
   void showSkyImguiSettings(DxvkContext* ctx);
+
+  // The choice between the game's own sky and NUMOS for the user menu.
+  void showUserSkyChoice();
 }

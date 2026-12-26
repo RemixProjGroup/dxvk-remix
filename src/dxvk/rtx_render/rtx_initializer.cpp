@@ -27,6 +27,7 @@
 #include "rtx_context.h"
 #include "rtx_options.h"
 #include "rtx_fork_light_bvh.h"
+#include "rtx_fork_frame_features.h"
 #include "../../util/thread.h"
 #include "dxvk_context.h"
 #include "dxvk_device.h"
@@ -55,6 +56,8 @@ namespace dxvk {
   }
 
   void RtxInitializer::onDestroy() {
+    m_shaderStatusFile.reset();
+
     // Raised before the joins below so the asset loaders abandon their prim walks rather
     // than running the stage to completion - otherwise quitting while enhancements load
     // blocks for the whole remaining load and looks like a hang.
@@ -140,6 +143,12 @@ namespace dxvk {
 
     // Kick off shader prewarming
     startPrewarmShaders();
+
+    if (RtxOptions::Automation::writeShaderStatus()) {
+      m_shaderStatusFile = std::make_unique<ShaderStatusFile>([pPipelineManager = &pCommon->pipelineManager()] {
+        return pPipelineManager->pendingPipelineCount();
+      });
+    }
 
     // Load assets (if any) as early as possible
     if (RtxOptions::asyncAssetLoading()) {
@@ -243,6 +252,12 @@ namespace dxvk {
 
   void RtxInitializer::registerPrewarmShaders() {
     DxvkObjects* pCommon = m_device->getCommon();
+
+    // The twins these options bind: the relief twins in frames with a displaced material, the unordered and the paints
+    // twins in every frame. The frame's own values replace these before its first pass.
+    ShaderManager::getInstance()->setTwinsEnabled(ShaderManager::TwinKind::Relief, reliefExtrasConfigured());
+    ShaderManager::getInstance()->setTwinsEnabled(ShaderManager::TwinKind::Unordered, indirectUnorderedConfigured());
+    ShaderManager::getInstance()->setTwinsEnabled(ShaderManager::TwinKind::Paints, RtxOptions::ShaderLayers::shaderLayers());
 
     // Prewarm all the shaders we'll need for RT by registering them (per-pass) with the driver
     pCommon->metaPathtracerGbuffer().prewarmShaders(pCommon->pipelineManager());

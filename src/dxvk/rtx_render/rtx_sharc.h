@@ -187,6 +187,7 @@ namespace dxvk {
     uint32_t m_compatibilityFlags = 0;
     uint32_t m_cacheAge = 0;
     int32_t m_cacheLog2P = 0;  // the pre-exposure the cache's radiance is stored at
+    float m_loggedGridScale = -1.f;  // the grid scale of the last [Sharc] cell-size line
     uint32_t m_lastFrame = ~0u;
     bool m_clearedThisFrame = true;
     const char* m_status = "Inactive";

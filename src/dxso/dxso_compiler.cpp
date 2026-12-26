@@ -1,7 +1,9 @@
 #include "dxso_compiler.h"
 
 #include "dxso_analysis.h"
+#include "dxso_cutout.h"
 
+#include "../d3d9/d3d9_capture_tag.h"
 #include "../d3d9/d3d9_caps.h"
 #include "../d3d9/d3d9_constant_set.h"
 #include "../d3d9/d3d9_state.h"
@@ -491,7 +493,7 @@ namespace dxvk {
 
     // Constant Buffer for vertex capture
     {
-      uint32_t members[] = {
+      std::vector<uint32_t> members = {
         mat4Type, // normalTransform
         mat4Type, // customWorldToProjection
         mat4Type, // invProj
@@ -504,10 +506,25 @@ namespace dxvk {
         uintType, // texcoordSelector
         uintType  // unlitVertexColor
       };
+      static_assert(uint32_t(D3D9RtxVertexCaptureMembers::CutoutSelector) == 11, "Member count mismatch with D3D9RtxVertexCaptureData");
+      // The cutout members exist only on a device that captures a second coordinate, so other devices compile the same
+      // shaders as before.
+      if (m_moduleInfo.options.captureSecondCoordinate) {
+        members.insert(members.end(), { uintType, floatType, floatType, floatType, floatType, uintType });
+        static_assert(uint32_t(D3D9RtxVertexCaptureMembers::InstanceStride) == 17, "Member count mismatch with D3D9RtxVertexCaptureData");
+      }
+      if (m_moduleInfo.options.worldSpaceCapture) {
+        members.push_back(uintType); // instanceStride
+        members.push_back(floatType); // hiddenTagW
+        members.push_back(uintType); // colorSelector
+        members.push_back(floatType); // colorAlphaScale
+        members.push_back(uintType); // floorAxis
+        members.push_back(floatType); // floorHeight
+        members.push_back(uintType); // colorTint
+        static_assert(uint32_t(D3D9RtxVertexCaptureMembers::MemberCount) == 24, "Member count mismatch with D3D9RtxVertexCaptureData");
+      }
 
-      static_assert(uint32_t(D3D9RtxVertexCaptureMembers::MemberCount) == std::size(members), "Member count mismatch with D3D9RtxVertexCaptureData");
-
-      const uint32_t structType = m_module.defStructType(std::size(members), members);
+      const uint32_t structType = m_module.defStructType(uint32_t(members.size()), members.data());
 
       m_module.decorateBlock(structType);
       m_module.setDebugName(structType, "D3D9RtxVertexCaptureData");
@@ -535,6 +552,23 @@ namespace dxvk {
       SetMemberName("worldSpace", offsetof(D3D9RtxVertexCaptureData, worldSpace));
       SetMemberName("texcoordSelector", offsetof(D3D9RtxVertexCaptureData, texcoordSelector));
       SetMemberName("unlitVertexColor", offsetof(D3D9RtxVertexCaptureData, unlitVertexColor));
+      if (m_moduleInfo.options.captureSecondCoordinate) {
+        SetMemberName("cutoutSelector", offsetof(D3D9RtxVertexCaptureData, cutoutSelector));
+        SetMemberName("cutoutBiasScale", offsetof(D3D9RtxVertexCaptureData, cutoutBiasScale));
+        SetMemberName("cutoutBiasConstant", offsetof(D3D9RtxVertexCaptureData, cutoutBiasConstant));
+        SetMemberName("cutoutGateScale", offsetof(D3D9RtxVertexCaptureData, cutoutGateScale));
+        SetMemberName("cutoutGateConstant", offsetof(D3D9RtxVertexCaptureData, cutoutGateConstant));
+        SetMemberName("weightSelector", offsetof(D3D9RtxVertexCaptureData, weightSelector));
+      }
+      if (m_moduleInfo.options.worldSpaceCapture) {
+        SetMemberName("instanceStride", offsetof(D3D9RtxVertexCaptureData, instanceStride));
+        SetMemberName("hiddenTagW", offsetof(D3D9RtxVertexCaptureData, hiddenTagW));
+        SetMemberName("colorSelector", offsetof(D3D9RtxVertexCaptureData, colorSelector));
+        SetMemberName("colorAlphaScale", offsetof(D3D9RtxVertexCaptureData, colorAlphaScale));
+        SetMemberName("floorAxis", offsetof(D3D9RtxVertexCaptureData, floorAxis));
+        SetMemberName("floorHeight", offsetof(D3D9RtxVertexCaptureData, floorHeight));
+        SetMemberName("colorTint", offsetof(D3D9RtxVertexCaptureData, colorTint));
+      }
 
       m_vs.vertexCaptureConstants = m_module.newVar(
         m_module.defPointerType(structType, spv::StorageClassUniform),
@@ -566,14 +600,28 @@ namespace dxvk {
       const uint32_t vec3Type = m_module.defVectorType(floatType, 3);
 
       // struct CapturedVertex { vec3 pos; vec2 tex0; vec3 nrm0; uint color0; }
-      const uint32_t capMembers[4] = { vec3Type, vec2Type, vec3Type, uintType };
-      const uint32_t capturedVertexType = m_module.defStructType(std::size(capMembers), capMembers);
+      // A device that captures a second coordinate also declares the two fields in the padding, in offset order.
+      uint32_t capturedVertexType = 0;
+      if (!m_moduleInfo.options.captureSecondCoordinate) {
+        const uint32_t capMembers[4] = { vec3Type, vec2Type, vec3Type, uintType };
+        capturedVertexType = m_module.defStructType(std::size(capMembers), capMembers);
+      } else {
+        const uint32_t capMembers[6] = { vec3Type, uintType, vec2Type, vec2Type, vec3Type, uintType };
+        capturedVertexType = m_module.defStructType(std::size(capMembers), capMembers);
+      }
 
       // Member offsets (std430, lean)
-      m_module.memberDecorateOffset(capturedVertexType, (uint32_t) CapturedVertexMembers::Position, offsetof(CapturedVertex, position));
-      m_module.memberDecorateOffset(capturedVertexType, (uint32_t) CapturedVertexMembers::Texcoord0, offsetof(CapturedVertex, texcoord0));
-      m_module.memberDecorateOffset(capturedVertexType, (uint32_t) CapturedVertexMembers::Normal0, offsetof(CapturedVertex, normal0));
-      m_module.memberDecorateOffset(capturedVertexType, (uint32_t) CapturedVertexMembers::Color0, offsetof(CapturedVertex, color0));
+      const auto decorateMember = [&](CapturedVertexMembers member, uint32_t offset) {
+        m_module.memberDecorateOffset(capturedVertexType, capturedVertexMemberIndex(member), offset);
+      };
+      decorateMember(CapturedVertexMembers::Position, offsetof(CapturedVertex, position));
+      decorateMember(CapturedVertexMembers::Texcoord0, offsetof(CapturedVertex, texcoord0));
+      decorateMember(CapturedVertexMembers::Normal0, offsetof(CapturedVertex, normal0));
+      decorateMember(CapturedVertexMembers::Color0, offsetof(CapturedVertex, color0));
+      if (m_moduleInfo.options.captureSecondCoordinate) {
+        decorateMember(CapturedVertexMembers::CutoutTerms, offsetof(CapturedVertex, cutoutTerms));
+        decorateMember(CapturedVertexMembers::CutoutCoordinates, offsetof(CapturedVertex, cutoutCoordinates));
+      }
 
       // Runtime array of CapturedVertex with 48B stride
       const uint32_t capArrayType = m_module.defRuntimeArrayTypeUnique(capturedVertexType);
@@ -3789,6 +3837,133 @@ void DxsoCompiler::emitControlFlowGenericLoop(
   }
 
   // NV-DXVK start: vertex shader data capture implementation
+  uint32_t DxsoCompiler::capturedVertexMemberIndex(CapturedVertexMembers member) const {
+    if (!m_moduleInfo.options.captureSecondCoordinate) {
+      return uint32_t(member);
+    }
+    switch (member) {
+    case CapturedVertexMembers::Position: return 0;
+    case CapturedVertexMembers::CutoutTerms: return 1;
+    case CapturedVertexMembers::Texcoord0: return 2;
+    case CapturedVertexMembers::CutoutCoordinates: return 3;
+    case CapturedVertexMembers::Normal0: return 4;
+    case CapturedVertexMembers::Color0: return 5;
+    default: return 0;
+    }
+  }
+
+  uint32_t DxsoCompiler::emitWorldSpaceCaptureLoad(D3D9RtxVertexCaptureMembers member, uint32_t type) {
+    // The member's index depends on whether the cutout members exist.
+    const uint32_t cutoutMembers = m_moduleInfo.options.captureSecondCoordinate ? 0u
+      : uint32_t(D3D9RtxVertexCaptureMembers::InstanceStride) - uint32_t(D3D9RtxVertexCaptureMembers::CutoutSelector);
+    const uint32_t index = m_module.constu32(uint32_t(member) - cutoutMembers);
+    return m_module.opLoad(type, m_module.opAccessChain(m_module.defPointerType(type, spv::StorageClassUniform),
+                                                        m_vs.vertexCaptureConstants, 1, &index));
+  }
+
+  uint32_t DxsoCompiler::emitSelectedVertexColor(uint32_t color) {
+    const uint32_t uintType = m_module.defIntType(32, 0);
+    const uint32_t floatType = m_module.defFloatType(32);
+    const uint32_t boolType = m_module.defBoolType();
+    const uint32_t vec4Type = m_module.defVectorType(floatType, 4);
+    const uint32_t bvec4Type = m_module.defVectorType(boolType, 4);
+    const uint32_t selector = emitWorldSpaceCaptureLoad(D3D9RtxVertexCaptureMembers::ColorSelector, uintType);
+    const uint32_t colorSource = m_module.opBitwiseAnd(uintType, selector, m_module.constu32(255));
+    const uint32_t alphaSource = m_module.opBitwiseAnd(uintType,
+      m_module.opShiftRightLogical(uintType, selector, m_module.constu32(8)), m_module.constu32(255));
+    const uint32_t fadeSource = m_module.opBitwiseAnd(uintType,
+      m_module.opShiftRightLogical(uintType, selector, m_module.constu32(16)), m_module.constu32(255));
+    const uint32_t fadeLane = m_module.opBitwiseAnd(uintType,
+      m_module.opShiftRightLogical(uintType, selector, m_module.constu32(24)), m_module.constu32(3));
+    const uint32_t alphaLane = 3;
+    uint32_t alpha = m_module.opCompositeExtract(floatType, color, 1, &alphaLane);
+    uint32_t fade = m_module.constvec4f32(1.0f, 1.0f, 1.0f, 1.0f);
+    const auto selectVector = [&](uint32_t field, uint32_t source, uint32_t value, uint32_t otherwise) {
+      const uint32_t isSource = m_module.opIEqual(boolType, field, m_module.constu32(source));
+      const uint32_t isSource4[4] = { isSource, isSource, isSource, isSource };
+      return m_module.opSelect(vec4Type, m_module.opCompositeConstruct(bvec4Type, 4, isSource4), value, otherwise);
+    };
+    const auto offer = [&](uint32_t value, uint32_t source) {
+      color = selectVector(colorSource, source, value, color);
+      fade = selectVector(fadeSource, source, value, fade);
+      alpha = m_module.opSelect(floatType, m_module.opIEqual(boolType, alphaSource, m_module.constu32(source)),
+                                m_module.opCompositeExtract(floatType, value, 1, &alphaLane), alpha);
+    };
+    for (uint32_t i = 0; i < m_vs.oTexcoords.size(); ++i) {
+      if (m_vs.oTexcoords[i].id != 0) {
+        offer(m_module.opLoad(vec4Type, m_vs.oTexcoords[i].id), VertexColorSource::FirstTexcoord + i);
+      }
+    }
+    for (uint32_t i = 0; i < m_vs.oColors.size(); ++i) {
+      if (m_vs.oColors[i].id != 0) {
+        offer(m_module.opLoad(vec4Type, m_vs.oColors[i].id), VertexColorSource::FirstColor + i);
+      }
+    }
+    offer(m_module.constvec4f32(1.0f, 1.0f, 1.0f, 1.0f), VertexColorSource::One);
+    const auto unit = [&](uint32_t value) {
+      return m_module.opFClamp(floatType, value, m_module.constf32(0.0f), m_module.constf32(1.0f));
+    };
+    alpha = m_module.opFMul(floatType, unit(alpha), unit(m_module.opVectorExtractDynamic(floatType, fade, fadeLane)));
+    alpha = m_module.opFMul(floatType, alpha, emitWorldSpaceCaptureLoad(D3D9RtxVertexCaptureMembers::ColorAlphaScale, floatType));
+
+    const uint32_t tint = emitWorldSpaceCaptureLoad(D3D9RtxVertexCaptureMembers::ColorTint, uintType);
+    const auto tintBits = [&](uint32_t shift, uint32_t mask) {
+      return m_module.opBitwiseAnd(uintType, m_module.opShiftRightLogical(uintType, tint, m_module.constu32(shift)), m_module.constu32(mask));
+    };
+    const uint32_t weight = unit(m_module.opVectorExtractDynamic(floatType, color, tintBits(24, 3)));
+    uint32_t tinted[4];
+    for (uint32_t i = 0; i < 3; ++i) {
+      const uint32_t half = m_module.opFMul(floatType, m_module.opConvertUtoF(floatType, tintBits(8 * i, 255)), m_module.constf32(1.0f / 255.0f));
+      tinted[i] = m_module.opFMix(floatType, m_module.constf32(0.5f), half, weight);
+    }
+    tinted[3] = alpha;
+    const uint32_t isTinted = m_module.opINotEqual(boolType, tintBits(26, 1), m_module.constu32(0));
+    const uint32_t isTinted4[4] = { isTinted, isTinted, isTinted, isTinted };
+    return m_module.opSelect(vec4Type, m_module.opCompositeConstruct(bvec4Type, 4, isTinted4),
+                             m_module.opCompositeConstruct(vec4Type, 4, tinted), m_module.opCompositeInsert(vec4Type, alpha, color, 1, &alphaLane));
+  }
+
+  uint32_t DxsoCompiler::emitSelectedWeights(uint32_t coordinates) {
+    const uint32_t uintType = m_module.defIntType(32, 0);
+    const uint32_t floatType = m_module.defFloatType(32);
+    const uint32_t boolType = m_module.defBoolType();
+    const uint32_t vec2Type = m_module.defVectorType(floatType, 2);
+    const uint32_t vec4Type = m_module.defVectorType(floatType, 4);
+    const uint32_t bvec2Type = m_module.defVectorType(boolType, 2);
+    const uint32_t bvec4Type = m_module.defVectorType(boolType, 4);
+    const uint32_t selector = emitWorldSpaceCaptureLoad(D3D9RtxVertexCaptureMembers::WeightSelector, uintType);
+    const uint32_t zero = m_module.constvec4f32(0.0f, 0.0f, 0.0f, 0.0f);
+    const uint32_t one = m_module.constvec4f32(1.0f, 1.0f, 1.0f, 1.0f);
+    uint32_t values[2] = { zero, zero };
+    const auto offer = [&](const DxsoRegisterPointer& output, uint32_t source) {
+      if (output.id == 0) {
+        return;
+      }
+      const uint32_t value = m_module.opLoad(vec4Type, output.id);
+      for (uint32_t i = 0; i < 2; ++i) {
+        const uint32_t wanted = m_module.opBitwiseAnd(uintType, m_module.opShiftRightLogical(uintType, selector, m_module.constu32(8 * i)),
+                                                      m_module.constu32(255));
+        const uint32_t isSource = m_module.opIEqual(boolType, wanted, m_module.constu32(source));
+        const uint32_t isSource4[4] = { isSource, isSource, isSource, isSource };
+        values[i] = m_module.opSelect(vec4Type, m_module.opCompositeConstruct(bvec4Type, 4, isSource4), value, values[i]);
+      }
+    };
+    for (uint32_t i = 0; i < m_vs.oTexcoords.size(); ++i) {
+      offer(m_vs.oTexcoords[i], VertexColorSource::FirstTexcoord + i);
+    }
+    for (uint32_t i = 0; i < m_vs.oColors.size(); ++i) {
+      offer(m_vs.oColors[i], VertexColorSource::FirstColor + i);
+    }
+    uint32_t packed[2];
+    for (uint32_t i = 0; i < 2; ++i) {
+      packed[i] = m_module.opBitcast(floatType, m_module.opPackUnorm4x8(uintType, m_module.opFClamp(vec4Type, values[i], zero, one)));
+    }
+    const uint32_t selected = m_module.opINotEqual(boolType, selector, m_module.constu32(0));
+    const uint32_t selected2[2] = { selected, selected };
+    return m_module.opSelect(vec2Type, m_module.opCompositeConstruct(bvec2Type, 2, selected2),
+                             m_module.opCompositeConstruct(vec2Type, 2, packed), coordinates);
+  }
+
   void DxsoCompiler::emitVertexCaptureWrite(uint32_t vertexIndex, CapturedVertexMembers memberIdx, uint32_t valueId, uint32_t valueType) {
     const uint32_t zero = m_module.constu32(0);
 
@@ -3799,7 +3974,7 @@ void DxsoCompiler::emitControlFlowGenericLoop(
 
     // ptr to data[vertexIndex].memberIdx
     const uint32_t memPtrType = m_module.defPointerType(valueType, spv::StorageClassUniform);
-    const uint32_t memberIdxConst = m_module.constu32((uint32_t)memberIdx);
+    const uint32_t memberIdxConst = m_module.constu32(capturedVertexMemberIndex(memberIdx));
     const uint32_t memPtr = m_module.opAccessChain(memPtrType, elemPtr, 1, &memberIdxConst);
 
     m_module.opStore(memPtr, valueId);
@@ -3846,8 +4021,16 @@ void DxsoCompiler::emitControlFlowGenericLoop(
     const uint32_t uVertexId = m_module.opLoad(uintType, vertexIdVar);
     const uint32_t baseVertex = LoadConstant(uintType, (uint32_t) D3D9RtxVertexCaptureMembers::BaseVertex);
 
-    // Compute vertex index in the CapturedVertex array
-    const uint32_t vertexIndex = m_module.opISub(uintType, uVertexId, baseVertex);
+    // Compute vertex index in the CapturedVertex array. Each instance of an instanced draw writes its own vertices,
+    // instanceStride apart. The instance index starts at 0, since every draw has a first instance of 0.
+    uint32_t vertexIndex = m_module.opISub(uintType, uVertexId, baseVertex);
+    if (m_moduleInfo.options.worldSpaceCapture) {
+      DxsoRegisterInfo instanceIdReg = vertexIdReg;
+      const uint32_t instanceIdVar = emitNewBuiltinVariable(instanceIdReg, spv::BuiltInInstanceIndex, "uInstanceId", 0);
+      const uint32_t uInstanceId = m_module.opLoad(uintType, instanceIdVar);
+      const uint32_t instanceStride = emitWorldSpaceCaptureLoad(D3D9RtxVertexCaptureMembers::InstanceStride, uintType);
+      vertexIndex = m_module.opIAdd(uintType, vertexIndex, m_module.opIMul(uintType, uInstanceId, instanceStride));
+    }
 
     // Load matrices we actually use for capture
     const uint32_t invProj = LoadConstant(mat4TypeId, (uint32_t) D3D9RtxVertexCaptureMembers::InvProj);
@@ -3885,6 +4068,7 @@ void DxsoCompiler::emitControlFlowGenericLoop(
     const bool worldSpaceCapture = m_moduleInfo.options.worldSpaceCapture;
     const uint32_t boolTypeId = m_module.defBoolType();
     uint32_t worldSpace4 = 0;
+    uint32_t hiddenVertex = 0;
     uint32_t world4 = unprojectedWorld4;
     if (worldSpaceCapture) {
       // In the world-space capture replay the camera constants are identity, so oPos already holds the world position.
@@ -3906,6 +4090,24 @@ void DxsoCompiler::emitControlFlowGenericLoop(
       };
       const uint32_t directWorld4 = m_module.opCompositeConstruct(vec4TypeId, 4, direct4Comps);
       world4 = m_module.opSelect(vec4TypeId, worldSpace4, directWorld4, unprojectedWorld4);
+
+      // A replayed vertex whose clip w is not the tag the scaled transform gives did not come from the transform alone.
+      // See documentation/WorldSpaceShaderCapture.md, "Vertices a shader hides".
+      const uint32_t tagW = emitWorldSpaceCaptureLoad(D3D9RtxVertexCaptureMembers::HiddenTagW, floatType);
+      const uint32_t tagged = m_module.opFOrdGreaterThan(boolTypeId, tagW, m_module.constf32(0.0f));
+      const uint32_t wDistance = m_module.opFAbs(floatType, m_module.opFSub(floatType, clipW, tagW));
+      const uint32_t wLimit = m_module.opFMul(floatType, tagW, m_module.constf32(kHiddenTagTolerance));
+      const uint32_t wDiffers = m_module.opFOrdGreaterThan(boolTypeId, wDistance, wLimit);
+
+      // The walls below a water surface are hidden by their lower vertices. See "Walls below water" in the same document.
+      const uint32_t floorAxis = emitWorldSpaceCaptureLoad(D3D9RtxVertexCaptureMembers::FloorAxis, uintType);
+      const uint32_t floorHeight = emitWorldSpaceCaptureLoad(D3D9RtxVertexCaptureMembers::FloorHeight, floatType);
+      const uint32_t height = m_module.opSelect(floatType, m_module.opIEqual(boolTypeId, floorAxis, m_module.constu32(3)),
+                                                direct4Comps[2], direct4Comps[1]);
+      const uint32_t belowFloor = m_module.opLogicalAnd(boolTypeId, m_module.opINotEqual(boolTypeId, floorAxis, c0),
+                                                        m_module.opFOrdLessThan(boolTypeId, height, floorHeight));
+      hiddenVertex = m_module.opLogicalAnd(boolTypeId, worldSpace,
+                                           m_module.opLogicalOr(boolTypeId, m_module.opLogicalAnd(boolTypeId, tagged, wDiffers), belowFloor));
     }
 
     // world -> object (affine)
@@ -3917,7 +4119,17 @@ void DxsoCompiler::emitControlFlowGenericLoop(
     uint32_t outComps[4] = { ox, oy, oz, oneF };
     const uint32_t worldPosId = m_module.opCompositeConstruct(vec4TypeId, 4, outComps);
 
-    emitVertexCaptureWrite(vertexIndex, CapturedVertexMembers::Position, obj3, vec3TypeId);
+    // A hidden vertex's position is a NaN in x, which makes every triangle using it inactive in the ray tracing geometry.
+    uint32_t capturedPosition = obj3;
+    if (hiddenVertex) {
+      const uint32_t marker = m_module.opBitcast(floatType, m_module.constu32(kHiddenVertexMarker));
+      const uint32_t markers[3] = { marker, marker, marker };
+      const uint32_t marker3 = m_module.opCompositeConstruct(vec3TypeId, 3, markers);
+      const uint32_t hiddenIds[3] = { hiddenVertex, hiddenVertex, hiddenVertex };
+      const uint32_t hidden3 = m_module.opCompositeConstruct(m_module.defVectorType(boolTypeId, 3), 3, hiddenIds);
+      capturedPosition = m_module.opSelect(vec3TypeId, hidden3, marker3, obj3);
+    }
+    emitVertexCaptureWrite(vertexIndex, CapturedVertexMembers::Position, capturedPosition, vec3TypeId);
     
     // Write texcoord
     {
@@ -3949,6 +4161,82 @@ void DxsoCompiler::emitControlFlowGenericLoop(
       }
       // tex0.xy (vec2) @ member 1
       emitVertexCaptureWrite(vertexIndex, CapturedVertexMembers::Texcoord0, tex2, getVectorTypeId({ DxsoScalarType::Float32, 2 }));
+    }
+
+    // The cutout's coordinates, bias and gate, picked from the texcoord and color outputs by the draw's selector. See
+    // documentation/WorldSpaceShaderCapture.md, "Texture cutouts". A layered draw without a cutout selects only the
+    // coordinates, as its second texture coordinate (documentation/ShaderLayers.md, "Coordinates").
+    if (m_moduleInfo.options.captureSecondCoordinate) {
+      const uint32_t vec2Type = getVectorTypeId({ DxsoScalarType::Float32, 2 });
+      const uint32_t bvec2Type = m_module.defVectorType(boolTypeId, 2);
+      const uint32_t selector = LoadConstant(uintType, (uint32_t) D3D9RtxVertexCaptureMembers::CutoutSelector);
+      const auto field = [&](uint32_t shift, uint32_t bits) {
+        return m_module.opBitwiseAnd(uintType, m_module.opShiftRightLogical(uintType, selector, m_module.constu32(shift)),
+                                     m_module.constu32((1u << bits) - 1u));
+      };
+      const uint32_t coordinateIndex = field(0, 4);
+      const uint32_t u = field(4, 2);
+      const uint32_t v = field(6, 2);
+      const uint32_t biasIndex = field(8, 4);
+      const uint32_t biasComponent = field(12, 2);
+      const uint32_t gateIndex = field(14, 4);
+      const uint32_t gateComponent = field(18, 2);
+      const uint32_t fadeIndex = field(20, 4);
+      const uint32_t fadeComponent = field(24, 2);
+      const uint32_t zeroF = m_module.constf32(0.0f);
+      uint32_t coordinates = m_module.constvec2f32(0.0f, 0.0f);
+      uint32_t biasValue = zeroF;
+      uint32_t gateValue = zeroF;
+      uint32_t fadeValue = oneF;
+      for (uint32_t i = 0; i < m_vs.oTexcoords.size(); ++i) {
+        if (m_vs.oTexcoords[i].id == 0) { continue; }
+        const uint32_t value = m_module.opLoad(vec4TypeId, m_vs.oTexcoords[i].id);
+        const uint32_t slot = m_module.constu32(i + 1);
+        const uint32_t uv[2] = { m_module.opVectorExtractDynamic(floatType, value, u),
+                                 m_module.opVectorExtractDynamic(floatType, value, v) };
+        const uint32_t isCoordinates = m_module.opIEqual(boolTypeId, coordinateIndex, slot);
+        const uint32_t isCoordinates2[2] = { isCoordinates, isCoordinates };
+        coordinates = m_module.opSelect(vec2Type, m_module.opCompositeConstruct(bvec2Type, 2, isCoordinates2),
+                                        m_module.opCompositeConstruct(vec2Type, 2, uv), coordinates);
+        biasValue = m_module.opSelect(floatType, m_module.opIEqual(boolTypeId, biasIndex, slot),
+                                      m_module.opVectorExtractDynamic(floatType, value, biasComponent), biasValue);
+        gateValue = m_module.opSelect(floatType, m_module.opIEqual(boolTypeId, gateIndex, slot),
+                                      m_module.opVectorExtractDynamic(floatType, value, gateComponent), gateValue);
+        fadeValue = m_module.opSelect(floatType, m_module.opIEqual(boolTypeId, fadeIndex, slot),
+                                      m_module.opVectorExtractDynamic(floatType, value, fadeComponent), fadeValue);
+      }
+      // A color reaches the pixel shader clamped to [0, 1] when the vertex shader is shader model 1 or 2.
+      for (uint32_t i = 0; i < m_vs.oColors.size(); ++i) {
+        if (m_vs.oColors[i].id == 0) { continue; }
+        uint32_t value = m_module.opLoad(vec4TypeId, m_vs.oColors[i].id);
+        if (m_programInfo.majorVersion() < 3) {
+          value = m_module.opFClamp(vec4TypeId, value, m_module.constvec4f32(0.0f, 0.0f, 0.0f, 0.0f),
+                                    m_module.constvec4f32(1.0f, 1.0f, 1.0f, 1.0f));
+        }
+        const uint32_t slot = m_module.constu32(uint32_t(kDxsoCutoutColor) + i + 1);
+        biasValue = m_module.opSelect(floatType, m_module.opIEqual(boolTypeId, biasIndex, slot),
+                                      m_module.opVectorExtractDynamic(floatType, value, biasComponent), biasValue);
+        gateValue = m_module.opSelect(floatType, m_module.opIEqual(boolTypeId, gateIndex, slot),
+                                      m_module.opVectorExtractDynamic(floatType, value, gateComponent), gateValue);
+        fadeValue = m_module.opSelect(floatType, m_module.opIEqual(boolTypeId, fadeIndex, slot),
+                                      m_module.opVectorExtractDynamic(floatType, value, fadeComponent), fadeValue);
+      }
+      // The shader cuts where fade * mask + bias is below zero, which is mask + bias / fade for a fade above zero. At
+      // a fade of zero the mask has no part in it, so the sign of the bias alone decides.
+      const uint32_t limit = m_module.constf32(1000.0f);
+      const uint32_t negativeLimit = m_module.constf32(-1000.0f);
+      const uint32_t fade = m_module.opFMax(floatType, fadeValue, m_module.constf32(1e-6f));
+      // Clamped so the half floats stay finite: only the sign of a large term matters.
+      const uint32_t bias = m_module.opFClamp(floatType, m_module.opFDiv(floatType, m_module.opFFma(floatType,
+        LoadConstant(floatType, (uint32_t) D3D9RtxVertexCaptureMembers::CutoutBiasScale), biasValue,
+        LoadConstant(floatType, (uint32_t) D3D9RtxVertexCaptureMembers::CutoutBiasConstant)), fade), negativeLimit, limit);
+      const uint32_t gate = m_module.opFClamp(floatType, m_module.opFFma(floatType,
+        LoadConstant(floatType, (uint32_t) D3D9RtxVertexCaptureMembers::CutoutGateScale), gateValue,
+        LoadConstant(floatType, (uint32_t) D3D9RtxVertexCaptureMembers::CutoutGateConstant)), negativeLimit, limit);
+      const uint32_t terms[2] = { bias, gate };
+      const uint32_t packed = m_module.opPackHalf2x16(uintType, m_module.opCompositeConstruct(vec2Type, 2, terms));
+      emitVertexCaptureWrite(vertexIndex, CapturedVertexMembers::CutoutTerms, packed, uintType);
+      emitVertexCaptureWrite(vertexIndex, CapturedVertexMembers::CutoutCoordinates, emitSelectedWeights(coordinates), vec2Type);
     }
 
     if (m_vs.oWorldNormal.id > 0) {
@@ -4007,9 +4295,9 @@ void DxsoCompiler::emitControlFlowGenericLoop(
       const uint32_t floatTypeId = getScalarTypeId(DxsoScalarType::Float32);
       uint32_t colorU32 = m_module.constu32(0xFFFFFFFFu); // default opaque white
 
-      if (m_vs.oColor0.id > 0) {
-        uint32_t c4 = m_module.opLoad(vec4TypeId, m_vs.oColor0.id);
-        if (m_moduleInfo.options.removeVertexLighting && m_analysis->math && m_analysis->math->unlitColorInput >= 0) {
+      if (m_vs.oColor0.id > 0 || worldSpaceCapture) {
+        uint32_t c4 = m_vs.oColor0.id > 0 ? m_module.opLoad(vec4TypeId, m_vs.oColor0.id) : m_module.constvec4f32(1.0f, 1.0f, 1.0f, 1.0f);
+        if (m_vs.oColor0.id > 0 && m_moduleInfo.options.removeVertexLighting && m_analysis->math && m_analysis->math->unlitColorInput >= 0) {
           DxsoBaseRegister input;
           input.id = { DxsoRegisterType::Input, uint32_t(m_analysis->math->unlitColorInput) };
           const uint32_t raw = emitValueLoad(emitGetOperandPtr(input, nullptr)).id;
@@ -4020,6 +4308,9 @@ void DxsoCompiler::emitControlFlowGenericLoop(
           const uint32_t flags[4] = { condition,condition,condition,condition };
           const uint32_t condition4 = m_module.opCompositeConstruct(m_module.defVectorType(m_module.defBoolType(),4),4,flags);
           c4 = m_module.opSelect(vec4TypeId, condition4, materialColor, c4);
+        }
+        if (worldSpaceCapture) {
+          c4 = emitSelectedVertexColor(c4);
         }
 
         auto clamp01 = [&](uint32_t f) {
@@ -4166,6 +4457,9 @@ void DxsoCompiler::emitControlFlowGenericLoop(
         // NV-DXVK start: vertex shader data capture implementation
         if (elem.semantic.usage == DxsoUsage::Texcoord && elem.semantic.usageIndex < m_vs.oTexcoords.size()) {
           m_vs.oTexcoords[elem.semantic.usageIndex] = outputPtr;
+        }
+        if (elem.semantic.usage == DxsoUsage::Color && elem.semantic.usageIndex < m_vs.oColors.size()) {
+          m_vs.oColors[elem.semantic.usageIndex] = outputPtr;
         }
         if (elem.semantic.usage == DxsoUsage::Texcoord && elem.semantic.usageIndex == 0) {
           m_vs.oTex0 = outputPtr;

@@ -60,32 +60,42 @@ namespace {
     material = analyzeBaseColor(ps3, DxsoCodeIter(lit.data()));
     require(!material.valid, "A dot-product lighting term became an unlit material color.");
 
-    // A ps_2_0 leaf shader reads its light with t0 and its leaf texture with t1. Its color is not a plain product, so
-    // only the sampler's own entry tells which coordinate the leaf texture reads.
+    // ps_2_0 reads its color texture with t2 and its light texture with t0, then multiplies them.
     const DxsoProgramInfo ps2 { DxsoProgramType::PixelShader, 0, 2 };
-    const std::vector<uint32_t> leaf = {
+    const std::vector<uint32_t> lightmapped = {
       0x0200001f, 0x80000000, 0xb0030000,
-      0x0200001f, 0x80000000, 0xb0030001,
+      0x0200001f, 0x80000000, 0xb0030002,
       0x0200001f, 0x90000000, 0xa00f0800,
       0x0200001f, 0x90000000, 0xa00f0801,
-      0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800,
-      0x03000042, 0x800f0001, 0xb0e40001, 0xa0e40801,
+      0x03000042, 0x800f0000, 0xb0e40002, 0xa0e40801,
+      0x03000042, 0x800f0001, 0xb0e40000, 0xa0e40800,
       0x03000005, 0x800f0000, 0x80e40000, 0x80e40001,
       0x02000001, 0x800f0800, 0x80e40000,
       0xffff
     };
     DxsoSamplerTexcoords coords;
-    material = analyzeBaseColor(ps2, DxsoCodeIter(leaf.data()), false, &coords);
-    require(!material.valid, "A product of two textures became the material of one of them.");
-    require(coords[1].texcoord == 1 && coords[1].swizzle == 4, "A ps_2_0 leaf sampler lost the t register it reads.");
+    analyzeBaseColor(ps2, DxsoCodeIter(lightmapped.data()), false, &coords);
+    require(coords[1].texcoord == 2 && coords[1].swizzle == 4, "A ps_2_0 color sampler lost the t register it reads.");
     require(coords[0].texcoord == 0 && coords[0].swizzle == 4, "A ps_2_0 light sampler lost the t register it reads.");
     require(coords[2].texcoord == -1, "A sampler the shader never reads got a texture coordinate.");
-    // The leaf texture is read a second time with t0, so no single coordinate stands for it.
-    auto twice = leaf;
-    twice.insert(twice.begin() + 20, { 0x03000042, 0x800f0002, 0xb0e40000, 0xa0e40801 });
+
+    // ps_2_0: s0 read at t1 and at t2. A lrp of the two reads by t2.z takes t1. Without it the coordinate is not known.
+    const std::vector<uint32_t> blendedViews = {
+      0x03000042, 0x800f0001, 0xb0e40001, 0xa0e40800,
+      0x03000042, 0x800f0002, 0xb0e40002, 0xa0e40800,
+      0x04000012, 0x800f0000, 0xb0aa0002, 0x80e40001, 0x80e40002,
+      0x02000001, 0x800f0800, 0x80e40000,
+      0xffff
+    };
     coords = {};
-    analyzeBaseColor(ps2, DxsoCodeIter(twice.data()), false, &coords);
-    require(coords[1].texcoord == -1, "A sampler read with two coordinates got one of them.");
+    analyzeBaseColor(ps2, DxsoCodeIter(blendedViews.data()), false, &coords);
+    require(coords[0].texcoord == 1 && coords[0].swizzle == 4, "A blend of two reads of a sampler lost the first read's coordinate.");
+    auto summedViews = blendedViews;
+    summedViews[8] = 0x03000002;
+    summedViews.erase(summedViews.begin() + 10);
+    coords = {};
+    analyzeBaseColor(ps2, DxsoCodeIter(summedViews.data()), false, &coords);
+    require(coords[0].texcoord == -1, "A sampler summed from two coordinates got one of them.");
   }
 
   void testSamplerRoles() {

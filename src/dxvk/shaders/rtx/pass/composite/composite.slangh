@@ -23,7 +23,7 @@
 #include "rtx/utility/nrd.slangh"
 #include "rtx/utility/color.slangh"
 
-// The fog modes of cb.fogMode. The values are frontend::FogMode's.
+// The fog modes of cb.fogMode, beside COMPOSITE_FOG_MODE_POWER. The values are frontend::FogMode's.
 static const uint kFogModeNone = 0;
 static const uint kFogModeExp = 1;
 static const uint kFogModeExp2 = 2;
@@ -59,10 +59,31 @@ vec4 calculateFog(float viewDistance)
     float d = viewDistance * cb.fogDensity;
     f = exp(-d * d);
   }
+  else if (cb.fogMode == COMPOSITE_FOG_MODE_POWER)
+  {
+    const float share = 1.0f - saturate((cb.fogEnd - viewDistance) * cb.fogScale);
+    f = 1.0f - pow(share, cb.fogDensity);
+  }
 
   f = clamp(f, 0.0, 1.0);
 
   return vec4(cb.fogColor, 1.0 - f);
+}
+
+// Mixes the fog of calculateFog over radiance.
+// A game's shaders mix their fog into display colors, where a thin fog hardly lifts the shadows. The power mode carries
+// the fog of such a game, so it mixes the same way. A power law gives the same mix at every exposure.
+vec3 blendFog(vec3 radiance, vec4 fog)
+{
+  if (cb.fogMode == COMPOSITE_FOG_MODE_POWER)
+  {
+    const float kDisplayGamma = 2.2f;
+    const vec3 displayRadiance = pow(max(radiance, vec3(0.0f)), vec3(1.0f / kDisplayGamma));
+    const vec3 displayFog = pow(max(fog.rgb, vec3(0.0f)), vec3(1.0f / kDisplayGamma));
+    return pow(lerp(displayRadiance, displayFog, fog.a), vec3(kDisplayGamma));
+  }
+
+  return lerp(radiance, fog.rgb, fog.a);
 }
 
 void unpackDenoiserRadiance(inout float3 radiance, uint denoiserMode)

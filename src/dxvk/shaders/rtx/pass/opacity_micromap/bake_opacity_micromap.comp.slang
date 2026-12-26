@@ -104,32 +104,52 @@ void loadVertexData(uint triIdx, Surface surface, out float2 vertexTexcoords[3],
   }
 }
 
+// Returns the opacity that the surface gives a texel at a point with this vertex opacity.
+float calcSurfaceOpacity(float opacity, vec3 albedo, Surface surface, float vertexOpacity)
+{
+  // Fixed function texture stage state for alpha channel
+  float textureAlphaArg1, textureAlphaArg2;
+  float tFactorAlpha = float((surface.tFactor >> 24) & 0xff) / 255.0f;
+  chooseTextureArgument(textureAlphaArg1, surface.textureAlphaArg1Source, opacity, vertexOpacity, tFactorAlpha, opacity);
+  chooseTextureArgument(textureAlphaArg2, surface.textureAlphaArg2Source, opacity, vertexOpacity, tFactorAlpha, float(1.0));
+  chooseTextureOperationAlpha(opacity, surface.textureAlphaOperation, textureAlphaArg1, textureAlphaArg2);
+
+  // Unused
+  float emissiveBlendOverrideInfluence = float(0);
+
+  // This must be enabled as the opacities are otherwise zeroed out by the handler
+  const bool enableOpacityEmissiveBlendModes = true;
+
+  calcOpaqueSurfaceMaterialOpacity(
+    albedo, opacity, surface, opacity, emissiveBlendOverrideInfluence, enableOpacityEmissiveBlendModes);
+  return opacity;
+}
+
+// True when a tap of the current micro-triangle found an opacity that depends on the vertices of a blended surface.
+static bool g_opacityFollowsVertices = false;
+
 void applyVertexAndTextureOperationsToOpacity(inout float opacity, vec3 albedo, float3 bary, Surface surface, float16_t vertexOpacities[3])
 {
   if (cb.isOpaqueMaterial)
   {
-    float vertexInterpolatedOpacity = 1.0f;
-
-    if (surface.color0BufferIndex != BINDING_INDEX_INVALID)
+    if (surface.color0BufferIndex == BINDING_INDEX_INVALID)
     {
-      vertexInterpolatedOpacity = interpolateHitAttribute(vertexOpacities, bary); 
+      opacity = calcSurfaceOpacity(opacity, albedo, surface, 1.0f);
     }
-
-    // Fixed function texture stage state for alpha channel
-    float textureAlphaArg1, textureAlphaArg2;
-    float tFactorAlpha = float((surface.tFactor >> 24) & 0xff) / 255.0f;
-    chooseTextureArgument(textureAlphaArg1, surface.textureAlphaArg1Source, opacity, vertexInterpolatedOpacity, tFactorAlpha, opacity);
-    chooseTextureArgument(textureAlphaArg2, surface.textureAlphaArg2Source, opacity, vertexInterpolatedOpacity, tFactorAlpha, float(1.0));
-    chooseTextureOperationAlpha(opacity, surface.textureAlphaOperation, textureAlphaArg1, textureAlphaArg2);
-
-    // Unused
-    float emissiveBlendOverrideInfluence = float(0);
-
-    // This must be enabled as the opacities are otherwise zeroed out by the handler
-    const bool enableOpacityEmissiveBlendModes = true;
-
-    calcOpaqueSurfaceMaterialOpacity(
-      albedo, opacity, surface, opacity, emissiveBlendOverrideInfluence, enableOpacityEmissiveBlendModes);
+    else if (surface.isFullyOpaque || surface.isBlendingDisabled)
+    {
+      opacity = calcSurfaceOpacity(opacity, albedo, surface, interpolateHitAttribute(vertexOpacities, bary));
+    }
+    else
+    {
+      // The vertices of a blended surface can change their opacity from frame to frame, as for a glow that fades with the
+      // view angle, and nothing bakes its micromap again for that. So the micromap has to hold for every vertex opacity:
+      // this takes the highest opacity the texel can have, which lies at one end of the range.
+      const float withTransparentVertices = calcSurfaceOpacity(opacity, albedo, surface, 0.0f);
+      const float withOpaqueVertices = calcSurfaceOpacity(opacity, albedo, surface, 1.0f);
+      g_opacityFollowsVertices = g_opacityFollowsVertices || withTransparentVertices != withOpaqueVertices;
+      opacity = max(withTransparentVertices, withOpaqueVertices);
+    }
   }
 }
 
@@ -307,7 +327,13 @@ OpacityState calculateOpacityMicromapValue(float16_t minOpacity, float16_t maxOp
 
   OpacityState mixedOpacityState = cb.is2StateOMMFormat ? OMM_2_STATE_UNKNOWN_STATE : OMM_4_STATE_UNKNOWN_STATE;
 
-  const OpacityState state = minOpacityState == maxOpacityState ? minOpacityState : mixedOpacityState;
+  OpacityState state = minOpacityState == maxOpacityState ? minOpacityState : mixedOpacityState;
+
+  // Such a surface is only as opaque as its vertices are at the moment.
+  if (state == OpacityState::Opaque && g_opacityFollowsVertices)
+  {
+    state = mixedOpacityState;
+  }
 
   // See g_microTriangleCoverage.
   if (state == OpacityState::UnknownTransparent && g_microTriangleCoverage >= 0.5f)
@@ -332,6 +358,7 @@ OpacityState calculateOpacityMicromapValue(uint uIdx, float rcpNumSubdivisions, 
   float16_t maxOpacity;
   float16_t minOpacity;
   g_microTriangleCoverage = 0.5f;
+  g_opacityFollowsVertices = false;
 
   if (cb.useConservativeEstimation)
   {

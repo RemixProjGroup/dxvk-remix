@@ -61,6 +61,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   No interface change. See `docs/RemixSkyAPI.md`.
 
 ### Added
+- 2026-12-25: `__sky.originalLight`, `__sky.originalFog`, `__sky.originalStops` and
+  `__sky.originalExposureBias` (`SetGameValue`). With `rtx.skyMode` 0 they give the game's
+  original sky a sun or moon and its fog, set its brightness against the lamps and correct
+  the exposure under it. Read only while `rtx.weather.gameSky` is on. An older runtime ignores
+  them. No interface or header change. See `docs/RemixSkyAPI.md`, "The game's original sky".
+- 2026-12-25: `__water.fog` (`SetGameValue`), the fog and the surface height of the water
+  around the camera, with a color of the exposed picture. Read only while
+  `rtx.weather.gameSky` is on. An older runtime ignores it. No interface or header change.
+  See `docs/RemixSkyAPI.md`, "Under water".
+- 2026-12-25: `__sky.settings` (`SetGameValue`) takes `key+=value`, which adds to what the
+  user and the weather preset set, beside `key=value`, `key*=value` and `key=base`. An
+  older runtime ignores such an entry. No interface or header change. See
+  `docs/RemixSkyAPI.md`, "Live sky settings from the game".
 - 2026-12-21: `remixapi_MaterialInfoSpecularOcclusionEXT` revision 2: adds
   `occlusionTexture` (`uint64_t` hash of a linear texture created via
   `remixapi_CreateTexture`, 0 = none), whose red channel multiplies

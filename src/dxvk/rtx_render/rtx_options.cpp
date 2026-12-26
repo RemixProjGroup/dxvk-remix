@@ -598,7 +598,7 @@ namespace dxvk {
     // The previous preset's frame generation preset is cleared, so only Medium, Low and Very Low select the
     // lightweight model.
     {
-      std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+      std::lock_guard<RtxOptionMutex> lock(RtxOptionImpl::getUpdateMutex());
       DxvkDLFG::litePreset.disableLayerValue(RtxOptionLayer::getQualityLayer());
     }
 

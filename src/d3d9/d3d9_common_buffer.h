@@ -1,5 +1,9 @@
 #pragma once
 
+#include <cstring>
+#include <memory>
+#include <utility>
+
 #include "d3d9_device_child.h"
 #include "d3d9_format.h"
 #include "../dxvk/dxvk_buffer.h"
@@ -198,6 +202,31 @@ namespace dxvk {
       m_uploadUsingStaging = true;
     }
 
+    /**
+     * \brief Whether a draw could have read the buffer, which it can once it was bound
+     */
+    inline bool WasBound() const { return m_wasBound; }
+    inline void SetBound() { m_wasBound = true; }
+
+    /**
+     * \brief CPU copy that locks of a directly mapped buffer write to
+     *
+     * Every unlock uploads the copy to fresh memory, so rewriting the buffer in place never waits for the draws that
+     * still read the last contents. Empty until EnableRewriteCopy.
+     */
+    inline uint8_t* GetRewriteCopy() const { return m_rewriteCopy.get(); }
+    inline void DropRewriteCopy() { m_rewriteCopy.reset(); }
+
+    // Whether a lock wrote to the copy since the last upload.
+    inline bool TakeRewriteCopyWritten() { return std::exchange(m_rewriteCopyWritten, false); }
+    inline void SetRewriteCopyWritten() { m_rewriteCopyWritten = m_rewriteCopy != nullptr; }
+
+    // The caller made sure that nothing writes to the mapped memory any more.
+    void EnableRewriteCopy() {
+      m_rewriteCopy = std::make_unique<uint8_t[]>(m_desc.Size);
+      std::memcpy(m_rewriteCopy.get(), m_sliceHandle.mapPtr, m_desc.Size);
+    }
+
     void PreLoad();
 
      /**
@@ -226,6 +255,8 @@ namespace dxvk {
     struct RemixIndexBufferMemoizationData {
       DxvkBufferSlice slice;
       uint32_t min, max;
+      // The indices use every vertex from min to max. Only found with world-space capture on, false otherwise.
+      bool usesEveryVertex = false;
     };
     using RemixIboMemoizer = MemoryRegionMemoizer<RemixIndexBufferMemoizationData>;
     RemixIboMemoizer remixMemoization;
@@ -277,6 +308,9 @@ namespace dxvk {
     DWORD                       m_mapFlags = 0;
     bool                        m_wasWrittenByGPU = false;
     bool                        m_uploadUsingStaging = false;
+    bool                        m_wasBound = false;
+    bool                        m_rewriteCopyWritten = false;
+    std::unique_ptr<uint8_t[]>  m_rewriteCopy;
 
     Rc<DxvkBuffer>              m_buffer;
     Rc<DxvkBuffer>              m_stagingBuffer;

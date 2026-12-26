@@ -213,6 +213,7 @@ namespace dxvk {
       RemixGui::DragFloat("Time Scale", &timeScaleObject(), 0.01f, 0.f, 1.f, "%.2f");
       RemixGui::DragFloat("Min Screen Size", &minScreenSizeObject(), 0.05f, 0.f, 16.f, "%.2f px");
       RemixGui::DragFloat("Sky Light Scale", &skyAmbientScaleObject(), 0.01f, 0.f, 4.f, "%.2f");
+      RemixGui::Checkbox("Sky Light on the Game's Own Particles", &skyLitGameParticlesObject());
 
       if (RemixGui::CollapsingHeader("Emitter Discontinuity Lerp Guard", ImGuiTreeNodeFlags_CollapsingHeader)) {
         ImGui::Indent();
@@ -1129,7 +1130,8 @@ namespace dxvk {
         | VK_BUFFER_USAGE_TRANSFER_DST_BIT
         | VK_BUFFER_USAGE_TRANSFER_SRC_BIT
         | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
-      info.stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR;
+      // A compute pass writes the vertices, and the barrier before the BLAS builds takes its source from here.
+      info.stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR;
       info.access = VK_ACCESS_TRANSFER_WRITE_BIT
         | VK_ACCESS_TRANSFER_READ_BIT
         | VK_ACCESS_SHADER_WRITE_BIT

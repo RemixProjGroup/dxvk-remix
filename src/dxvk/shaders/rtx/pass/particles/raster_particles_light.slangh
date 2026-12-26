@@ -145,18 +145,14 @@ vec3 rasterParticleLight(RasterParticleEmitterGpu emitter, vec3 position, float 
   vec3 radiance = particleArgs.ambient.rgb;
   if (particleArgs.cameraDelta.w != 0.0f)
   {
-    MinimalSurfaceInteraction surfaceInteraction;
-    surfaceInteraction.position = position;
     const vec3 viewDirection = normalize(position - particleArgs.cameraPosition.xyz);
     const bool diffuse = (emitter.kind.z & RASTER_PARTICLES_FLAG_DIFFUSE_LIGHT) != 0;
     // The cache as the air holds it, without the surface consumers' gain (rtx.volumetrics.volumetricConsumerGain,
-    // which keeps shadowed surfaces from glowing): a particle is a point in the air. Faded at the grid's faces.
-    vec3 froxelUvw;
-    findVolumetricCacheFroxelUVW(cb.volumeArgs, position, froxelVolumeMain, froxelUvw);
-    const vec3 cached = evalVolumetricNEE(
-      FilteredAccumulatedRadianceY, FilteredAccumulatedRadianceCoCg, cb.volumeArgs, surfaceInteraction, viewDirection,
-      froxelVolumeMain, !diffuse, particleArgs.ambient.w) * volumetricCacheEdgeFade(froxelUvw);
-    radiance += max(vec3(0.0f), diffuse ? cached * (1.0f / 3.14159265f) : cached);
+    // which keeps shadowed surfaces from glowing): a particle is a point in the air.
+    const SphericalHarmonic cache = loadVolumetricCache(FilteredAccumulatedRadianceY, FilteredAccumulatedRadianceCoCg, cb.volumeArgs,
+                                                        position, froxelVolumeMain);
+    radiance += max(vec3(0.0f), diffuse ? cache.getIrradiance() * (1.0f / 3.14159265f)
+                                        : cache.evaluateHenyeyGreenstein(viewDirection, particleArgs.ambient.w));
   }
 
   const float backgroundShare = emitter.state.z;

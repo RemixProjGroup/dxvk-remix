@@ -72,6 +72,19 @@ std::shared_ptr<const ReplacementBucket> AssetReplacer::getReplacementsForMesh(X
   return nullptr;
 }
 
+void AssetReplacer::collectMeshHashes(std::vector<XXH64_hash_t>& out) const {
+  if (!RtxOptions::getEnableReplacementMeshes()) {
+    return;
+  }
+  for (const auto& mod : m_modManager.mods()) {
+    mod->replacements().appendMeshHashes(out);
+  }
+  // A mesh with a variant is replaced under the hash of the variant.
+  for (const auto& [hash, variant] : m_variantInfos) {
+    out.push_back(hash);
+  }
+}
+
 std::shared_ptr<const ReplacementBucket> AssetReplacer::getReplacementsForLight(XXH64_hash_t hash) {
   if (!RtxOptions::getEnableReplacementLights())
     return nullptr;

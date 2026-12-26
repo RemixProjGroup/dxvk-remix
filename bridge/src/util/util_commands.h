@@ -113,7 +113,6 @@ namespace Commands {
     Bridge_UnlinkVolumeResource,
     // These are not actually official D3D9 API calls.
     IDirect3DDevice9Ex_LinkSwapchain,
-    IDirect3DDevice9Ex_LinkBackBuffer,
     IDirect3DDevice9Ex_LinkAutoDepthStencil,
 
 
@@ -585,7 +584,6 @@ namespace Commands {
     case Bridge_UnlinkVolumeResource: return "Bridge_UnlinkVolumeResource";
 
     case IDirect3DDevice9Ex_LinkSwapchain: return "IDirect3DDevice9Ex_LinkSwapchain";
-    case IDirect3DDevice9Ex_LinkBackBuffer: return "IDirect3DDevice9Ex_LinkBackBuffer";
     case IDirect3DDevice9Ex_LinkAutoDepthStencil: return "IDirect3DDevice9Ex_LinkAutoDepthStencil";
 
     case IDirect3D9Ex_QueryInterface: return "IDirect3D9Ex_QueryInterface";

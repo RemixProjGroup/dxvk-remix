@@ -1,9 +1,10 @@
 #pragma once
 
-#include "dxso_alpha_output.h"
 #include "dxso_decoder.h"
+#include "dxso_input_reach.h"
 #include "dxso_output_constants.h"
 #include "dxso_shader_math.h"
+#include "dxso_surface_colour.h"
 #include <array>
 #include <memory>
 
@@ -28,7 +29,9 @@ namespace dxvk {
     uint32_t texcoordSwizzle = 4;
   };
 
-  // The texture coordinate input a sampler reads, when every read of the sampler uses the same input components.
+  // The texture coordinate input a sampler reads, when every read of the sampler uses the same input components, or the
+  // shader blends two reads of it by an interpolated weight. The blend, as a card fades from one view of a texture atlas
+  // to the next, takes the first read's input.
   struct DxsoSamplerTexcoord {
     int texcoord = -1;
     uint32_t swizzle = 4;
@@ -63,12 +66,13 @@ namespace dxvk {
     DxsoBaseColor baseColor;
     DxsoBaseColor litBaseColor;
     // Only filled for pixel shaders.
+    DxsoSurfaceColour surfaceColour;
     DxsoSamplerTexcoords samplerTexcoords;
     DxsoShaderMath math;
+    DxsoInputReach inputReach;
     // Only filled for vertex shaders.
     DxsoOutputConstants outputConstants;
-    // Only filled for pixel shaders, without a draw's constants.
-    DxsoAlphaOutput alphaOutput;
+    DxsoPositionW positionW;
   };
 
   class DxsoAnalyzer {

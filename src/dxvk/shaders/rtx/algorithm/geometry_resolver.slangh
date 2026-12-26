@@ -1198,8 +1198,8 @@ void geometryResolverVertexOutputDebugView(
   case DEBUG_VIEW_SURFACE_VOLUME_RADIANCE: {
     const uint froxelVolumeHint = portalSpaceToVolumeHint(portalSpace);
 
-    vec3 filteredRadiance = evalVolumetricConsumerNEE(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg, cb.volumeArgs, 
-      surfaceInteraction, polymorphicSurfaceMaterialInteraction.shadingNormal, froxelVolumeHint);
+    vec3 filteredRadiance = evalVolumetricConsumerNEE(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg, cb.volumeArgs,
+      surfaceInteraction.position, froxelVolumeHint);
 
     // Show froxels
     if (cb.debugKnob.x > 0)
@@ -1841,7 +1841,6 @@ void geometryResolverOutputDebugView(uvec2 pixelCoordinate)
 // properly however when reflection or transmission PSR are individually disabled right now, we'd need to conditionally have the diffuse layer weight
 // only include the relevant lobe contributions rather than both always.
 vec3 approximateDiffuseLayerRadiance(SurfaceInteraction surfaceInteraction,
-                                     vec3 shadingNormal,
                                      PortalSpace2BitsType portalSpace,
                                      const vec3 diffuseLayerWeight)
 {
@@ -1857,7 +1856,7 @@ vec3 approximateDiffuseLayerRadiance(SurfaceInteraction surfaceInteraction,
   const VolumeArgs volumeArgs = cb.volumeArgs;
   const uint froxelVolumeHint = portalSpaceToVolumeHint(portalSpace);
   const vec3 accumulatedOutgoingRadiance = evalVolumetricConsumerNEE(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg, volumeArgs,
-    surfaceInteraction, shadingNormal, froxelVolumeHint);
+    surfaceInteraction.position, froxelVolumeHint);
 
   // Light the surface to add in a diffuse layer approximation
 
@@ -2005,7 +2004,7 @@ void geometryResolverStorePsrReflectionDirection(uvec2 pixelCoordinate, vec3 dir
   AtmosphereForeground[pixelCoordinate] = foreground;
 }
 
-// Returns true when the deferred decal kernel resolves the primary rays' unordered particles (geometryResolverDeferredUnorderedParticles).
+// Returns true when the deferred decal kernel resolves the primary rays' unordered particles (geometryResolverApplyDeferredParticles).
 // Returns false in the PSR passes, whose segments are not camera rays.
 bool gbufferDeferUnorderedParticles()
 {
@@ -2292,12 +2291,17 @@ void geometryResolverVertex(
   if (!rayInteractionHasHit(rayInteraction))
   {
     // The sky radiance of a miss comes from the dome light texture when the dome light is active,
+    // from the game's clear colour while the game draws no sky (backdropIntensity),
     // from the sky provider (sky_provider.slangh) when it is active,
     // and from the rasterized skybox otherwise (matte or probe, see below).
     vec3 skyRadiance;
     if (cb.domeLightArgs.active)
     {
       skyRadiance = cb.domeLightArgs.radiance * sampleDomeLightTexture(LinearWrapSampler, ray.direction, cb.domeLightArgs.textureIndex, cb.domeLightArgs.worldToLightTransform);
+    }
+    else if (cb.backdropIntensity > 0.0f)
+    {
+      skyRadiance = gammaToLinear(cb.backdropColor) * cb.backdropIntensity;
     }
     else if (skyProviderActive())
     {
@@ -2425,7 +2429,7 @@ void geometryResolverVertex(
     // code needs to come before the PSRR attenuation is factored in otherwise the reflection attenuation will improperly modulate the
     // incident diffuse layer contribution.
     vec3 diffuseLayerRadiance = approximateDiffuseLayerRadiance(
-      surfaceInteraction, polymorphicSurfaceMaterialInteraction.shadingNormal, geometryResolverState.portalSpace, diffuseLayerWeight);
+      surfaceInteraction, geometryResolverState.portalSpace, diffuseLayerWeight);
 
     gbufferSurfaceRadiance += diffuseLayerRadiance;
 
@@ -2843,6 +2847,7 @@ void geometryPSRResolverVertex(
   uint4 decalMemory = 0;
   vec3 decalEmissiveRadiance = vec3(0.0f);
   int surfaceIndex;
+  float nearestContributorDistance = floatMax;
   resolveVertexUnordered<RAY_FLAG_CULL_OPAQUE, true, true>(
     resolveMode, unorderedResolveRay,
     unorderedRayMask, geometryPSRResolverState.portalSpace,
@@ -2852,7 +2857,7 @@ void geometryPSRResolverVertex(
     geometryPSRResolverState.accumulatedRotation, geometryPSRResolverState.accumulatedHitDistance, 1.0f,
     radianceAttenuation, emissiveRadiance,
     numUnorderedInteractions, 
-    geometryPSRResolverState.decalEncountered, decalMemory, decalEmissiveRadiance, surfaceIndex);
+    geometryPSRResolverState.decalEncountered, decalMemory, decalEmissiveRadiance, surfaceIndex, nearestContributorDistance);
 
   // Note: Add to the number of unordered interactions in the debug view based on the number of unordered interactions in resolving.
   if (GBUFFER_FEATURE_DEBUG_VIEW && (cb.debugView == DEBUG_VIEW_PRIMARY_UNORDERED_INTERACTIONS || cb.debugView == DEBUG_VIEW_PRIMARY_RAY_AND_UNORDERED_INTERACTIONS))
@@ -2930,6 +2935,10 @@ void geometryPSRResolverVertex(
     if (cb.domeLightArgs.active)
     {
       skyRadiance = cb.domeLightArgs.radiance * sampleDomeLightTexture(LinearWrapSampler, ray.direction, cb.domeLightArgs.textureIndex, cb.domeLightArgs.worldToLightTransform);
+    }
+    else if (cb.backdropIntensity > 0.0f)
+    {
+      skyRadiance = gammaToLinear(cb.backdropColor) * cb.backdropIntensity;
     }
     else if (skyProviderActive())
     {
@@ -3025,7 +3034,7 @@ void geometryPSRResolverVertex(
     // Note: This code needs to come before the PSR attenuation is factored in otherwise the reflection or transmission attenuation will improperly
     // modulate the diffuse layer contribution.
     vec3 diffuseLayerRadiance = approximateDiffuseLayerRadiance(
-      surfaceInteraction, polymorphicSurfaceMaterialInteraction.shadingNormal, geometryPSRResolverState.portalSpace, diffuseLayerWeight);
+      surfaceInteraction, geometryPSRResolverState.portalSpace, diffuseLayerWeight);
 
     gbufferSurfaceRadiance += diffuseLayerRadiance;
 
@@ -3459,6 +3468,235 @@ bool geometryResolverRasterFirstHit(ivec2 pixelCoordinate, Ray primaryRay, bool 
 }
 #endif
 
+// The most see-through layers that geometryResolverPassViewModelLayers passes in one segment.
+static const uint kMaxPassedViewModelLayers = 8u;
+
+// Returns whether a material whose albedo is this one after its texture operations has neither an albedo nor a base
+// reflectivity. False where only the full evaluation can tell.
+bool geometryResolverReflectsNothing(OpaqueSurfaceMaterial opaqueSurfaceMaterial, vec3 albedo)
+{
+  // A specular map can give a black surface the color of a metal.
+  if (any(albedo > 0.0f) || cb.opaqueMaterialArgs.albedoBias > 0.0f ||
+      (opaqueSurfaceMaterial.flags & OPAQUE_SURFACE_MATERIAL_FLAG_METALLIC_FROM_SPECULAR) != 0)
+  {
+    return false;
+  }
+
+  // These parts of the extension entry can add a reflection, or a coat over the emission.
+  if (opaqueSurfaceMaterial.subsurfaceMaterialIndex != SURFACE_INDEX_INVALID)
+  {
+    const SubsurfaceMaterial extensionMaterial =
+      subsurfaceMaterialCreate(surfaceMaterialExtensions[opaqueSurfaceMaterial.subsurfaceMaterialIndex]);
+    if ((extensionMaterial.flags & (SURFACE_MATERIAL_EXTENSION_FLAGS_SECONDARY_TEXCOORD_LAYERS | SURFACE_MATERIAL_EXTENSION_FLAG_CLEAR_COAT |
+                                    SURFACE_MATERIAL_EXTENSION_FLAG_GRAZING_TINT | SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY)) != 0)
+    {
+      return false;
+    }
+  }
+
+  // A black surface has no reflectivity as a metal, or where the reflectivity of non-metals falls to 0 with their color
+  // (calcDarkAlbedoReflectivityScale).
+  const float metallic = saturate(opaqueSurfaceMaterial.metallicConstant * cb.opaqueMaterialArgs.metallicScale +
+    cb.opaqueMaterialArgs.metallicBias);
+  return cb.opaqueMaterialArgs.fullReflectivityAlbedo > 0.0f ||
+    (opaqueSurfaceMaterial.metallicTextureIndex == BINDING_INDEX_INVALID && metallic >= 1.0f);
+}
+
+// Evaluates one hit on a view model as a layer that the ray passes: one that is empty at this point, or one that reflects
+// nothing, so its share of the pixel is its emission times its opacity. The result is the one of a full resolve
+// (geometryResolverVertex and resolveVertex), from the opacity and emission reads alone.
+// radiance and attenuation are those of the layers passed so far, and accumulatedHitDistance is the one up to the segment.
+// Returns false for every other hit, which then needs the full resolve, and leaves radiance and attenuation as they are.
+bool geometryResolverPassViewModelLayer(
+  Ray ray, RayHitInfo rayHitInfo, float accumulatedHitDistance,
+  inout vec3 radiance, inout vec3 attenuation)
+{
+  if (!rayHitInfo.hasHit || (rayHitInfo.customIndex & CUSTOM_INDEX_IS_VIEW_MODEL) == 0u ||
+      calculateMaterialType(rayHitInfo) != surfaceMaterialTypeOpaque)
+  {
+    return false;
+  }
+
+  const RayInteraction rayInteraction = rayInteractionCreate(ray, rayHitInfo);
+  const uint surfaceIndex = uint(rayInteraction.surfaceIndex);
+  const Surface surface = surfaces[surfaceIndex];
+  const bool isAlphaBlended = !surface.isBlendingDisabled && uint(surface.blendType) == uint(BlendType::kAlpha);
+
+  // The other surfaces get their opacity in another way, or their hits have effects of their own.
+  if (surface.isFullyOpaque || !(surface.isBlendingDisabled || isAlphaBlended) || surface.isEmissiveBlend || surface.isParticle ||
+      surface.isClipPlaneEnabled || surface.isEye || surface.isHexTiled || surface.hasShaderLayers || surface.isDecal ||
+      surface.isMatte)
+  {
+    return false;
+  }
+
+  const OpaqueSurfaceMaterial opaqueSurfaceMaterial = opaqueSurfaceMaterialCreate(surfaceMaterials[surfaceIndex]);
+
+  if (opaqueSurfaceMaterial.hasValidDisplacement() ||
+      (opaqueSurfaceMaterial.flags & OPAQUE_SURFACE_MATERIAL_FLAG_IS_RAYTRACED_RENDER_TARGET) != 0)
+  {
+    return false;
+  }
+
+  SurfaceInteraction surfaceInteraction = surfaceInteractionCreate<SurfaceIgnoreTangents>(surface, rayInteraction, ray);
+  vec3 albedo;
+  float opacity;
+  float emissiveBlendOverrideInfluence;
+  opaqueSurfaceMaterialInteractionCalcAlbedoOpacity(opaqueSurfaceMaterial, surface, surfaceInteraction,
+    albedo, opacity, emissiveBlendOverrideInfluence);
+
+  // A surface with a color reflects some light, and resolveVertex passes it below the transparency threshold.
+  const bool isColored = any(albedo > 0.0f) && cb.opaqueMaterialArgs.albedoScale > 0.0f && cb.opaqueMaterialArgs.albedoBias >= 0.0f;
+  const bool isEmpty = opacity <= 0.0f || (isColored && opacity <= cb.resolveTransparencyThreshold);
+
+  if (!isEmpty)
+  {
+    if (!isAlphaBlended || opacity >= cb.resolveOpaquenessThreshold ||
+        !geometryResolverReflectsNothing(opaqueSurfaceMaterial, albedo))
+    {
+      return false;
+    }
+
+    vec3 emissiveRadiance = vec3(0.0f);
+
+    if (opaqueSurfaceMaterial.emissiveIntensity != 0.0f)
+    {
+      const bool isHairCardMaterial = opaqueSurfaceMaterial.flags & OPAQUE_SURFACE_MATERIAL_FLAG_IS_HAIR_CARD;
+      vec4 emissiveColorSample;
+      const bool emissiveColorLoaded = surfaceMaterialInteractionTextureReadHelper(
+        opaqueSurfaceMaterial.emissiveColorTextureIndex, opaqueSurfaceMaterial.samplerIndex,
+        emissiveSurfaceInteraction(surface, surfaceInteraction, cb.timeSinceStartSeconds), emissiveColorSample,
+        isHairCardMaterial ? cb.hairCardMipBias : 0.0f);
+      const vec3 emissiveColor = emissiveColorLoaded ? emissiveColorSample.xyz : vec3(opaqueSurfaceMaterial.emissiveColorConstant);
+
+      emissiveRadiance = opaqueSurfaceMaterialCalcEmissiveRadiance(opaqueSurfaceMaterial, surface, surfaceInteraction,
+        emissiveColor, emissiveColorLoaded, emissiveBlendOverrideInfluence);
+
+      if (cb.viewModelEmissiveExposureScale > 0.0f)
+      {
+        emissiveRadiance *= cb.viewModelEmissiveExposureScale;
+      }
+      if (cb.volumeArgs.enable && cb.volumeArgs.attenuateSurfaceEmission)
+      {
+        emissiveRadiance *= calcVolumetricAttenuation(cb.volumeArgs, none, false,
+          accumulatedHitDistance + rayInteraction.hitDistance, ray.origin, ray.direction);
+      }
+    }
+
+    radiance += emissiveRadiance * opacity * attenuation;
+    attenuation *= 1.0f - opacity;
+  }
+
+  // The full resolve writes this as well, so texture streaming keeps seeing the material.
+  storeSamplerFeedback(opaqueSurfaceMaterial.samplerFeedbackStamp, surfaceInteraction.textureGradientX, surfaceInteraction.textureGradientY);
+
+  return true;
+}
+
+// rtx.viewModel.passSeeThroughLayers: a scope puts several see-through layers in front of its lens (crosshair, dark edge,
+// shadow), and each of them takes a trace of the whole scene and a full resolve. When the segment's hit is such a layer,
+// this walks the layers of the view models in their order along the ray with a trace of the view models alone, and replaces
+// the hit by the first one behind them that needs a full resolve, or by a miss.
+// Other geometry between the layers keeps its place in the order: the hit stays as it was, and the loop resolves it as usual.
+void geometryResolverPassViewModelLayers(
+  uint traceFlags, RayDesc currentRay, float segmentStartDistance,
+  inout GeometryResolverState geometryResolverState, inout RayHitInfo rayHitInfo)
+{
+  if (push.passViewModelLayers == 0u || !rayHitInfo.hasHit || (rayHitInfo.customIndex & CUSTOM_INDEX_IS_VIEW_MODEL) == 0u)
+  {
+    return;
+  }
+
+  Ray ray;
+  ray.origin = geometryResolverState.origin;
+  ray.coneRadius = geometryResolverState.coneRadius;
+  ray.spreadAngle = cb.screenSpacePixelSpreadHalfAngle;
+  ray.direction = geometryResolverState.direction;
+  ray.tMax = currentRay.TMax;
+
+  const uint viewModelMask = uint(geometryResolverState.rayMask) & OBJECT_MASK_ALL_VIEWMODEL;
+  RayHitInfo hit = rayHitInfo;
+  vec3 radiance = vec3(0.0f);
+  vec3 attenuation = vec3(1.0f);
+  float lastLayerDistance = 0.0f;
+  // The distance of the first layer that darkens or emits.
+  float contributorDistance = floatMax;
+
+  [loop]
+  for (uint layer = 0u; layer < kMaxPassedViewModelLayers; ++layer)
+  {
+    RayHitInfo segmentHit = hit;
+    segmentHit.hitDistance -= segmentStartDistance;
+
+    if (!geometryResolverPassViewModelLayer(ray, segmentHit, geometryResolverState.accumulatedHitDistance, radiance, attenuation))
+    {
+      break;
+    }
+
+    // Nothing is left to continue through at the far limit, and the loop handles such a hit.
+    if (!canRayContinue(hit.hitDistance) || calcRayContinueMinDistance(hit.hitDistance) >= currentRay.TMax)
+    {
+      return;
+    }
+
+    if (contributorDistance == floatMax && (any(radiance > 0.0f) || any(attenuation < 1.0f)))
+    {
+      contributorDistance = segmentHit.hitDistance;
+    }
+    lastLayerDistance = hit.hitDistance;
+
+    RayDesc layerRay = currentRay;
+    layerRay.TMin = calcRayContinueMinDistance(lastLayerDistance);
+    RayQuery<0> layerQuery = RayQuery<0>();
+    layerQuery.TraceRayInline(topLevelAS, traceFlags, viewModelMask, layerRay);
+    while (layerQuery.Proceed())
+    {
+    }
+    RAY_HIT_INFO_CREATE_RAY_QUERY_COMMITTED(layerHit, layerQuery)
+    hit = layerHit;
+  }
+
+  if (lastLayerDistance == 0.0f)
+  {
+    return;
+  }
+
+  RayDesc sceneRay = currentRay;
+  sceneRay.TMin = calcRayContinueMinDistance(rayHitInfo.hitDistance);
+  sceneRay.TMax = hit.hasHit ? hit.hitDistance : currentRay.TMax;
+  RayQuery<0> sceneQuery = RayQuery<0>();
+  sceneQuery.TraceRayInline(topLevelAS, traceFlags, uint(geometryResolverState.rayMask) & ~OBJECT_MASK_ALL_VIEWMODEL, sceneRay);
+  while (sceneQuery.Proceed())
+  {
+  }
+  RAY_HIT_INFO_CREATE_RAY_QUERY_COMMITTED(sceneHit, sceneQuery)
+
+  if (sceneHit.hasHit)
+  {
+    if (sceneHit.hitDistance <= lastLayerDistance)
+    {
+      return;
+    }
+    hit = sceneHit;
+  }
+
+  geometryResolverState.radiance += radiance * vec3(geometryResolverState.attenuation);
+  geometryResolverState.attenuation *= attenuation;
+  if (cb.skyMode == 1 && contributorDistance < floatMax)
+  {
+    // The depth that geometryResolverVertex would have kept for the layer. It writes the radiance with the next hit.
+    vec4 foreground = AtmosphereForeground[geometryResolverState.pixelCoordinate];
+    const float depthKm = max(skyProviderWorldToKm(geometryResolverState.accumulatedHitDistance + contributorDistance), 1e-5f);
+    foreground.w = foreground.w > 0.0f ? min(foreground.w, depthKm) : depthKm;
+    AtmosphereForeground[geometryResolverState.pixelCoordinate] = foreground;
+  }
+  rayHitInfo = hit;
+}
+
+#undef RESOLVE_REPLACE_HIT
+#define RESOLVE_REPLACE_HIT(traceFlags, currentRay, segmentStartDistance, payload, rayHitInfo) \
+  geometryResolverPassViewModelLayers(traceFlags, currentRay, segmentStartDistance, payload, rayHitInfo);
+
 void geometryResolver(ivec2 pixelCoordinate) {
   AtmosphereForeground[pixelCoordinate] = vec4(0.0f);
   // Initialize Geometry Resolver State
@@ -3708,52 +3946,19 @@ vec4 geometryResolverReconstructSinglePortalAccumulatedRotation(PortalSpace2Bits
 
 #ifdef GBUFFER_DECAL_PARTICLES
 // Deferred unordered particle resolve. When gbufferDeferUnorderedParticles is set,
-// the primary loop skips its per-segment unordered particle walk, and this runs the same call once over the whole
-// camera-to-hit ray (to infinity on a miss). It applies the result to what the primary pass wrote:
+// the primary loop skips its per-segment unordered particle walk, and the decal pass collects the particles in its own walk
+// over the whole camera-to-hit ray (to infinity on a miss). This applies the result to what the primary pass wrote:
 //   radiance' = e_u + a_u * radiance, attenuation' = a_u * attenuation, the bias mask, the atmosphere foreground.
-// It runs before the decal blending below, which then scales its emissive delta by the patched attenuation.
+// It runs before the decal blending, which then scales its emissive delta by the patched attenuation.
 // Emission that resolveVertex added at the hit is attenuated by the particles in front of it.
 // It is bound only on slim levels (no portals, so the camera ray is the primary ray), with PSR Prepare,
 // and without a debug view or picking.
-void geometryResolverDeferredUnorderedParticles(ivec2 pixelCoordinate, bool isMiss, float primaryHitDistance)
+void geometryResolverApplyDeferredParticles(
+  ivec2 pixelCoordinate, bool isMiss, float primaryHitDistance,
+  vec3 radianceAttenuation, vec3 emissiveRadiance, float nearestContributorDistance)
 {
-  // The primary loop's first-segment arguments (preprocessPrimaryRayState, geometryResolverVertex).
-  const Ray cameraRay = rayCreatePrimaryFromPixel(cb.camera, pixelCoordinate);
-  Ray unorderedResolveRay;
-  unorderedResolveRay.origin = cameraRay.origin;
-  unorderedResolveRay.coneRadius = cameraRay.coneRadius;
-  unorderedResolveRay.spreadAngle = cb.screenSpacePixelSpreadHalfAngle;
-  unorderedResolveRay.direction = cameraRay.direction;
-  unorderedResolveRay.tMax = isMiss ? floatMax : primaryHitDistance * kUnorderedResolveRayLengthening;
-
-  uint8_t rayMask = OBJECT_MASK_ALL | OBJECT_MASK_VIEWMODEL | OBJECT_MASK_PLAYER_MODEL_VIRTUAL;
-  if (cb.enablePlayerModelInPrimarySpace)
-  {
-    rayMask |= OBJECT_MASK_PLAYER_MODEL;
-  }
-  const uint8_t resolveMode =
-    resolveModeAlteredDirectionNotify |
-    resolveModeEmissiveOpacityTransmissionApprox |
-    resolveModeDecalMaterialBlending |
-    resolveModeSeparateUnorderedApproximations;
-
-  vec3 radianceAttenuation = vec3(1.0f, 1.0f, 1.0f);
-  vec3 emissiveRadiance = vec3(0.0f);
-  uint numUnorderedInteractions = 0;
-  int surfaceIndex = -1;
-  float nearestContributorDistance = floatMax;
-  resolveVertexUnorderedParticles<
-    RAY_FLAG_CULL_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES>(
-    resolveMode, unorderedResolveRay,
-    convertPrimaryRayMaskToUnordered(rayMask, OBJECT_MASK_ALL_UNORDERED), PORTAL_SPACE_NONE,
-    false,
-    u16vec2(pixelCoordinate),
-    getIdentityQuaternion(), 0.0f, 1.0f,
-    radianceAttenuation, emissiveRadiance,
-    numUnorderedInteractions, surfaceIndex, nearestContributorDistance);
-
   const bool emits = any(emissiveRadiance > 0.0f);
-  if (numUnorderedInteractions == 0 || (!emits && all(radianceAttenuation >= 1.0f)))
+  if (!emits && all(radianceAttenuation >= 1.0f))
   {
     return;
   }
@@ -3815,12 +4020,32 @@ void geometryResolverApplyUnorderedDecalsPass(ivec2 pixelCoordinate) {
 
   const float primaryHitDistance = PrimaryHitDistance[pixelCoordinate];
   const float encodedConeRadius = PrimaryConeRadius[pixelCoordinate];
+  const bool isMiss = encodedConeRadius == 0.0f || primaryHitDistance <= 0.0f;
+
+  Ray unorderedResolveRay;
 #ifdef GBUFFER_DECAL_PARTICLES
-  // This runs on every pixel, misses included, for particles in front of the sky.
-  geometryResolverDeferredUnorderedParticles(pixelCoordinate, encodedConeRadius == 0.0f || primaryHitDistance <= 0.0f,
-                                             primaryHitDistance);
-#endif
-  if (encodedConeRadius == 0.0f || primaryHitDistance <= 0.0f)
+  // One walk along the camera ray collects the particles and the decals.
+  // It runs on every pixel, misses included, for particles in front of the sky.
+  const PortalSpace2BitsType portalSpace = PORTAL_SPACE_NONE;
+  const Ray cameraRay = rayCreatePrimaryFromPixel(cb.camera, pixelCoordinate);
+  unorderedResolveRay.origin = cameraRay.origin;
+  unorderedResolveRay.coneRadius = cameraRay.coneRadius;
+  unorderedResolveRay.spreadAngle = cb.screenSpacePixelSpreadHalfAngle;
+  unorderedResolveRay.direction = cameraRay.direction;
+  unorderedResolveRay.tMax = isMiss ? floatMax : primaryHitDistance * kUnorderedResolveRayLengthening;
+
+  uint8_t rayMask = OBJECT_MASK_ALL | OBJECT_MASK_VIEWMODEL | OBJECT_MASK_PLAYER_MODEL_VIRTUAL;
+  if (cb.enablePlayerModelInPrimarySpace)
+  {
+    rayMask |= OBJECT_MASK_PLAYER_MODEL;
+  }
+  const uint8_t resolveMode =
+    resolveModeAlteredDirectionNotify |
+    resolveModeEmissiveOpacityTransmissionApprox |
+    resolveModeDecalMaterialBlending |
+    resolveModeSeparateUnorderedApproximations;
+#else
+  if (isMiss)
   {
     return;
   }
@@ -3840,7 +4065,6 @@ void geometryResolverApplyUnorderedDecalsPass(ivec2 pixelCoordinate) {
   const MinimalSurfaceInteraction minimalSurfaceInteraction =
     minimalSurfaceInteractionCreate(surfaceInteractionMemory);
 
-  Ray unorderedResolveRay;
   unorderedResolveRay.direction = -minimalRayInteraction.viewDirection;
   unorderedResolveRay.spreadAngle = cb.screenSpacePixelSpreadHalfAngle;
   float localHitDistance = primaryHitDistance;
@@ -3859,7 +4083,10 @@ void geometryResolverApplyUnorderedDecalsPass(ivec2 pixelCoordinate) {
     localHitDistance);
   unorderedResolveRay.tMax = localHitDistance * kUnorderedResolveRayLengthening;
 
-  uint8_t rayMask = OBJECT_MASK_ALL | (geometryFlags.objectMask & OBJECT_MASK_ALL_DYNAMIC);
+  const PortalSpace2BitsType portalSpace = geometryFlags.portalSpace;
+  const uint8_t rayMask = OBJECT_MASK_ALL | (geometryFlags.objectMask & OBJECT_MASK_ALL_DYNAMIC);
+  const uint8_t resolveMode = resolveModeSeparateUnorderedApproximations | resolveModeDecalMaterialBlending;
+#endif
 
   uint numUnorderedInteractions = 0;
   bool decalEncountered = false;
@@ -3868,15 +4095,20 @@ void geometryResolverApplyUnorderedDecalsPass(ivec2 pixelCoordinate) {
   vec3 radianceAttenuation = vec3(1.0f, 1.0f, 1.0f);
   vec3 emissiveRadiance = vec3(0.0f);
   int surfaceIndex = -1;
+  float nearestContributorDistance = floatMax;
 
   resolveVertexUnordered<
     RAY_FLAG_CULL_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES,
     true,
+#ifdef GBUFFER_DECAL_PARTICLES
+    true>(
+#else
     false>(
-    resolveModeSeparateUnorderedApproximations | resolveModeDecalMaterialBlending,
+#endif
+    resolveMode,
     unorderedResolveRay,
     convertPrimaryRayMaskToUnordered(rayMask, OBJECT_MASK_ALL_UNORDERED),
-    geometryFlags.portalSpace,
+    portalSpace,
     false,
     /* maxSteps = */ 128,
     u16vec2(pixelCoordinate),
@@ -3884,7 +4116,16 @@ void geometryResolverApplyUnorderedDecalsPass(ivec2 pixelCoordinate) {
     0.0f, 1.0f,
     radianceAttenuation, emissiveRadiance,
     numUnorderedInteractions,
-    decalEncountered, decalMemory, decalEmissiveRadiance, surfaceIndex);
+    decalEncountered, decalMemory, decalEmissiveRadiance, surfaceIndex, nearestContributorDistance);
+
+#ifdef GBUFFER_DECAL_PARTICLES
+  geometryResolverApplyDeferredParticles(pixelCoordinate, isMiss, primaryHitDistance,
+                                         radianceAttenuation, emissiveRadiance, nearestContributorDistance);
+  if (isMiss)
+  {
+    return;
+  }
+#endif
 
   if (GBUFFER_FEATURE_DEBUG_VIEW && cb.debugView == DEBUG_VIEW_PRIMARY_DECAL_ALBEDO)
   {
@@ -4199,7 +4440,6 @@ uint geometryPSRPreparePass(ivec2 pixelCoordinate) {
     vec3 radiance = vec3(SharedRadianceRG[pixelCoordinate], SharedRadianceB[pixelCoordinate]);
     const vec3 diffuseLayerRadiance = approximateDiffuseLayerRadiance(
       surfaceInteraction,
-      polymorphicSurfaceMaterialInteraction.shadingNormal,
       geometryFlags.portalSpace,
       diffuseLayerWeight) * attenuation;
 

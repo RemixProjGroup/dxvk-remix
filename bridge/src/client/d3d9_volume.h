@@ -22,6 +22,9 @@
 #pragma once
 
 #include "d3d9_lss.h"
+#include "image_shadow.h"
+
+#include <optional>
 
 class Direct3DVolume9_LSS: public D3DBase<IDirect3DVolume9> {
   void onDestroy() override;
@@ -31,7 +34,9 @@ class Direct3DVolume9_LSS: public D3DBase<IDirect3DVolume9> {
     D3DBOX box;
     DWORD flags;
   };
-  std::queue<LockInfo> m_lockInfoQueue;
+  std::optional<LockInfo> m_lock;
+  ImageShadow m_shadow;
+  size_t m_shadowSize = 0;
 protected:
   BaseDirect3DDevice9Ex_LSS* const m_pDevice = nullptr;
   PrivateDataFactory m_privateData;
@@ -52,6 +57,8 @@ public:
     , m_desc(desc) {
   }
 
+  ~Direct3DVolume9_LSS();
+
   /*** IUnknown methods ***/
   STDMETHOD(QueryInterface)(THIS_ REFIID riid, void** ppvObj);
   STDMETHOD_(ULONG, AddRef)(THIS);
@@ -69,6 +76,8 @@ public:
 private:
   bool lock(D3DLOCKED_BOX& lockedVolume, const D3DBOX* const box, const DWORD flags);
   void unlock();
+  void releaseShadow();
+  void sendDataToServer(const LockInfo& lockInfo) const;
   static D3DBOX resolveLockInfoBox(const D3DBOX* const pBox, const D3DVOLUME_DESC& desc);
   static std::tuple<size_t, size_t, size_t> getBoxDimensions(const D3DBOX& box);
 };

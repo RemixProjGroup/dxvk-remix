@@ -350,6 +350,10 @@
 // The primary albedo and specular albedo guides as demodulation leaves them (after the OpenPBR layer guides are
 // written back), which composite and DLSS-RR read; debug view 23 shows the G-buffer albedo before that.
 #define DEBUG_VIEW_PRIMARY_DEMODULATION_ALBEDO 921
+// Surfaces whose albedo is mixed from several textures (documentation/ShaderLayers.md): the number of layers, and the
+// shares of layers 1 to 3 in red, green and blue. Other surfaces are left black.
+#define DEBUG_VIEW_SHADER_LAYERS_COUNT 925
+#define DEBUG_VIEW_SHADER_LAYERS_COVERAGE 926
 
 enum class CompositeDebugView : uint32_t {
   Disabled = 0,

@@ -63,7 +63,100 @@ stages. The stages you will see most often:
 | `IndirectIntegration`, `NRC` | Bounced light | Preset, bounces |
 | `DirectIntegration*`, `LightBVHSelect` | Direct light | [Lights](#lights-and-the-light-sampler) |
 | `CloudScreen`, `AtmosphereFinish` | The NUMOS sky | [The sky](#the-sky) |
+| `CompositeAlphaBlend` | Blending of see-through layers, lit from the pixels around them | Fewer stacked blended surfaces |
 | `Volumetrics` | Volumetric lighting | [Volumetrics](#volumetrics-and-the-froxel-cache) |
+
+### Scene update and work before ray tracing
+
+Two more parts of `[Perf]` show the work of the game's changed draws, which the stages above do not see:
+
+- `scene update CPU ms per frame (calls)`: render thread time per frame, with the number of calls, for the frontend's
+  commits of ray traced draws and, inside them, the changed draws (`handover`). A changed draw's time splits into
+  `prepare` (its state finalized, including the wait for its hashes and bounds), `mesh copy` (the scene's copy of its
+  geometry) and `build` (the scene entry, with `BLAS build`, `refit` and `normals and skinning` inside it). Then come
+  the world-space capture replays, the ground bake's CPU side and, on the D3D9 thread, the vertex capture buffers created
+  and the buffer locks that may have to wait for the render thread. `managed` buffers have system memory of their own,
+  `direct` ones are written by the game in place. A game that refills a buffer in every frame should show close to 0 ms
+  here after a few frames.
+  Steps inside another step are also part of that step's time.
+- `GPU before ray tracing`: on the sampled frames, GPU time from the end of the last frame's ray tracing to the start of
+  this frame's: the game's own raster work (shadow maps, reflections), capture replays, smooth normals and skinning, the
+  ground bake and uploads. The ground bake's share follows. These times come from timestamps around the work, so without
+  `rtx.profile.serializeGpuStageTimestamps` they can include overlapping work, and an idle GPU waiting for the game counts
+  too. `BeforeInject` and `GroundBake` also appear as stages in `[PerfGpu]` and `[Spike]`, but not in their measured
+  totals.
+
+With `rtx.profile.detailedLogging`, `[PerfCpu]` lists the same CPU steps as `work.*` percentiles and `[Spike]` lists them
+for the slow frame.
+
+With `rtx.profile.detailedLogging`, the sampled frames also split `BeforeInject` by the kind of work, as stages
+`BeforeInject.<kind>` in `[PerfGpu]`, `[Spike]` and `[GPU stages]`. A GPU timestamp is written wherever the kind changes,
+so the parts add up to `BeforeInject`. A change with no GPU command recorded since the last timestamp (draw, dispatch,
+render pass, clear, copy, buffer update, ray tracing or acceleration structure work) only renames that timestamp's part,
+so steps that nest or follow each other without work in between cost no timestamp:
+
+| Part | What it is |
+|---|---|
+| `RasterOffscreen` | The game's own draws into render targets of another size than the back buffer: reflections, shadow maps, small effect targets |
+| `RasterScreen` | The game's own draws into back-buffer-sized targets before the ray tracing |
+| `SceneUpdate` | Ray traced draws handed to the scene: mesh copies and buffer uploads |
+| `CaptureReplay` | World-space capture replays |
+| `BlasBuild`, `BlasRefit` | Geometry built or refit for changed draws before the ray tracing |
+| `NormalsSkinning` | Smooth normals and skinning of changed draws |
+| `GroundBake` | The ground bake |
+| `MaterialProbe` | Material probe renders |
+| `WaitForCpu` | From the end of one of the frame's command lists to the start of the next: the GPU idles until the processor submits the next list. A large `WaitForCpu` means the processor, not the GPU, holds the frame: look at the D3D9 thread (`[PerfApi]`, `[PerfBridge]`) and at `appWaitOnCs` and `flush.submitWait` in `[PerfCpu]`. |
+| `ListInit` | The start of the frame's command lists, before their first draw: barriers and the reset of the timestamps. It grows with `flushesPerFrame` in `[PerfCpu]`. `rtx.present.holdGameSubmits` joins the short lists. |
+| `InitFill`, `InitCopy`, `InitUpdate` | Also the start of the command lists: new buffers filled with zeros, and small buffers replaced as a whole by a copy or by data in the command list |
+| `Present` | The gap between the two command lists around the present: the wait for a free swap chain image, the copy to the screen and the Remix menu, which a command list of their own carries |
+| `Other` | Everything not tagged inside a command list: clears, copies, texture uploads, render state |
+| `Untracked` | All work after the 4095th timestamp in a frame, of any kind: not untagged work, but a frame with more changes than the limit |
+
+Work that overlaps a change is charged to the part that finishes it unless `rtx.profile.serializeGpuStageTimestamps` is
+on. An idle GPU waiting for the game's next command list counts in `WaitForCpu`.
+
+`[PerfGpuOrder]` lists the parts of the interval's last sampled frame in the order the GPU ran them, which shows where in
+the frame a gap or an expensive part lies. Parts under 0.03 ms are summed up at its end, followed by the calls and bytes of
+`InitFill`, `InitCopy` and `InitUpdate`.
+
+### Command lists queued ahead of the GPU
+
+The thread that records the GPU commands waits in `flush.submitWait` (`[PerfCpu]`) once 18 command lists wait for or
+run on the GPU. A D3D9 game's frame is often split into 20 or more lists by the D3D9 frontend's flushes, so with 18
+that thread gets less than one frame ahead of the GPU. A slow GPU frame then stalls the game's draw calls behind it
+(`appWaitOnCs`), and the GPU in turn idles while the D3D9 thread catches up (`BeforeInject.WaitForCpu`): the two
+convoy, and single slow frames show as judder. `rtx.present.maxQueuedCommandLists` raises the limit (32 to 64), so the
+frame latency limit, not the list count, sets how far ahead the processor runs.
+
+In The Sims 3 while orbiting at 1440p (2026-12-15 timing logs), a window logged 20.3 flushes per frame with
+`flush.submitWait` p50 8.4 ms, `appWaitOnCs` up to 16.5 ms, and in the windows around it `BeforeInject.Other` (which
+then held the waits between lists) at p95 7.8 ms and max 40 ms, with the GPU's own work per frame steady at 10.4 to
+11 ms. The option was not measured yet.
+
+`[PerfApi]` splits the rest of `D3D9HashSchedule` into `D3D9HashKey` (the memoization and capture stream keys),
+`D3D9Bounds` (bounding box and skinning), `D3D9NormalMaps` (the normal map direction) and `D3D9MaterialHash`, and
+`[Spike]` lists each D3D9 stage's ms in the slow frame (`D3D9Draw=1459/53.20ms`). Nested stages also count in the
+stage around them.
+
+A `GroundBake` that is small at the median but spikes to several milliseconds while the camera moves comes from cascade
+levels baking again whole. A level that moved bakes only its uncovered band (`rtx.terrainBaker.bakeOnlyUncoveredTexels`),
+and `rtx.terrainBaker.maxGroundTilesPerFrame` spreads the bakes of changed levels over frames by a budget of scratch
+tiles; the Terrain Baker menu shows the tiles of the last frame (documentation/TerrainSystem.md, "Bake budget").
+
+A large `RasterOffscreen` under world-space capture usually means shadow maps and reflection views that only the game's
+own shading of now ray traced surfaces reads. `rtx.worldSpaceCapture.skipUnreadTargets` leaves those draws out while
+nothing uses the target (documentation/WorldSpaceShaderCapture.md, "Render targets nothing uses").
+
+A large `RasterScreen` under world-space capture usually means the captured scene draws themselves: the vertex capture
+needs them drawn as raster, and their colour is then replaced by the ray traced image. With
+`rtx.worldSpaceCapture.captureWithoutPixels` they run with the rasterizer off, or with colour writes off while their depth
+is used (documentation/WorldSpaceShaderCapture.md, "Captured draws without pixel work"). The textures they sampled, such as
+reflection targets, can then count as unused for `skipUnreadTargets`. A rasterizer-off draw whose capture a replay or kept
+vertices stand for is not drawn at all. The replays of fresh captures count under `CaptureReplay`, so a large value there
+while the camera moves means draws captured again in every frame: `rtx.worldSpaceCapture.logRecaptureRegisters`
+names the registers that made them capture again, and `rtx.worldSpaceCapture.reuseUnmovedCaptures` keeps the vertices of
+draws whose changed registers move none of the captured outputs (documentation/WorldSpaceShaderCapture.md, "Captures
+whose changed constants move nothing").
 
 ### More detail
 
@@ -73,6 +166,7 @@ Set these in `rtx.conf`, or in the developer menu's Performance Logging section 
 | :-- | :-- | :-- |
 | `rtx.profile.detailedLogging` | Off | Every `rtx.profile.detailedLogIntervalFrames` (300) ray traced frames: `[PerfFrame]`, `[PerfGpu]` (all GPU stages with percentiles), `[PerfCpu]` and `[SceneStats]`, plus `[Spike]` breakdowns of slow frames. |
 | `rtx.profile.splitGBufferStages` | Off | Splits `GBuffer` in `[PerfGpu]` into `GBufferPrimaryRays`, `GBufferDecals`, `GBufferPSRPrepare`, `GBufferReflectionPSR` and `GBufferTransmissionPSR`. `GBuffer` then reads about 0. It costs a few timestamps on sampled frames. |
+| `rtx.profile.splitSkyStages` | Off | Adds a `[PerfGpu]` stage for every pass group of the sky provider, such as `Sky.CloudRenderNubisCubed` and `Sky.AerialPerspectiveNear`. `AtmosphereFinish` and `CloudScreen` then read about 0. It costs a few timestamps on sampled frames. |
 | `rtx.d3d9v2.log` | Off | `[D3D9v2]` lines every 300 frames that count what the game's draws did. See [Game behaviors](#6-game-behaviors-that-hurt). |
 
 Detailed logging takes GPU timestamps, so compare whole-frame times with it on in both runs or off in both.
@@ -276,6 +370,8 @@ testing can cost at **5.6 ms with OMMs and 8.1 ms without**.
 - The budget is `rtx.opacityMicromap.cache.maxBudgetSizeMB` (1536) and `maxVidmemSizePercentage` (15%). The
   `[VramBudget]` line shows use against budget, such as `OMM 167 MiB / 1078 MiB`.
 - OMMs are built at a throttled pace, so a new scene can take several seconds to get them. Measure after it settles.
+- The OMM of a blended mesh holds for every vertex alpha, because a game can fade such a mesh through its vertices from
+  frame to frame. So only texels whose texture is transparent are skipped, not those that vertices hide at the moment.
 - `rtx.opacityMicromap.building.force2StateOpacityMicromaps` (off) exists, and no preset sets it. We have no measurement
   for it.
 

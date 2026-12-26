@@ -134,6 +134,33 @@ void updateStateOnPortalCrossing<T:IBasePayloadState>(inout T resolveVertexState
   updateStateOnPortalCrossing(resolveVertexState.portalSpace, resolveVertexState.rayMask, rayPortalIndex, hasRayOriginatedFromViewModel);
 }
 
+// Returns whether the surface is an effect that only adds light and never covers what is behind it
+// (rtx.wboitAdditiveBlending).
+bool surfaceOnlyAddsLight(Surface surface)
+{
+  return cb.wboitAdditiveBlending && surface.isAdditiveBlend;
+}
+
+#ifdef RAY_TRACING_PRIMARY_RAY
+// Returns the factor by which effects that only add light brighten what is behind them (rtx.wboitAdditiveBackgroundLevel).
+// The game adds them to its gamma encoded picture, so an effect adds more light to a bright background than to a dark one.
+// added is the gamma encoded amount: the brightness of the effect times its alpha.
+float additiveBackgroundGain(float added)
+{
+  return pow(1.0f + saturate(added) * cb.wboitAdditiveBackgroundScale, 2.2f);
+}
+#endif
+
+// rtx.hostCalibration.exposureRelativeViewModelEmissive: view model emitters glow relative to the exposure. Every path that
+// takes the emission of a hit applies this, so a glow looks the same whichever way its layer is resolved.
+void scaleViewModelEmission(RayInteraction rayInteraction, inout OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction)
+{
+  if (cb.viewModelEmissiveExposureScale > 0.0f && rayInteraction.isViewModel)
+  {
+    opaqueSurfaceMaterialInteraction.emissiveRadiance *= cb.viewModelEmissiveExposureScale;
+  }
+}
+
 bool evaluateOpaqueApproximations(
   uint8_t resolveMode,
   Surface surface, SurfaceInteraction surfaceInteraction,
@@ -166,7 +193,7 @@ bool evaluateOpaqueApproximations(
     const uint froxelVolumeHint = portalSpaceToVolumeHint(portalSpace);
 
     const vec3 accumulatedOutgoingRadiance = evalVolumetricConsumerNEE(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg, volumeArgs,
-      surfaceInteraction, opaqueSurfaceMaterialInteraction.shadingNormal, froxelVolumeHint);
+      surfaceInteraction.position, froxelVolumeHint);
 
     // Note: Volume radiance cache assumes isotropic scattering (no directionality), but we want something closer to a "diffuse" distribution for
     // the surface of a particle rather than a volumetric contribution, so we multiply it by 4 here (albedo * 4 * radiance / (4 * pi) = albedo / pi).
@@ -226,7 +253,16 @@ bool evaluateOpaqueApproximations(
     // Note: Accumulate opacity into the radiance approximation, actually a perfect representation of the effects of
     // opacity on visibility rays. This is done for both approximation modes as this resolve hit is being skipped in either
     // case and this attenuation should give a more proper approximation for more complex emissive blending modes.
-    outgoingRadianceAttenuation *= 1.0f - opacity;
+    if (!surfaceOnlyAddsLight(surface))
+    {
+      outgoingRadianceAttenuation *= 1.0f - opacity;
+    }
+#ifdef RAY_TRACING_PRIMARY_RAY
+    else
+    {
+      outgoingRadianceAttenuation *= additiveBackgroundGain(opacity);
+    }
+#endif
     // Todo: Potentially evaluate ambient here too like we do for emission? Doesn't depend on light direction or anything
     // either, but ideally we want to get rid of the ambient term some day so we'll skip it for now.
 
@@ -472,7 +508,7 @@ void resolveVertex<T: IBasePayloadState>(
     surfaceInteractionApplyHexTiling(surface, rayInteraction, surfaceInteraction);
 #endif
 
-#if defined(RAY_TRACING_PRIMARY_RAY) && defined(OPAQUE_MATERIAL_USE_POM)
+#if defined(RAY_TRACING_PRIMARY_RAY) && defined(OPAQUE_MATERIAL_USE_POM) && OPAQUE_MATERIAL_RELIEF_EXTRAS
     // The SCCR shell march of displaced primary and PSR hits (sccr_shell_march.slangh). It re-frames the surface
     // interaction to the triangle the march ends in and marks it, so the material interaction below skips its own POM
     // march. The hand-off distance is measured from the camera along the resolved ray.
@@ -517,11 +553,7 @@ void resolveVertex<T: IBasePayloadState>(
     OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction =
       opaqueSurfaceMaterialInteractionCreate(opaqueSurfaceMaterial, surface, surfaceInteraction, rayInteraction);
 
-    // rtx.hostCalibration.exposureRelativeViewModelEmissive: view model emitters glow relative to the exposure.
-    if (cb.viewModelEmissiveExposureScale > 0.0f && rayInteraction.isViewModel)
-    {
-      opaqueSurfaceMaterialInteraction.emissiveRadiance *= cb.viewModelEmissiveExposureScale;
-    }
+    scaleViewModelEmission(rayInteraction, opaqueSurfaceMaterialInteraction);
 
 #ifndef RAY_TRACING_PRIMARY_RAY
     // Alpha-tested surfaces are solid with SECONDARY_RAY_FLAG_ALPHA_AS_OPAQUE where the leg that reaches them is at
@@ -593,7 +625,7 @@ void resolveVertex<T: IBasePayloadState>(
     // Handle nearly-opaque early out case
 
     // Note: Early out if opacity is set to completely opaque to stop the resolving early.
-    if (opacity >= cb.resolveOpaquenessThreshold)
+    if (opacity >= cb.resolveOpaquenessThreshold && !surfaceOnlyAddsLight(surface))
     {
       // Cache if this surface is a POM material for later use
       pomOpaqueSurfaceEncountered = opaqueSurfaceMaterial.hasValidDisplacement();
@@ -601,6 +633,22 @@ void resolveVertex<T: IBasePayloadState>(
       resolveVertexFinalHit(resolveVertexState);
       return;
     }
+
+#ifdef RAY_TRACING_PRIMARY_RAY
+    // A blended layer that reflects nothing gathers no light, so its share of the pixel is exactly its emission times its
+    // opacity. It is added here in the order of the layers, without a hit and without the stochastic alpha blend.
+    if (!surface.isBlendingDisabled && uint(surface.blendType) == uint(BlendType::kAlpha) &&
+        !any(opaqueSurfaceMaterialInteraction.albedo > 0.0f) && !any(opaqueSurfaceMaterialInteraction.baseReflectivity > 0.0f))
+    {
+      emissiveRadiance += opaqueSurfaceMaterialInteractionEvalEmissiveRadiance(opaqueSurfaceMaterialInteraction) * opacity * radianceAttenuation;
+      radianceAttenuation *= 1.0f - opacity;
+
+      // Note: Must call resolve final on any return which expects resolving to continue.
+      resolveVertexFinalContinue(ray, surfaceInteraction, teleport, teleportMatrix, resolveVertexState);
+
+      return;
+    }
+#endif
 
     // Handle opaque approximations
 
@@ -905,6 +953,23 @@ void conditionallyStoreDecal(
 // The value has been determined experimentally.
 static const float kUnorderedResolveRayLengthening = 1.001;
 
+// Whether a decal with a layered albedo lies below the opaque hit the ray ends at. The lengthened ray also reaches what is
+// behind that hit, from some meters away more than the step that keeps two surfaces of one plane apart, and paint that lies
+// under a road or a floor must not show on it. The limit is half that step (D3D9Rtx::orderCoplanarSurface), or the precision
+// of a distant hit. Other decals show wherever the ray reaches them.
+#if OPAQUE_MATERIAL_SHADER_LAYERS
+bool layeredDecalLiesBelowHit(Surface surface, Ray ray, float decalHitDistance, vec3 decalNormal)
+{
+  if (!surface.hasShaderLayers)
+  {
+    return false;
+  }
+  const float opaqueHitDistance = ray.tMax / kUnorderedResolveRayLengthening;
+  const float depth = (decalHitDistance - opaqueHitDistance) * abs(dot(vec3(ray.direction), decalNormal));
+  return depth > max(0.0005f * cb.metersToWorldUnitScale, 1e-6f * decalHitDistance);
+}
+#endif
+
 // Translates the ray mask for the main TLAS into the ray mask for the unordered TLAS.
 uint8_t convertPrimaryRayMaskToUnordered(uint8_t primaryRayMask, uint8_t unorderedRayMask)
 {
@@ -918,6 +983,16 @@ float oitDepthWeight(float hitT, float tMax)
 {
   float z = saturate(hitT / tMax);
   return exp(-cb.wboitDepthWeightTuning * z);
+}
+
+// Returns the share of an effect's light that reaches the camera when its depth among the blended hits is not known.
+// It is the mean over all depths in an even medium that lets transmittance of the light through. The lower bound keeps
+// a flash inside dense smoke visible.
+float oitMeanTransmittance(float transmittance)
+{
+  const float opticalDepth = -log(max(transmittance, 1.0f / 256.0f));
+
+  return opticalDepth > 0.001f ? (1.0f - transmittance) / opticalDepth : 1.0f;
 }
 
 // rtx.unorderedResolve.skipTransparentHits: true when an unordered hit on an opaque-type material adds nothing to the
@@ -965,7 +1040,7 @@ bool unorderedHitIsTransparent(
 
 #ifdef RAY_TRACING_PRIMARY_RAY
   // The full evaluation would have written this; texture streaming keeps seeing the material.
-  storeSamplerFeedback(opaqueSurfaceMaterial.samplerFeedbackStamp, surfaceInteraction);
+  storeSamplerFeedback(opaqueSurfaceMaterial.samplerFeedbackStamp, surfaceInteraction.textureGradientX, surfaceInteraction.textureGradientY);
 #endif
 
   return true;
@@ -1023,6 +1098,8 @@ void resolveVertexUnorderedParticles<
   float3 alphaColorSum = 0..xxx;
   float alphaWeightSum = 0.0f;
   float alphaTransProd = 1.0f;
+  float3 additiveRadiance = 0..xxx;
+  float additiveLevel = 0.0f;
 #else
   mat4 binnedRadiancesAndAttenuation = mat4(
     vec4(0.0f, 0.0f, 0.0f, 1.0f),
@@ -1162,14 +1239,15 @@ void resolveVertexUnorderedParticles<
 
     const Surface surface = surfaces[uint(rayInteraction.surfaceIndex)];
 
-    if (isTriangle)
-    {
-      surfaceInteraction = surfaceInteractionCreate<SurfaceGenerateTangents>(surface, rayInteraction, ray);
-    }
-
+    // Decals are skipped before their surface interaction is built, because this walk only resolves particles.
     if (isTriangle && surfaceIsDecal(surface))
     {
       continue;
+    }
+
+    if (isTriangle)
+    {
+      surfaceInteraction = surfaceInteractionCreate<SurfaceGenerateTangents>(surface, rayInteraction, ray);
     }
 
     if (!evalViewDistance(cb.viewDistanceArgs, cb.isZUp, cb.camera, surfaceInteraction.position) || isSurfaceClipped(surface, surfaceInteraction))
@@ -1182,6 +1260,7 @@ void resolveVertexUnorderedParticles<
 
     float currentRadianceAttenuation = 1.0f;
     vec3 currentEmissiveRadiance = vec3(0.0f);
+    float currentAdditiveLevel = 0.0f;
     bool handledInteraction = false;
 
     if (polymorphicType == surfaceMaterialTypeOpaque)
@@ -1193,14 +1272,16 @@ void resolveVertexUnorderedParticles<
         continue;
       }
 
-      const OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction =
-        opaqueSurfaceMaterialInteractionCreate(opaqueSurfaceMaterial, surface, surfaceInteraction, rayInteraction);
+      OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction =
+        opaqueSurfaceMaterialInteractionCreate(opaqueSurfaceMaterial, surface, surfaceInteraction, rayInteraction, false);
+      scaleViewModelEmission(rayInteraction, opaqueSurfaceMaterialInteraction);
 
       evaluateOpaqueApproximations(
         resolveMode | resolveModeForceOpacityLightingApprox,
         surface, surfaceInteraction, opaqueSurfaceMaterialInteraction, portalSpace,
         vec3(1.0f), currentRadianceAttenuation, currentEmissiveRadiance,
         (opaqueSurfaceMaterial.flags & OPAQUE_SURFACE_MATERIAL_FLAG_SKY_LIT_PARTICLE) != 0);
+      currentAdditiveLevel = opaqueSurfaceMaterialInteraction.opacity;
       handledInteraction = true;
     }
     else if (polymorphicType == surfaceMaterialTypeTranslucent)
@@ -1250,6 +1331,12 @@ void resolveVertexUnorderedParticles<
     alphaColorSum  += Ci * w;
     alphaWeightSum += alphaVal * w;
     alphaTransProd *= (1.f - alphaVal);
+
+    if (surfaceOnlyAddsLight(surface))
+    {
+      additiveRadiance += src;
+      additiveLevel += currentAdditiveLevel * blendFactor;
+    }
 #else
     uint lowestIndex;
     float lowestDistance;
@@ -1298,7 +1385,12 @@ void resolveVertexUnorderedParticles<
     emissiveRadiance += alphaAvg * coverage;
   }
 
+  emissiveRadiance += additiveRadiance * oitMeanTransmittance(alphaTransProd);
   radianceAttenuation *= alphaTransProd;
+#ifdef RAY_TRACING_PRIMARY_RAY
+  // The levels of all layers are summed before the gain, as the game sums them in its picture.
+  radianceAttenuation *= additiveBackgroundGain(additiveLevel);
+#endif
 #else
   for (uint i = 0; i < 4 ; ++i)
   {
@@ -1346,7 +1438,8 @@ void resolveVertexUnordered<
   inout bool decalEncountered,
   inout uint4 decalMemory,
   inout vec3 decalEmissiveRadiance,
-  inout int surfaceIndex)
+  inout int surfaceIndex,
+  inout float nearestContributorDistance)
 {
   // Early out if approximations are not desired to be separated out
 
@@ -1385,6 +1478,8 @@ void resolveVertexUnordered<
   float3 alphaColorSum = 0..xxx;
   float alphaWeightSum = 0.0f;
   float alphaTransProd = 1.0f;
+  float3 additiveRadiance = 0..xxx;
+  float additiveLevel = 0.0f;
 #else
   // Note: Initialize bins to completely transparent with no radiance to be added in at an impossibly low distance. This
   // ensures these filler items are pulled out first in sorted order, giving the incoming elements a few iterations to populate
@@ -1548,6 +1643,14 @@ void resolveVertexUnordered<
     }
 
     const Surface surface = surfaces[uint(rayInteraction.surfaceIndex)]; 
+    const bool isDecal = isTriangle && surfaceIsDecal(surface);
+
+    // Without particles only decals are used, so other hits are skipped before their surface and material are built.
+    // Debug views show materials from inside the material creation, so while one is on every hit is still built.
+    if (!ENABLE_PARTICLES && !isDecal && cb.debugView == DEBUG_VIEW_DISABLED)
+    {
+      continue;
+    }
 
     if (isTriangle)
       surfaceInteraction = surfaceInteractionCreate<SurfaceGenerateTangents>(surface, rayInteraction, ray);
@@ -1573,8 +1676,8 @@ void resolveVertexUnordered<
     // Note: Current iteration's radiance attenuation and emissive radiance separated out for manual unordered blending logic.
     float currentRadianceAttenuation = 1.0f;
     vec3 currentEmissiveRadiance = vec3(0.0f);
+    float currentAdditiveLevel = 0.0f;
 
-    const bool isDecal = isTriangle && surfaceIsDecal(surface);
     bool handledInteraction = false;
 
     if (polymorphicType == surfaceMaterialTypeOpaque)
@@ -1587,13 +1690,18 @@ void resolveVertexUnordered<
         continue;
       }
 
-      const OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction =
+      OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction =
         opaqueSurfaceMaterialInteractionCreate(opaqueSurfaceMaterial, surface, surfaceInteraction, rayInteraction);
+      scaleViewModelEmission(rayInteraction, opaqueSurfaceMaterialInteraction);
 
       if (ENABLE_DECALS && isDecal)
       {
         const float opacity = opaqueSurfaceMaterialInteraction.opacity;
-        if (opacity > 0.001f && rayInteraction.frontHit)
+        if (opacity > 0.001f && rayInteraction.frontHit
+#if OPAQUE_MATERIAL_SHADER_LAYERS
+            && !layeredDecalLiesBelowHit(surface, ray, rayInteraction.hitDistance, surfaceInteraction.geometryNormal)
+#endif
+        )
         {
           uint decalSortKey = (uint(surface.decalSortOrder) << 24) + ((rayHitInfo.geometryIndex & 0xff) << 16) + (rayHitInfo.primitiveIndex & 0xffff);
           DecalMaterialInteraction decalMaterialInteraction = decalMaterialInteractionCreate(opaqueSurfaceMaterialInteraction);
@@ -1651,6 +1759,7 @@ void resolveVertexUnordered<
           surface, surfaceInteraction, opaqueSurfaceMaterialInteraction, portalSpace,
           vec3(1.0f), currentRadianceAttenuation, currentEmissiveRadiance,
           (opaqueSurfaceMaterial.flags & OPAQUE_SURFACE_MATERIAL_FLAG_SKY_LIT_PARTICLE) != 0);
+        currentAdditiveLevel = opaqueSurfaceMaterialInteraction.opacity;
         handledInteraction = true;
       }
     }
@@ -1682,6 +1791,11 @@ void resolveVertexUnordered<
       currentRadianceAttenuation = mix(1.0f, currentRadianceAttenuation, blendFactor);
       currentEmissiveRadiance = mix(vec3(0.0f), currentEmissiveRadiance, blendFactor);
 
+      if (currentRadianceAttenuation < 1.0f || any(currentEmissiveRadiance > 0.0f))
+      {
+        nearestContributorDistance = min(nearestContributorDistance, accumulatedHitDistance + rayInteraction.hitDistance);
+      }
+
       if (any(currentEmissiveRadiance) > 0)
       {
         surfaceIndex = rayInteraction.surfaceIndex;
@@ -1703,6 +1817,12 @@ void resolveVertexUnordered<
       alphaColorSum  += Ci * w;
       alphaWeightSum += alphaVal * w;
       alphaTransProd *= (1.f - alphaVal);
+
+      if (surfaceOnlyAddsLight(surface))
+      {
+        additiveRadiance += src;
+        additiveLevel += currentAdditiveLevel * blendFactor;
+      }
 #else
      // Find the lowest item in the bins
       uint lowestIndex;
@@ -1777,7 +1897,12 @@ void resolveVertexUnordered<
     emissiveRadiance += alphaAvg * coverage;
   }
 
+  emissiveRadiance += additiveRadiance * oitMeanTransmittance(alphaTransProd);
   radianceAttenuation *= alphaTransProd;
+#ifdef RAY_TRACING_PRIMARY_RAY
+  // The levels of all layers are summed before the gain, as the game sums them in its picture.
+  radianceAttenuation *= additiveBackgroundGain(additiveLevel);
+#endif
 #else
   // Flush the bins by iterating through them and finding the lowest for each
   // Note: This has to be done as there will be remaining items in the bins (up to 4) which need to be accumulated in most cases after

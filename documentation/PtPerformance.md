@@ -57,7 +57,8 @@ Each of these bounds the preset's option it applies to, so it never costs more t
 - `rtx.ptPerformance.reducedDirectLight` (default on) samples RTXDI with at most 2 initial light samples, at most 1
   spatial reuse sample (2 in disocclusions) and basic bias correction. The initial visibility ray stays on, so a
   light hidden from the surface does not win the pick. Light BVH sampling ignores it and uses `lightCandidates` and
-  `localShadowCullRatio` instead.
+  `localShadowCullRatio` instead. The shadow ray of `rtx.di.distantLightVisibility` for the distant light candidate
+  stays in performance mode too.
 - `rtx.ptPerformance.reducedVolumetrics` (default off) coarsens the froxel grid (at least 16 render pixels per froxel,
   at most 32 depth slices, 64 in the ReSTIR grid) and lowers the ReSTIR samples (at most 8 initial, 4 spatial).
 - `rtx.ptPerformance.combinedDenoiser` (default on) denoises direct and indirect light with one NRD instance, as with
@@ -137,8 +138,9 @@ the options stay as the preset wrote them.
   sparse rendering a pixel that was not shaded this frame holds an older frame's continuation, so a tile whose
   rotating pixel is inactive takes one of its active pixels instead (`sharcTileActivePixel` in
   `integrate_indirect.slangh`): it counts the active bits of the mask blocks the tile covers and picks one by the
-  rotating slot. A tile without active pixels keeps its own pixel. Each tile therefore still updates every frame it
-  is scheduled, so the cache fills as fast as without sparse rendering.
+  rotating slot. A tile without active pixels adds nothing that frame. Nearly every tile therefore still updates
+  every frame it is scheduled, so the cache fills about as fast as without sparse rendering. The same holds under
+  sparse rendering without performance mode.
 - NEE cache. `NeeCachePass::resolvedEnable()` is false in performance mode, so the pass deactivates at the next frame start:
   its update dispatch is skipped, `cb.neeCacheArgs.enable` is 0, the indirect kernels bind their variants without the
   NEE cache, and the NEE assembly copies the indirect light through without sampling. Secondary NEE takes its light

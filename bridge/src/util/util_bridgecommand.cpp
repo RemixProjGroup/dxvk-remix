@@ -633,7 +633,7 @@ DECL_COMMAND_FUNC(,Command,const Commands::D3D9Command command,
 #ifdef REMIX_BRIDGE_CLIENT
   if constexpr (kIsDeviceBridge<BridgeId>) {
     if (bridge_util::perf::enabled()) {
-      m_perfStart = bridge_util::perf::now();
+      m_perfStart = bridge_util::perf::commandTicks();
     }
   }
 #endif
@@ -673,7 +673,7 @@ DECL_COMMAND_FUNC(,~Command) {
     }
     if (m_perfStart != 0) {
       bridge_util::perf::noteSent((uint16_t) m_command);
-      bridge_util::perf::noteCommand((uint16_t) m_command, perfDataWords, bridge_util::perf::now() - m_perfStart);
+      bridge_util::perf::noteCommand((uint16_t) m_command, perfDataWords, bridge_util::perf::commandTicks() - m_perfStart);
     }
   }
   s_streamable = false;

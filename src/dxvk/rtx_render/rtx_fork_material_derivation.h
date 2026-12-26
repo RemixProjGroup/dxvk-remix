@@ -48,6 +48,10 @@ namespace dxvk {
   // categories (AlphaBlendToCutout, HairCards, Particle, decal categories).
   AlphaStateDesc deriveAlphaState(const FixedFunctionAlphaInput& input, const MaterialData& material, const CategoryFlags& categories);
 
+  // Returns whether a surface with this alpha state only adds light to what is behind it. The blend types alone do not
+  // tell, since premultiplied alpha blending shares kAlphaEmissive with additive blending.
+  bool deriveAdditiveBlend(const AlphaStateDesc& alphaState, const DxvkBlendMode& blendMode, const MaterialData& material);
+
   // The legacy (fixed-function) surface state InstanceManager::updateInstance copies into RtSurface: texture-stage
   // operations, texture factor, texgen, texture-factor blend, vertex-colour baked lighting, texture transform and clip
   // plane. Eye parameters are derived from the texture transform there (DrawCallState::isEye).

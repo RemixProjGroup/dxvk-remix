@@ -40,7 +40,7 @@ tests += executable(
     win_subsystem : 'console')
 
 # Bridge Logic Tests
-logic_tests = [ 'query_results', 'present_semaphore', 'shared_heap_allocator' ]
+logic_tests = [ 'object_table', 'query_results', 'present_semaphore', 'shared_heap_allocator' ]
 foreach name : logic_tests
   logic_exe = executable(
       'test_' + name + '_' + name_suff,  files('test_' + name + '.cpp'),

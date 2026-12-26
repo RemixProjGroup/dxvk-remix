@@ -304,6 +304,7 @@ namespace dxvk {
     RemixGui::SliderInt("Initial Sample Count", &initialSampleCountObject(), 1, 64);
     RemixGui::Checkbox("Sample Best Lights", &enableBestLightSamplingObject());
     RemixGui::Checkbox("Initial Visibility", &enableInitialVisibilityObject());
+    RemixGui::Checkbox("Distant Light Visibility", &distantLightVisibilityObject());
     RemixGui::Separator();
     RemixGui::Checkbox("Temporal Reuse", &enableTemporalReuseObject());
     if (enableTemporalReuse()) {
@@ -375,6 +376,7 @@ namespace dxvk {
     // ToDo add a struct for RTXDI within raytraceArgs and retain same names for options & refs in code. These diffs make it much more hard to look for ref in code...
     rtOutput.m_raytraceArgs.enableRtxdiCrossPortalLight = enableCrossPortalLight() && useRtxdiPortalShaderVariants();
     rtOutput.m_raytraceArgs.enableRtxdiInitialVisibility = enableInitialVisibility();
+    rtOutput.m_raytraceArgs.enableRtxdiDistantLightVisibility = distantLightVisibility();
     rtOutput.m_raytraceArgs.enableRtxdiPermutationSampling = permutationSamplingNthFrame() > 0 && (rtOutput.m_raytraceArgs.frameIdx % permutationSamplingNthFrame()) == 0;
     rtOutput.m_raytraceArgs.enableRtxdiRayTracedBiasCorrection = effectiveRayTracedBiasCorrection();
     rtOutput.m_raytraceArgs.enableRtxdiSampleStealing = enableSampleStealing();
@@ -413,8 +415,8 @@ namespace dxvk {
       && !rayReconstruction.useRayReconstruction()
       && !RtxOptions::useDenoiserReferenceMode();
 
-    // Gradients are only used when NRD is a primary denoiser and/or ReSTIR GI is using it
-    if (!isNrdAPrimaryDenoiser && !(restirGI.isActive() && restirGI.validateLightingChange())) {
+    // Gradients are only used for the confidence signal when NRD is a primary denoiser and/or by ReSTIR GI
+    if (!(isNrdAPrimaryDenoiser && isDenoiserConfidenceRequested()) && !(restirGI.isActive() && restirGI.validateLightingChange())) {
       return false;
     }
 
@@ -445,7 +447,7 @@ namespace dxvk {
 
     // Confidence is only used when NRD is a primary denoiser and in ReSTIR GI
     return (isNrdAPrimaryDenoiser || restirGI.isActive())
-        && enableTemporalReuse() && getEnableDenoiserGradient(ctx) && enableDenoiserConfidence();
+        && isDenoiserConfidenceRequested() && getEnableDenoiserGradient(ctx);
   }
 
   void DxvkRtxdiRayQuery::dispatch(RtxContext* ctx, const Resources::RaytracingOutput& rtOutput) {

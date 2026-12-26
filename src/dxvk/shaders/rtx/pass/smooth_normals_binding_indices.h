@@ -27,7 +27,7 @@
 // Binding 0: Read-only position data (used in all phases)
 // Binding 1: Read-write normal output (used in Phase 2 only)
 // Binding 2: Index buffer input (used in Phase 1)
-// Binding 3: Hash table scratch (used in all phases)
+// Binding 3: Scratch: the position table and the vertices' own sums (used in all phases)
 #define SMOOTH_NORMALS_BINDING_POSITION_RO     0
 #define SMOOTH_NORMALS_BINDING_NORMAL_RW       1
 #define SMOOTH_NORMALS_BINDING_INDEX_INPUT     2
@@ -48,5 +48,9 @@ struct SmoothNormalsArgs {
   uint useShortIndices; // 1 = uint16, 0 = uint32
   uint phase;          // 1 = accumulate into hash table, 2 = scatter & normalize
   uint hashTableSize;  // must be power-of-two
-  uint padding0;
+  uint ownOffset;      // where the vertices' own sums start in the scratch buffer, in ints
+  float creaseCos;     // the cosine of the crease angle
+  uint angleWeighted;  // 1: faces weighted by their corner angle; 0: every face counts the same
+  uint uprightAxis;    // 1 to 3: upright faces (along world x, y or z) leave a shared hard edge to the others; 0: off
+  uint uprightOffset;  // with uprightAxis: where the vertices' own sums of upright faces start, in ints
 };

@@ -157,4 +157,7 @@ struct GbufferPushConstants
   // When nonzero, the primary loop skips its unordered particle walk,
   // and the deferred decal kernel (gbuffer_decal_prepare_particles_* variants) resolves the particles once per pixel instead.
   uint deferUnorderedParticles;
+  // rtx.viewModel.passSeeThroughLayers: nonzero while the primary loop passes the see-through layers of view models
+  // without a full resolve (geometryResolverPassViewModelLayers).
+  uint passViewModelLayers;
 };

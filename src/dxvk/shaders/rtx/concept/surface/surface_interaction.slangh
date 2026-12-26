@@ -92,6 +92,38 @@ void computeAnisotropicEllipseAxes(
   texGradientY = (1.0 - u2 - v2) * txcoords[0] + u2 * txcoords[1] + v2 * txcoords[2] - interpolatedTexCoordsAtIntersection;
 }
 
+#if OPAQUE_MATERIAL_SHADER_LAYERS
+// Returns the barycentrics (of the second and third vertices) of the two points the ray cone's footprint ellipse axes
+// reach from the intersection point, as (u1, v1, u2, v2). The arguments and the steps are those of
+// computeAnisotropicEllipseAxes.
+vec4 anisotropicEllipseBarycentrics(
+  vec3 intersectionPoint, vec3 triangleNormal, float twoTriangleArea, vec3 rayConeDir,
+  float rayConeRadiusAtIntersection, vec3 positions[3])
+{
+  vec3 ellipseAxis0 = rayConeDir - dot(triangleNormal, rayConeDir) * triangleNormal;
+  const vec3 rayDirPlaneProjection0 = ellipseAxis0 - dot(rayConeDir, ellipseAxis0) * rayConeDir;
+  ellipseAxis0 *= rayConeRadiusAtIntersection / max(0.0001, length(rayDirPlaneProjection0));
+
+  vec3 ellipseAxis1 = cross(triangleNormal, ellipseAxis0);
+  const vec3 rayDirPlaneProjection1 = ellipseAxis1 - dot(rayConeDir, ellipseAxis1) * rayConeDir;
+  ellipseAxis1 *= rayConeRadiusAtIntersection / max(0.0001, length(rayDirPlaneProjection1));
+
+  const vec3 d = intersectionPoint - positions[0];
+  const vec3 edge01 = positions[1] - positions[0];
+  const vec3 edge02 = positions[2] - positions[0];
+  const float oneOverTwoAreaTriangle = 1.0f / twoTriangleArea;
+
+  vec3 edgeP = d + ellipseAxis0;
+  const float u1 = (dot(triangleNormal, cross(edgeP, edge02)) * oneOverTwoAreaTriangle);
+  const float v1 = (dot(triangleNormal, cross(edge01, edgeP)) * oneOverTwoAreaTriangle);
+
+  edgeP = d + ellipseAxis1;
+  const float u2 = (dot(triangleNormal, cross(edgeP, edge02)) * oneOverTwoAreaTriangle);
+  const float v2 = (dot(triangleNormal, cross(edge01, edgeP)) * oneOverTwoAreaTriangle);
+  return vec4(u1, v1, u2, v2);
+}
+#endif
+
 // Surface Interaction Functions
 
 bool isSurfaceClipped(Surface surface, MinimalSurfaceInteraction surfaceInteraction)
@@ -118,16 +150,30 @@ vec2 offsetFromTextureCenterToTexcoord(vec2 offset)
   return offset + 0.5;
 }
 
-// Converts from <0, 1> texture space of a first cascade into <0, 1> texture space of the Nth cascade
-vec2 convert1stCascadeTexCoordToTargetCascadeLevel(float rcpTargetCascadeLevelScale, vec2 texcoord)
+// The Nth cascade's center minus the first's, in <0, 1> texture space of the first cascade
+vec2 cascadeLevelOffset(uint cascadeLevel)
 {
-  return offsetFromTextureCenterToTexcoord(rcpTargetCascadeLevelScale * texcoordToOffsetFromTextureCenter(texcoord));
+  const vec4 pair = cb.terrainArgs.cascadeOffsets[cascadeLevel >> 1];
+  return (cascadeLevel & 1) != 0 ? pair.zw : pair.xy;
+}
+
+// Converts from <0, 1> texture space of a first cascade into <0, 1> texture space of the Nth cascade
+vec2 convert1stCascadeTexCoordToTargetCascadeLevel(float rcpTargetCascadeLevelScale, vec2 levelOffset, vec2 texcoord)
+{
+  return offsetFromTextureCenterToTexcoord(rcpTargetCascadeLevelScale * (texcoordToOffsetFromTextureCenter(texcoord) - levelOffset));
 }
 
 // Converts from <0, 1> texture space of a Nth cascade into <0, 1> of a combined tiled texture space <0, 1>
-vec2 convert1stCascadeTexCoordToTiledTexCoord(uvec2 cascade2DIndex, float rcpTargetCascadeLevelScale, vec2 texcoord)
+vec2 convert1stCascadeTexCoordToTiledTexCoord(uvec2 cascade2DIndex, float rcpTargetCascadeLevelScale, vec2 levelOffset, vec2 texcoord)
 {
-  return cb.terrainArgs.rcpCascadeMapSize * (cascade2DIndex + convert1stCascadeTexCoordToTargetCascadeLevel(rcpTargetCascadeLevelScale, texcoord));
+  return cb.terrainArgs.rcpCascadeMapSize * (cascade2DIndex + convert1stCascadeTexCoordToTargetCascadeLevel(rcpTargetCascadeLevelScale, levelOffset, texcoord));
+}
+
+// The Nth cascade's scale relative to the first
+float cascadeLevelScale(uint cascadeLevel)
+{
+  const float baseCascadeScale = cascadeLevel == cb.terrainArgs.maxCascadeLevel ? cb.terrainArgs.lastCascadeScale : 1.f;
+  return baseCascadeScale * pow(2, cascadeLevel);
 }
 
 // Converts from <0, 1> texture space of a first cascade into texture coords of Nth cascade of a combined tiled texture space <0, 1>
@@ -138,15 +184,15 @@ void convert1stCascadeTexCoordsToTargetCascadeLevel(uint targetCascadeLevel, ino
   cascade2DIndex.y = targetCascadeLevel * cb.terrainArgs.rcpCascadeMapSize.x;
   cascade2DIndex.x = targetCascadeLevel - cascade2DIndex.y * cb.terrainArgs.cascadeMapSize.x;
 
-  const float baseCascadeScale = targetCascadeLevel == cb.terrainArgs.maxCascadeLevel ? cb.terrainArgs.lastCascadeScale : 1.f;
-  const float rcpTargetCascadeLevelScale = 1 / (baseCascadeScale * pow(2, targetCascadeLevel));
+  const float rcpTargetCascadeLevelScale = 1 / cascadeLevelScale(targetCascadeLevel);
+  const vec2 levelOffset = cascadeLevelOffset(targetCascadeLevel);
 
-  interpolatedTexcoord = convert1stCascadeTexCoordToTiledTexCoord(cascade2DIndex, rcpTargetCascadeLevelScale, interpolatedTexcoord);
+  interpolatedTexcoord = convert1stCascadeTexCoordToTiledTexCoord(cascade2DIndex, rcpTargetCascadeLevelScale, levelOffset, interpolatedTexcoord);
 
   [unroll]
   for (uint i = 0; i < 3; i++)
   {
-    texcoords[i] = convert1stCascadeTexCoordToTiledTexCoord(cascade2DIndex, rcpTargetCascadeLevelScale, texcoords[i]);
+    texcoords[i] = convert1stCascadeTexCoordToTiledTexCoord(cascade2DIndex, rcpTargetCascadeLevelScale, levelOffset, texcoords[i]);
   }
 }
 
@@ -327,6 +373,15 @@ vec2 surfaceRawTextureCoordinate1(Surface surface, uint vertexIndex)
     BUFFER_ARRAY(geometries, texcoordBufferIndex, elementIndex + 1));
 }
 
+// Returns a vertex's cutout terms, two half floats beside its texture coordinates (Surface::cutoutTermsDwordOffset).
+vec2 surfaceRawCutoutTerms(Surface surface, uint vertexIndex)
+{
+  const uint elementIndex =
+    uint(int((vertexIndex * uint(surface.texcoordStride) + surface.texcoordOffset) / 4) + surface.cutoutTermsDwordOffset);
+  const uint word = asuint(BUFFER_ARRAY(geometries, uint(surface.texcoordBufferIndex), elementIndex));
+  return vec2(f16tof32(word & 0xFFFFu), f16tof32(word >> 16));
+}
+
 // Interpolates the second texture coordinate set at the hit and derives its gradients from the first set's.
 // texcoords are the first set's coordinates at the triangle's vertices, after the texture transform, and the first
 // set's gradients must be set. Over a triangle the second set is a linear function of the first, so mapping the
@@ -343,6 +398,34 @@ void surfaceInteractionCalcTextureCoordinates1(
   }
 
   surfaceInteraction.textureCoordinates1 = sanitize(interpolateHitAttribute(texcoords1, bary), vec2(0.0f, 0.0f));
+
+#if OPAQUE_MATERIAL_SHADER_LAYERS
+  // The vertices of a mix by vertex weights hold two packed vectors in the second set's place.
+  if (surface.hasShaderLayers)
+  {
+    vec4 weights0[3];
+    vec4 weights1[3];
+    for (uint i = 0; i < 3; i++)
+    {
+      weights0[i] = unorm4x8ToFloat4x32(asuint(texcoords1[i].x));
+      weights1[i] = unorm4x8ToFloat4x32(asuint(texcoords1[i].y));
+    }
+    surfaceInteraction.layerWeights0 = interpolateHitAttribute(weights0, bary);
+    surfaceInteraction.layerWeights1 = interpolateHitAttribute(weights1, bary);
+  }
+#endif
+
+#if SURFACE_OPACITY_CUTOUT
+  if (surface.hasCutout)
+  {
+    vec2 terms[3];
+    for (uint i = 0; i < 3; i++)
+    {
+      terms[i] = surfaceRawCutoutTerms(surface, idx[i]);
+    }
+    surfaceInteraction.cutoutTerms = sanitize(interpolateHitAttribute(terms, bary), vec2(0.0f, 0.0f));
+  }
+#endif
 
   const vec2 edge01 = texcoords[1] - texcoords[0];
   const vec2 edge02 = texcoords[2] - texcoords[0];
@@ -717,6 +800,13 @@ SurfaceInteraction surfaceInteractionCreate<let GenerateTangents : bool>(
           // Calculate the cascade level starting from cascade level 1
           cascadeLevel = min(ceil(log2(normalizedTextureCenterOffset)), cb.terrainArgs.maxCascadeLevel);
         }
+        // A snapped level is off center by up to a sixteenth of its width; a point past its edge takes the next level,
+        // which covers it.
+        if (cascadeLevel < cb.terrainArgs.maxCascadeLevel &&
+            any(abs(textureCenterOffset - cascadeLevelOffset(cascadeLevel)) > 0.5f * cascadeLevelScale(cascadeLevel)))
+        {
+          cascadeLevel += 1;
+        }
         // Note: This is safe to do after the Tangent space generation because it only translates and scales.  It does not change the normalized derivatives.
         convert1stCascadeTexCoordsToTargetCascadeLevel(cascadeLevel, surfaceInteraction.textureCoordinates, texcoords);
       }
@@ -786,6 +876,26 @@ SurfaceInteraction surfaceInteractionCreate<let GenerateTangents : bool>(
       surfaceInteraction.geometryTangent,
       surfaceInteraction.geometryBitangent);
   }
+
+#if OPAQUE_MATERIAL_SHADER_LAYERS
+  // The same footprint as the texture gradients above, without their clamp, over object-space positions.
+  // Surfaces without texture coordinates get it too. See documentation/ShaderLayers.md, "Coordinates".
+  if (surface.hasShaderLayers)
+  {
+    surfaceInteraction.objectPosition = interpolateHitAttribute(positions, bary);
+    vec4 footprint = vec4(1.0f / 3.0f, 0.0f, 0.0f, 1.0f / 3.0f);
+    if (footprintMode != kFootprintFromTextureCoordDiff)
+    {
+      const vec3 positionOffset = surfaceInteraction.position - ray.origin;
+      const vec3 direction = footprintMode == kFootprintFromRayDirection ? ray.direction : normalize(positionOffset);
+      const float coneRadius = footprintMode == kFootprintFromRayDirection ? rayInteraction.coneRadius : rayInteraction.coneRadius + length(positionOffset) * ray.spreadAngle;
+      footprint = anisotropicEllipseBarycentrics(hitPosition, triangleNormal, worldTwoTriangleArea, direction, coneRadius, worldPositions);
+      footprint -= vec4(bary.y, bary.z, bary.y, bary.z);
+    }
+    surfaceInteraction.positionGradientX = footprint.x * (positions[1] - positions[0]) + footprint.y * (positions[2] - positions[0]);
+    surfaceInteraction.positionGradientY = footprint.z * (positions[1] - positions[0]) + footprint.w * (positions[2] - positions[0]);
+  }
+#endif
 
   // Calculate normals for an eye, with a slight bump on a cornea
   if (cb.eyeArgs.enableEyes && surface.isEye)

@@ -9,7 +9,8 @@ their output. The guide
 [compares the two](../../documentation/WorldSpaceCaptureProxyGuide.md#not-the-proxy-that-converts-a-game-to-fixed-function).
 
 [Writing a proxy for world-space capture](../../documentation/WorldSpaceCaptureProxyGuide.md) explains when you need
-one and how to find the names.
+one, how to find the names, and [what else a proxy can do](../../documentation/WorldSpaceCaptureProxyGuide.md#what-else-a-proxy-can-do)
+for an engine that needs more, such as one that draws relative to the camera.
 
 ## Files
 

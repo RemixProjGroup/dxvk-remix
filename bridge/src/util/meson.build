@@ -57,6 +57,7 @@ util_header = files([
 	'util_hack_d3d_debug.h',
 	'util_ipcchannel.h',
 	'util_messagechannel.h',
+	'util_objecttable.h',
 	'util_once.h',
 	'util_process.h',
 	'util_remixapi.h',

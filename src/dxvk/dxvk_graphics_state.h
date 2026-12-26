@@ -231,6 +231,7 @@ namespace dxvk {
       m_viewportCount   (uint32_t(viewportCount)),
       m_sampleCount     (uint32_t(sampleCount)),
       m_conservativeMode(uint32_t(conservativeMode)),
+      m_rasterizerDiscard(0),
       m_reserved        (0) { }
     
     VkBool32 depthClipEnable() const {
@@ -269,6 +270,16 @@ namespace dxvk {
       m_viewportCount = viewportCount;
     }
 
+    // Primitives are dropped after the vertex stage: the vertex shader still runs, with its side effects, and no
+    // fragment is made (DxvkContext::beginNoPixels).
+    VkBool32 rasterizerDiscard() const {
+      return VkBool32(m_rasterizerDiscard);
+    }
+
+    void setRasterizerDiscard(VkBool32 discard) {
+      m_rasterizerDiscard = uint32_t(discard);
+    }
+
   private:
 
     uint32_t m_depthClipEnable        : 1;
@@ -279,7 +290,8 @@ namespace dxvk {
     uint32_t m_viewportCount          : 5;
     uint32_t m_sampleCount            : 5;
     uint32_t m_conservativeMode       : 2;
-    uint32_t m_reserved               : 13;
+    uint32_t m_rasterizerDiscard      : 1;
+    uint32_t m_reserved               : 12;
   
   };
 

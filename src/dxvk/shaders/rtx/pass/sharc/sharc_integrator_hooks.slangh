@@ -200,6 +200,63 @@ void sharcCountFirstMiss(SharcParameters sharcParameters, HashGridKey key, bool 
 }
 #endif
 
+#if ENABLE_SHARC && SHARC_QUERY
+// Looks a surface up in the cache. Returns true when a cell answers for it, with the cell's radiance at the frame's
+// exposure. farEnough and footprintOk tell which of the two tests before the lookup passed.
+bool sharcLookUpVertex(
+  PathState pathState,
+  SurfaceInteraction surfaceInteraction,
+  SharcParameters sharcParameters,
+  out HashGridKey key, out bool farEnough, out bool footprintOk, out vec3 cachedRadiance)
+{
+  SharcHitData sharcHit = (SharcHitData)0;
+  sharcHit.positionWorld = surfaceInteraction.position;
+  sharcHit.normalWorld = surfaceInteraction.geometryNormal;
+
+  float voxelSize;
+  key = HashGridComputeSpatialHashWithVoxelSize(sharcHit.positionWorld, sharcHit.normalWorld, sharcParameters.hashGridParameters, voxelSize);
+  cachedRadiance = vec3(0.0f);
+  // The voxel diagonal: a vertex closer than this to the previous one may share its cell.
+  const float sharcTooCloseDistance = 1.732051f * voxelSize;
+  farEnough = pathState.segmentHitDistance > sharcTooCloseDistance;
+  // The footprint gate only ever refuses a specular arrival and does not replace the distance
+  // guard above. Above roughly 0.7 perceptual launching roughness the lobe has spread past the
+  // voxel before the segment clears the voxel diagonal, so both tests are kept.
+  footprintOk = pathState.sharcDiffuseArrival
+    || sharcFootprintValid(pathState.sharcLaunchPerceptualRoughness, pathState.sharcSegmentDistance, voxelSize);
+  const bool cacheHit = farEnough && footprintOk
+    && SharcGetCachedRadianceFromHash(sharcParameters, sharcHit, key, cachedRadiance, false)
+    && isValidValue(cachedRadiance);
+  cachedRadiance = sharcCacheToFrame(cachedRadiance);
+  return cacheHit;
+}
+
+// Looks the first indirect hit up for the cache pass of the split query, which only asks for surfaces without emission.
+// It counts nothing, because the query kernel counts the paths that the cache does not answer.
+bool sharcTryFirstHit(PathState pathState, SurfaceInteraction surfaceInteraction, out vec3 cachedRadiance)
+{
+  cachedRadiance = vec3(0.0f);
+  const bool allowSpecularPaths = (cb.sharcArgs.flags & SHARC_FLAG_ALLOW_SPECULAR_PATHS) != 0;
+  if (sharcRejectReason(vec3(0.0f), pathState.sharcDiffuseArrival || allowSpecularPaths) != kSharcRejectNone)
+  {
+    return false;
+  }
+
+  HashGridKey key;
+  bool farEnough;
+  bool footprintOk;
+  return sharcLookUpVertex(pathState, surfaceInteraction, makeSharcParametersAt(pathState.portalSpace, surfaceInteraction.position),
+    key, farEnough, footprintOk, cachedRadiance);
+}
+
+// Counts a path that the cache pass finished in the cache, as sharcOnResolvedVertex counts one.
+void sharcCountFirstHit()
+{
+  ptPerformanceCounterAdd(PT_PERFORMANCE_COUNTER_CACHE_QUERIES, true);
+  ptPerformanceCounterAdd(PT_PERFORMANCE_COUNTER_CACHE_HITS, true);
+}
+#endif
+
 // Called when a segment leaves the scene, before the bounce count is reduced for the miss.
 void sharcOnMiss(PathState pathState)
 {
@@ -498,32 +555,23 @@ bool sharcOnResolvedVertex(
   if (sharcEligible)
   {
     SharcParameters sharcParameters = makeSharcParametersAt(pathState.portalSpace, surfaceInteraction.position);
+
+#if SHARC_UPDATE
     SharcHitData sharcHit = (SharcHitData)0;
     sharcHit.positionWorld = surfaceInteraction.position;
     sharcHit.normalWorld = surfaceInteraction.geometryNormal;
 
-#if SHARC_UPDATE
     if (sharcTryResample(pathState, sharcParameters, sharcHit))
     {
       return true;
     }
     sharcInsertVertex(pathState.sharcState, sharcHit, pathState.portalSpace, uvec2(pathState.pixelCoordinate));
 #elif SHARC_QUERY
-    float voxelSize;
-    const HashGridKey key = HashGridComputeSpatialHashWithVoxelSize(sharcHit.positionWorld, sharcHit.normalWorld, sharcParameters.hashGridParameters, voxelSize);
-    vec3 cachedRadiance = vec3(0.0f);
-    // The voxel diagonal: a vertex closer than this to the previous one may share its cell.
-    const float sharcTooCloseDistance = 1.732051f * voxelSize;
-    const bool farEnough = pathState.segmentHitDistance > sharcTooCloseDistance;
-    // The footprint gate only ever refuses a specular arrival and does not replace the distance
-    // guard above. Above roughly 0.7 perceptual launching roughness the lobe has spread past the
-    // voxel before the segment clears the voxel diagonal, so both tests are kept.
-    const bool footprintOk = pathState.sharcDiffuseArrival
-      || sharcFootprintValid(pathState.sharcLaunchPerceptualRoughness, pathState.sharcSegmentDistance, voxelSize);
-    const bool cacheHit = farEnough && footprintOk
-      && SharcGetCachedRadianceFromHash(sharcParameters, sharcHit, key, cachedRadiance, false)
-      && isValidValue(cachedRadiance);
-    cachedRadiance = sharcCacheToFrame(cachedRadiance);
+    HashGridKey key;
+    bool farEnough;
+    bool footprintOk;
+    vec3 cachedRadiance;
+    const bool cacheHit = sharcLookUpVertex(pathState, surfaceInteraction, sharcParameters, key, farEnough, footprintOk, cachedRadiance);
 
     if (sharcDebugViewActive())
     {

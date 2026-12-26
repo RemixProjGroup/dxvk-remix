@@ -71,6 +71,17 @@ vec3 calcBaseReflectivity(vec3 albedo, float metallic, float opacity, float spec
 
 // NV-DXVK end
 
+// The scale on a non-metal's base reflectivity for its base color (rtx.opaqueMaterial.fullReflectivityAlbedo): 1 at
+// fullReflectivityAlbedo and above, falling with the square below. The brightest channel decides. 0 turns it off.
+float calcDarkAlbedoReflectivityScale(vec3 albedo, float fullReflectivityAlbedo)
+{
+  if (fullReflectivityAlbedo <= 0.0f)
+  {
+    return 1.0f;
+  }
+  return square(saturate(max(albedo.r, max(albedo.g, albedo.b)) / fullReflectivityAlbedo));
+}
+
 // Calculates the standard (mathematically linear) roughness from a perceptual (perceptually linear) roughness value.
 // [Burley 2012, "Physically-Based Shading at Disney"]
 float perceptualRoughnessToRoughness(float perceptualRoughness)

@@ -548,9 +548,9 @@ namespace dxvk {
   NumosWeather::Preset::~Preset() = default;
 
   namespace {
-    // One reported sky setting: `key = value` sets it, `key *= value` multiplies what the presets show, and
-    // `key = base` takes the user's own setting back from the presets.
-    enum class GameSkyOp { Set, Multiply, Base };
+    // One reported sky setting: `key = value` sets it, `key *= value` and `key += value` multiply and add to what the
+    // presets show, and `key = base` takes the user's own setting back from the presets.
+    enum class GameSkyOp { Set, Multiply, Add, Base };
     struct GameSkyEntry {
       const numos::SettingInfo* info;
       std::string value;
@@ -585,7 +585,7 @@ namespace dxvk {
     // The SetGameValue key a game integration reports its live sky settings under (docs/RemixSkyAPI.md).
     const std::string kGameSkySettingsKey = "__sky.settings";
 
-    // "key=value;key*=value": NUMOS setting names, with or without the rtx.atmosphere. prefix, and values
+    // "key=value;key*=value;key+=value": NUMOS setting names, with or without the rtx.atmosphere. prefix, and values
     // in config syntax. Entries that are not a setting, or have no '=', are skipped.
     std::vector<GameSkyEntry> parseGameSky(const std::string& text) {
       static const std::string kPrefix = "rtx.atmosphere.";
@@ -599,7 +599,8 @@ namespace dxvk {
         }
         std::string key = trim(item.substr(0, eq));
         const bool multiply = !key.empty() && key.back() == '*';
-        if (multiply) {
+        const bool add = !key.empty() && key.back() == '+';
+        if (multiply || add) {
           key = trim(key.substr(0, key.size() - 1));
         }
         if (key.compare(0, kPrefix.size(), kPrefix) != 0) {
@@ -608,6 +609,7 @@ namespace dxvk {
         if (const numos::SettingInfo* info = numos::findSetting(key)) {
           const std::string value = trim(item.substr(eq + 1));
           const GameSkyOp op = multiply ? GameSkyOp::Multiply
+                             : add ? GameSkyOp::Add
                              : equalsNoCase(value, "base") ? GameSkyOp::Base
                              : GameSkyOp::Set;
           entries.push_back({ info, value, op });
@@ -616,19 +618,21 @@ namespace dxvk {
       return entries;
     }
 
-    // Multiplies a float or color setting by one factor, or by one per channel, then clamps it to its range.
-    // Returns false for other setting types and unparsable factors.
-    bool multiplySetting(numos::Settings& settings, const numos::SettingInfo& info, const std::string& value) {
+    // Multiplies a float or color setting by one value or adds it, or one value per channel, then clamps the setting to
+    // its range. Returns false for other setting types and unparsable values.
+    bool changeSetting(numos::Settings& settings, const numos::SettingInfo& info, const std::string& value, bool add) {
       numos::Vector3 f;
       if (!parseVec3(value, f)) {
         return false;
       }
       void* p = reinterpret_cast<char*>(&settings) + info.offset;
       if (info.type == numos::SettingType::Float) {
-        *static_cast<float*>(p) *= f.x;
+        float& v = *static_cast<float*>(p);
+        v = add ? v + f.x : v * f.x;
       } else if (info.type == numos::SettingType::Vec3) {
         numos::Vector3& v = *static_cast<numos::Vector3*>(p);
-        v = numos::Vector3(v.x * f.x, v.y * f.y, v.z * f.z);
+        v = add ? numos::Vector3(v.x + f.x, v.y + f.y, v.z + f.z)
+                : numos::Vector3(v.x * f.x, v.y * f.y, v.z * f.z);
       } else {
         return false;
       }
@@ -1252,8 +1256,12 @@ namespace dxvk {
         applied = numos::setSetting(s.hosted, entry.info->key, entry.value);
         break;
       case GameSkyOp::Multiply:
-        applied = multiplySetting(s.hosted, *entry.info, entry.value);
+        applied = changeSetting(s.hosted, *entry.info, entry.value, false);
         suffix = " (x)";
+        break;
+      case GameSkyOp::Add:
+        applied = changeSetting(s.hosted, *entry.info, entry.value, true);
+        suffix = " (+)";
         break;
       case GameSkyOp::Base:
         if (shown != nullptr && shown->v3Set[indexOf(*entry.info)]) {

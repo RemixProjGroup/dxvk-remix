@@ -381,9 +381,11 @@ namespace dxvk {
         m_census.pointInstanceSlots += slots.count;
       }
 
-      // Geometry that changes on the GPU (skinning, refits, deformation) has no reliable bind pose bounds.
+      // Geometry that changes on the GPU (skinning, refits, deformation) has no reliable bind pose bounds. The bounds of
+      // a world-space capture are those of its shader's input.
       const AxisAlignedBoundingBox& bounds = blas->input.getGeometryData().boundingBox;
-      const bool changing = blas->deforming || blas->frameLastUpdated + 1 >= frameId || blas->input.getSkinningState().numBones > 0;
+      const bool changing = blas->deforming || blas->frameLastUpdated + 1 >= frameId || blas->input.getSkinningState().numBones > 0 ||
+                            blas->input.getGeometryData().worldSpacePositions;
       if (bounds.isValid() && !changing) {
         record.boundsMin = vec3(bounds.minPos.x, bounds.minPos.y, bounds.minPos.z);
         record.boundsMax = vec3(bounds.maxPos.x, bounds.maxPos.y, bounds.maxPos.z);

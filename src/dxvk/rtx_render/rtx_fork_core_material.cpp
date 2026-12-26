@@ -81,7 +81,7 @@ namespace dxvk {
                               const unsigned char* sideTable, uint32_t sideCount) {
       const uint32_t alpha = readU32(core, CORE_MATERIAL_OFFSET_ALPHA);
       const uint32_t tail = readU32(core, CORE_MATERIAL_OFFSET_TAIL);
-      const RtSurface::AlphaState& a = surface.alphaState;
+      const RtSurface::AlphaState a = surface.gpuAlphaState();
 
       // Alpha / surface dword, decoded field by field.
       const uint32_t expectedMode =

@@ -156,6 +156,10 @@ namespace dxvk {
     // remixShaderCompilationCount leaves them out.
     uint32_t backgroundShaderCompilationCount() const;
 
+    // Every pipeline that is queued or being created: Remix's own, the background ones, the game's, and those a frame
+    // waits for. 0 = nothing is left to compile.
+    uint32_t pendingPipelineCount() const;
+
     // The pipeline cache every pipeline is created through (persisted, dxvk_pipecache.h).
     DxvkPipelineCache* pipelineCache() const { return m_cache.ptr(); }
 // NV-DXVK end

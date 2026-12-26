@@ -1248,10 +1248,23 @@ namespace dxvk {
       Logger::info(str::format("[GBuffer] deferUnorderedParticles ", deferParticles ? "active" : "inactive", " (frame ", frameId, ")"));
     }
 
+    // A passed layer would come before the particles in front of it, so the particles have to be deferred. A debug view
+    // turns that off, and there the order does not matter. A frame without such layers keeps the ordinary path.
+    const bool passViewModelLayers = RtxOptions::ViewModel::passSeeThroughLayers() &&
+      ctx->getSceneManager().getInstanceManager().hasSeeThroughViewModelLayers() &&
+      RtxOptions::renderPassGBufferRaytraceMode() == RaytraceMode::RayQuery && (deferParticles || debugViewEnabled) &&
+      !rtOutput.m_raytraceArgs.enableObjectPicking && !rtOutput.m_raytraceArgs.forceFirstHitInGBufferPass &&
+      rtOutput.m_raytraceArgs.startInMediumMaterialIndex == SURFACE_INDEX_INVALID && !RtxOptions::FrameFeatures::validate();
+    if (passViewModelLayers != m_loggedPassViewModelLayers) {
+      m_loggedPassViewModelLayers = passViewModelLayers;
+      Logger::info(str::format("[GBuffer] passSeeThroughLayers ", passViewModelLayers ? "active" : "inactive", " (frame ", frameId, ")"));
+    }
+
     GbufferPushConstants pushArgs = {};
     pushArgs.isTransmissionPSR = 0;
     pushArgs.usePSRPrepare = usePSRPrepare;
     pushArgs.deferUnorderedParticles = deferParticles ? 1u : 0u;
+    pushArgs.passViewModelLayers = passViewModelLayers ? 1u : 0u;
     if (compactPsrActive) {
       pushArgs.compactPsrFlags = GBUFFER_COMPACT_PSR_FLAG_APPEND;
       pushArgs.compactPsrCapacity = m_compactPsrCapacity;
@@ -1297,8 +1310,11 @@ namespace dxvk {
       stamp("GBufferPSRPrepare");
     };
 
+    // Without unordered geometry the pass finds no decal or particle and writes nothing. The debug views still need it,
+    // because it clears their image.
+    const bool hasUnorderedGeometry = !ctx->getSceneManager().getAccelManager().isUnorderedTlasEmpty();
     auto dispatchDeferredDecals = [&]() {
-      if (!deferUnorderedDecals) {
+      if (!deferUnorderedDecals || (!hasUnorderedGeometry && !debugViewEnabled)) {
         return;
       }
 
