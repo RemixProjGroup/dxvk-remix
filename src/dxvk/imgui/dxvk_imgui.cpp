@@ -5546,6 +5546,7 @@ namespace dxvk {
       ImGui::TextWrapped("NOTE: The options below are metric (ensure a correct scene scale).");
       RemixGui::DragFloat("Area Threshold (in meters^2)", &RtxOptions::ShadowTerminator::maxAreaObject(), 0.01f, 0.f, 100.f);
       RemixGui::DragFloat("Max Offset Length (in meters)", &RtxOptions::ShadowTerminator::maxLengthObject(), 0.01f, 0.f, 1.f);
+      RemixGui::Checkbox("End Offset At Surfaces", &RtxOptions::ShadowTerminator::stopAtSurfacesObject());
       ImGui::EndDisabled();
       ImGui::Unindent();
 

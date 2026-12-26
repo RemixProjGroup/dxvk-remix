@@ -32,6 +32,11 @@ Entry format:
 
 The entries of this day bring the world-space capture work of December to the trunk. World-space capture ray traces D3D9 games that draw with vertex shaders. [WorldSpaceShaderCaptureGuide.md](../documentation/WorldSpaceShaderCaptureGuide.md) is the way to set up a game, and [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md) is the reference. Every option named here is off by default unless the entry says otherwise, and `rtx.worldSpaceCapture.enable` is off by default as before. "Quiet mode" in the measurements is an RTX 5080 Laptop at reduced power.
 
+### Long shadow terminator offsets no longer let light through walls
+The shadow terminator offset moves the start of a shadow ray off its triangle. With a long limit (`rtx.shadowTerminator.maxLength`), the start could end up behind the wall in the corner of a room, and the sky behind the wall drew a white line there. The offset can now end in front of the first surface it would pass through.
+- Options: added `rtx.shadowTerminator.stopAtSurfaces` (default off), in Shadow Terminator Fix. It traces one very short ray per pixel whose offset is longer than 5 mm. The cost is not measured yet.
+- Commits: the commit that adds this entry.
+
 ### World-space capture: more draws find their place
 Instanced draws were left as raster and are now ray traced, each instance with vertices of its own. Vertices that a shader hides, such as terrain cut off at the edge of a region, are left out instead of stretching triangles across the scene. Camera-relative draws (`rtx.worldSpaceCapture.relativeClipMatrices`) use the camera of their own draw and stay exact far from the world's origin. The camera can also come from the view and projection transforms (`SetTransform`) that a game or its proxy sets, and weapons and hands with a field of view of their own are placed as view models.
 - Options: added `rtx.worldSpaceCapture.fixedFunctionCamera` and `rtx.worldSpaceCapture.unprojectedCapture` (0).

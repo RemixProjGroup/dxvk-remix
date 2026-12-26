@@ -306,6 +306,37 @@ float geometryResolverDepthHitDistance(float virtualHitDistance, SurfaceInteract
   return max(virtualHitDistance + surfaceInteraction.pomDepthOffset, 0.5f * virtualHitDistance);
 }
 
+// The shadow terminator offset, shortened to end in front of the first surface it would pass through when
+// shadowTerminatorArgs.enableOffset is 2 (rtx.shadowTerminator.stopAtSurfaces).
+// The offset moves the start of the shadow rays off the triangle. In the corner of a room it can carry it through the
+// wall, and the sky behind the wall then lights the corner. Cutouts count as solid: a shorter offset only brings back a
+// facet's own shadow, a longer one lets light in.
+float geometryResolverClearTerminatorOffset(SurfaceInteraction surfaceInteraction)
+{
+  const float terminatorOffset = surfaceInteraction.shadowTerminatorOffset;
+  // Shorter offsets than 5 mm stay as they are, which saves most of the rays.
+  if (cb.shadowTerminatorArgs.enableOffset != 2 || !(terminatorOffset > 0.005f * cb.metersToWorldUnitScale))
+  {
+    return terminatorOffset;
+  }
+
+  RayDesc rayDesc;
+  rayDesc.Origin = surfaceInteraction.position +
+    calculateRayOffset(surfaceInteraction.positionError, surfaceInteraction.geometryNormal);
+  rayDesc.Direction = surfaceInteraction.geometryNormal;
+  rayDesc.TMin = 0.0f;
+  rayDesc.TMax = terminatorOffset;
+
+  RayQuery<RAY_FLAG_FORCE_OPAQUE> rayQuery = RayQuery<RAY_FLAG_FORCE_OPAQUE>();
+  rayQuery.TraceRayInline(topLevelAS, RAY_FLAG_FORCE_OPAQUE, OBJECT_MASK_OPAQUE, rayDesc);
+  while (rayQuery.Proceed())
+  {
+  }
+
+  // Half way to the surface leaves room for the ray's own start offset.
+  return rayQuery.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.5f * rayQuery.CommittedRayT() : terminatorOffset;
+}
+
 void geometryResolverOutputSurface<
   let PRIMARY_SURFACE : bool,
   let SELECTED_INTEGRATION_SURFACE : bool>(
@@ -463,7 +494,7 @@ void geometryResolverOutputSurface<
   {
     if (PRIMARY_SURFACE || SELECTED_INTEGRATION_SURFACE)
     {
-      SharedTerminatorFix[pixelCoordinate] = surfaceInteraction.shadowTerminatorOffset;
+      SharedTerminatorFix[pixelCoordinate] = geometryResolverClearTerminatorOffset(surfaceInteraction);
     }
   }
 
