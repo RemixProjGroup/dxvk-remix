@@ -2,738 +2,766 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/contributing-docs/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/api/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/api/extensions/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/developers/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/developers/architecture/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/developers/building-linux/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/developers/building-windows/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/developers/debugging/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/developers/plugins-and-frontends/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/developers/testing/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/developers/upstream-differences/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/features/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/modders/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/modders/captures-and-replacements/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/modders/lights/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/modders/materials/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/modders/post-processing/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/modders/remix-logic/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/modders/texture-categories/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/modders/toolkits/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/modders/weather-presets/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/players/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/players/alt-x-menu/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/players/faq/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/players/hdr-color-screenshots/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/players/install/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/players/linux-proton/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/players/logs-and-crash-reports/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/players/presets-and-performance/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/players/sky-and-weather/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/players/supported-setups/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/players/troubleshooting/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/reference/glossary/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/AntiCullingSystem/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/BridgeInputNeutralization/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/CONTRIBUTING-style-guide/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/ClearCoatMaterial/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
+         <loc>https://remixplus.github.io/remix-plus/dev/documentation/DepthSelfCheck/</loc>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/EnergyConservingBsdf/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/EnergyConservingBsdfGuide/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/FoliageSystem/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/FrameRateLimit/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/FreeCamera/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/GpuPrint/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/HexTiling/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
+         <loc>https://remixplus.github.io/remix-plus/dev/documentation/LampLights/</loc>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/LightGobos/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/Linux/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/MeshReplacementDecals/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
+         <loc>https://remixplus.github.io/remix-plus/dev/documentation/MeshReplacementTints/</loc>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
+         <loc>https://remixplus.github.io/remix-plus/dev/documentation/OpacityCutout/</loc>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/OpacityMicromap/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/OpenPbrImplementationNotes/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/PtPerformance/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/RasterParticles/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/RemixApi-Plugin-Guide/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/RemixApiChangelog/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/RemixConfig/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/RemixFx-Shader-Guide/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/RemixGradeAPI/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/RemixLogic/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/RemixModOrder/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/RemixModPackaging/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/RemixModsForPlayers/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/RemixPrecipAPI/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/RemixSDK/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/RemixWorldAPI/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/RemixZones/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/SccrDisplacement/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/SecondaryTexcoordLayers/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/SentryCrashReporting/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/ShaderLab/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
+         <loc>https://remixplus.github.io/remix-plus/dev/documentation/ShaderLayers/</loc>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/ShaderLightingCapture/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/ShaderLightingTools/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
+         <loc>https://remixplus.github.io/remix-plus/dev/documentation/ShaderMaterialProbe/</loc>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
+         <loc>https://remixplus.github.io/remix-plus/dev/documentation/ShaderTextureRoles/</loc>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/SharcRadianceCache/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/SubsurfaceShadowRays/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/SurfaceMaterialExtension/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/TerrainSystem/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/TextureTransforms/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/UnitTest/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/WorldSpaceCaptureProxyGuide/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/WorldSpaceShaderCapture/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/WorldSpaceShaderCaptureGuide/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/Add/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/AngleToMesh/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/Between/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/BoolAnd/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/BoolNot/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/BoolOr/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/Camera/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/Ceil/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/Clamp/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/ComposeVector2/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/ComposeVector3/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/ComposeVector4/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/ConditionallyStore/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/ConstAssetPath/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/ConstBool/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/ConstColor3/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/ConstColor4/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/ConstFloat/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/ConstFloat2/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/ConstFloat3/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/ConstFloat4/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/ConstHash/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/ConstPrim/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/ConstString/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/CountToggles/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/Counter/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/DecomposeVector2/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/DecomposeVector3/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/DecomposeVector4/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/Divide/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/EqualTo/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/Floor/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/FogHashChecker/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/GameValueReadBool/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/GameValueReadNumber/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/GameValueReadString/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/GameValueWriteBool/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/GameValueWriteNumber/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/GameValueWriteString/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/GreaterThan/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/Invert/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/KeyboardInput/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/LessThan/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/LightHashChecker/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/Loop/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/Max/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/MeshHashChecker/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/MeshProximity/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/Min/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/Multiply/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/Normalize/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/PreviousFrameValue/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/RayMeshIntersection/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/ReadBoneTransform/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/ReadTransform/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/Remap/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/Round/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/RtxOptionLayerAction/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/RtxOptionLayerSensor/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/RtxOptionReadBool/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/RtxOptionReadColor3/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/RtxOptionReadColor4/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/RtxOptionReadNumber/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/RtxOptionReadVector2/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/RtxOptionReadVector3/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/RtxOptionWriteBool/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/RtxOptionWriteColor3/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/RtxOptionWriteColor4/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/RtxOptionWriteNumber/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/RtxOptionWriteVector2/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/RtxOptionWriteVector3/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/Select/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/Smooth/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/SphereLightOverride/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/Subtract/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/TextureHashChecker/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/Time/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/Toggle/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/VectorLength/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/Velocity/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/documentation/components/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/docs/LightGobos/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/docs/D3D9-Performance/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/docs/RemixFx/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/docs/PostProcessingStack/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/NTSC/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/docs/RemixApi/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/RemixApiSurface/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/docs/RemixApi-Migration/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/docs/api-host-path-migration/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/docs/RemixApi-Performance/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/docs/LargeWorldPrecision/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/docs/RemixSkyAPI/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/docs/CONTRIBUTING/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/AGENTS/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/docs/BRANCHING/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/docs/ci-gpu-runner/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/docs/ShaderVariants/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/docs/frontend-conformance/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/docs/upstream-sync/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/docs/dxvk-upstream-d3d9-triage/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/RtxOptions/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/CREDITS/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
     <url>
          <loc>https://remixplus.github.io/remix-plus/dev/docs/CHANGELOG/</loc>
-         <lastmod>2026-12-24</lastmod>
+         <lastmod>2026-12-26</lastmod>
     </url>
 </urlset>

@@ -1,0 +1,5377 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Remix Plus, a community fork of NVIDIA RTX Remix that enables path tracing in modern and classic games">
+      
+      
+      
+        <link rel="canonical" href="https://remixplus.github.io/remix-plus/dev/documentation/ShaderMaterialProbe/">
+      
+      
+        <link rel="prev" href="../OpacityCutout/">
+      
+      
+        <link rel="next" href="../LampLights/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Shader material probe - Remix Plus</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+    <meta name="robots" content="noindex">
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#shader-material-probe" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+        <aside class="md-banner">
+          <div class="md-banner__inner md-grid md-typeset">
+            
+            <strong>Development docs:</strong> these describe the dev branch and may include features that are not in a
+    release yet.
+          </div>
+          
+        </aside>
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Remix Plus" class="md-header__button md-logo" aria-label="Remix Plus" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Remix Plus
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Shader material probe
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m14.3 16-.7-2h-3.2l-.7 2H7.8L11 7h2l3.2 9zM20 8.69V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12zm-9.15 3.96h2.3L12 9z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="green" data-md-color-accent="light-green"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_2" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="green" data-md-color-accent="light-green"  aria-label="Switch to system preference"  type="radio" name="__palette" id="__palette_2">
+    
+      <label class="md-header__button md-icon" title="Switch to system preference" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/RemixPlus/remix-plus" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    RemixPlus/remix-plus
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../players/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Players
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../modders/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Modding
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../../features/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Features
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../api/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Remix API
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../developers/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Developers
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../RtxOptions/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../docs/CHANGELOG/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Changelog
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Remix Plus" class="md-nav__button md-logo" aria-label="Remix Plus" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Remix Plus
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/RemixPlus/remix-plus" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    RemixPlus/remix-plus
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../players/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Players
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2" id="__nav_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Players
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/supported-setups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Supported games and setups
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixModsForPlayers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installing Remix mods
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/alt-x-menu/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The Alt+X menu
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/presets-and-performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Presets and performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/hdr-color-screenshots/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HDR, color and screenshots
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/sky-and-weather/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sky and weather
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/linux-proton/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Linux and Proton
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Linux/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Linux guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/logs-and-crash-reports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Logs and crash reports
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/faq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    FAQ
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../modders/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Modding
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Modding
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/toolkits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Toolkits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/captures-and-replacements/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Captures and replacements
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../MeshReplacementDecals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Decals in mesh replacements
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../MeshReplacementTints/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tints of mesh replacements
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixModOrder/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mod order
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixModPackaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Packaging mods
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_8" id="__nav_3_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Materials
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Materials
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/materials/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Materials
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ClearCoatMaterial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Clear coat
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../EnergyConservingBsdfGuide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Energy-conserving BSDF (setup)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../EnergyConservingBsdf/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Energy-conserving BSDF (how it works)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../OpenPbrImplementationNotes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenPBR implementation notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../TextureTransforms/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Texture transforms
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SecondaryTexcoordLayers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Secondary texture coordinates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SurfaceMaterialExtension/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Material data layout (API)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_9" id="__nav_3_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lights
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Lights
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/lights/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lights
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/LightGobos/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Light gobos (setup)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+          
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_10" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../components/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remix Logic
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3_10" id="__nav_3_10_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Remix Logic
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/remix-logic/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remix Logic
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixLogic/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remix Logic reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_11" id="__nav_3_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Game setup
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Game setup
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/texture-categories/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Texture categories
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixConfig/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remix Config
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/D3D9-Performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    D3D9 performance for content
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_12" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_12" id="__nav_3_12_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shader games (world-space capture)
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_12_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_12">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Shader games (world-space capture)
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../WorldSpaceShaderCaptureGuide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Setting up a game
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../WorldSpaceCaptureProxyGuide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Writing a capture proxy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ShaderLightingTools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shader lighting tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_13" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_13" id="__nav_3_13_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Post-processing
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_13_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_13">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Post-processing
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/post-processing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Post-processing effects
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixFx-Shader-Guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RemixFX shader guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/weather-presets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Weather presets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixZones/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Zones
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../features/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Features
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4" id="__nav_4_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Features
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../PtPerformance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Path tracing performance mode
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SharcRadianceCache/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SHaRC radiance cache
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SccrDisplacement/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SCCR displacement
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../OpacityMicromap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Opacity micromaps
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SubsurfaceShadowRays/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Subsurface shadow rays
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../FreeCamera/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Free camera
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AntiCullingSystem/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Anti-culling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../TerrainSystem/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Terrain
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../HexTiling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hiding texture repetition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../FoliageSystem/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Foliage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RasterParticles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Raster particles
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../LightGobos/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Light gobos (how they work)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../FrameRateLimit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Frame rate limit
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/RemixFx/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RemixFX effects
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/PostProcessingStack/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Post-processing stack
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../NTSC/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    NTSC/VHS effect
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../WorldSpaceShaderCapture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    World-space capture for shader games
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ShaderLayers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Surfaces mixed from several textures
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../OpacityCutout/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Texture cutouts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shader material probe
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shader material probe
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#recipe-keys" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Recipe keys
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rungs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rungs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#passes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Passes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading-the-answers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading the answers
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Reading the answers">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#picking-the-colour-texture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Picking the colour texture
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#coverage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Coverage
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#when-to-probe-again" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When to probe again
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#opacity-of-blended-draws" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Opacity of blended draws
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#emission-of-named-emission-maps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Emission of named emission maps
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#target-coverage-and-readback" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Target, coverage and readback
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#forced-textures" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Forced textures
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ground-composites" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Ground composites
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../LampLights/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lamp lights
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DepthSelfCheck/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Depth self-check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ShaderTextureRoles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Colour textures read from the pixel shader
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ShaderLightingCapture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shader lighting capture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../api/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remix API
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5" id="__nav_5_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Remix API
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/extensions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remix Plus extensions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixApi-Plugin-Guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugin guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/RemixApi/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../RemixApiSurface/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Generated API surface
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/RemixApi-Migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrating to the Remix Plus API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/api-host-path-migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Host path performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/RemixApi-Performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/LargeWorldPrecision/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Precision in large worlds
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/RemixSkyAPI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sky API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixGradeAPI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Grade API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixPrecipAPI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Precipitation API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixWorldAPI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    World API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixApiChangelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API changelog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixSDK/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SDK setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../developers/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developers
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6" id="__nav_6_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Developers
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/plugins-and-frontends/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugins and frontends
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/building-windows/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building on Windows
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/building-linux/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building on Linux
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Testing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/debugging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debugging
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/upstream-differences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Differences from upstream
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_9" id="__nav_6_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Contributing
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/CONTRIBUTING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../AGENTS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Repository rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/BRANCHING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Branch names
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/ci-gpu-runner/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GPU CI runner
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CONTRIBUTING-style-guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code style
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../contributing-docs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Writing the docs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_10" id="__nav_6_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Internals
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Internals
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/ShaderVariants/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shader variants
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../UnitTest/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/frontend-conformance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Frontend conformance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../GpuPrint/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GPU printing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SentryCrashReporting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crash reporting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../BridgeInputNeutralization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bridge input neutralization
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ShaderLab/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    D3D9 shader lab
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_11" id="__nav_6_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upstream
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Upstream
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/upstream-sync/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upstream review log
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/dxvk-upstream-d3d9-triage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DXVK D3D9 triage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../RtxOptions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runtime options
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Glossary
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../CREDITS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Credits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/CHANGELOG/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Changelog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#recipe-keys" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Recipe keys
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rungs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rungs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#passes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Passes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading-the-answers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading the answers
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Reading the answers">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#picking-the-colour-texture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Picking the colour texture
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#coverage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Coverage
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#when-to-probe-again" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When to probe again
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#opacity-of-blended-draws" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Opacity of blended draws
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#emission-of-named-emission-maps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Emission of named emission maps
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#target-coverage-and-readback" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Target, coverage and readback
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#forced-textures" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Forced textures
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ground-composites" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Ground composites
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/RemixPlus/remix-plus/edit/dev/documentation/ShaderMaterialProbe.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="shader-material-probe">Shader material probe<a class="headerlink" href="#shader-material-probe" title="Permanent link">&para;</a></h1>
+<p>How the material probe finds the surface colour texture of world-space captured shader draws. How to turn it on is in <a href="../WorldSpaceShaderCaptureGuide/#find-colour-textures-by-measuring-them">WorldSpaceShaderCaptureGuide.md</a>.</p>
+<p>The static pixel shader analysis (<code>DxsoBaseColor</code>) proves the material of shaders whose colour is a plain product it can read. Every other shader falls to a heuristic that takes the first proven or large 2D texture. The probe replaces that guess with a measurement: it replays the draw a few times into a small off-screen target with one texture's colour forced at a time and reads how the output answers.</p>
+<p>With <code>rtx.worldSpaceCapture.textureRolesFromShader</code>, a draw whose instructions prove its colour texture is not measured for it. See <a href="../ShaderTextureRoles/">ShaderTextureRoles.md</a>.</p>
+<h2 id="recipe-keys">Recipe keys<a class="headerlink" href="#recipe-keys" title="Permanent link">&para;</a></h2>
+<p>One answer, a recipe, is stored per key. The key is the vertex shader hash, the pixel shader hash, the kind of texture in each pixel sampler the shader reads (none, 2D, 2D render target, cube, volume, depth), the blend class (opaque, alpha, multiply, additive) and whether the alpha test is on.</p>
+<p>Candidates are the 2D textures in the shader's samplers, at most six. These are never candidates and never change colour on their own:
+- cube, volume and depth textures, and vertex sampler textures;
+- 2D render targets written in this or the previous frame, recorded where render targets are bound for a draw and at <code>StretchRect</code>;
+- textures in a signed format (V8U8, L6V5U5, X8L8V8U8, Q8W8V8U8, V16U16, A2W10V10U10, Q16W16V16U16, CxV8U8). They hold normals, blend weights or other data, and a forced colour of 0 to 1 cannot stand for their negative texels. They stay real;</p>
+<p>A candidate is flagged as written at run time when it is uncompressed with one mip level, dynamic, or uploaded again after the probe first used it. A flagged member leaves its product group when an unflagged member remains. The flag never decides a role.</p>
+<h2 id="rungs">Rungs<a class="headerlink" href="#rungs" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Rung</th>
+<th>Measured condition</th>
+<th>What the draw gets</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>S</td>
+<td>the static analysis proves the product</td>
+<td>the static answer, which stays in front of the recipe</td>
+</tr>
+<tr>
+<td>1, single</td>
+<td>one colour group, or one picked among several. A product group, such as a colour times a detail texture, is answered by its dominant member alone</td>
+<td>that texture as albedo, through the albedo stage and the texture coordinate selector</td>
+</tr>
+<tr>
+<td>2, light pass</td>
+<td>no colour texture responds, blend class multiply</td>
+<td>no albedo, so the multiply rule drops the draw</td>
+</tr>
+<tr>
+<td>3, untextured</td>
+<td>no colour texture responds, not multiply</td>
+<td>an untextured surface, unless a texture gives the draw its outline (see "Dark paints")</td>
+</tr>
+<tr>
+<td>5, composite</td>
+<td>the layers of a proven unlit draw, or layers whose weight comes and goes over the key's surfaces</td>
+<td>the dominant texture, as rung 1</td>
+</tr>
+<tr>
+<td>6, unknown</td>
+<td>no valid measurement yet, or it failed</td>
+<td>the heuristic, as without the probe</td>
+</tr>
+</tbody>
+</table>
+<p>The order of authority is: the sampler name options (<code>albedoSamplers</code> and its siblings), then the static analysis for the forms it proves, then the colour texture <a href="../ShaderTextureRoles/">read from the instructions</a> when that option is on, then the recipe, then the heuristic. Rung 1 hands over the game's own texture untouched, so replacements keyed by its hash keep working.</p>
+<p>The texture coordinate of a recipe's albedo comes from the shader analysis of that sampler. When the analysis cannot prove it, the draw reads TEXCOORD0, and the census counts it.</p>
+<h2 id="passes">Passes<a class="headerlink" href="#passes" title="Permanent link">&para;</a></h2>
+<p>Stage 1 runs a plain pass, then for each candidate its colour forced white, black, red, green and blue: 5k + 1 passes for k candidates. Each candidate gets a role:</p>
+<ul>
+<li><strong>colour</strong>: white is brighter than black, and each channel pass raises mostly its own output channel;</li>
+<li><strong>tone</strong>: white and black differ, but the channels mix, as in a lookup or a tint ramp;</li>
+<li><strong>data</strong>: the output changes, but the forced passes do not sum to the white pass, or white is darker than black, as for an inverse mask (1 - t);</li>
+<li><strong>cut</strong>: forcing the candidate's colour changes the covered-texel count, and nothing else. Coverage is measured with the draw's own alpha test, and a difference of one or two texels does not count, since single texels at a surface's edge come and go between passes;</li>
+<li><strong>blend</strong>: forcing it changes the mean output alpha, and the draw reads source alpha (alpha test or a source-alpha blend factor). An opaque draw may write anything into alpha, such as bloom, so its alpha is ignored;</li>
+<li><strong>none</strong>: no response.</li>
+</ul>
+<p><strong>Highlight maps.</strong> A candidate that the shader's instructions show only inside highlights (<code>dxsoHighlightSamplers</code>, see <a href="../WorldSpaceShaderCapture/">WorldSpaceShaderCapture.md</a>) reads as data, so it is never the albedo. On a surface without light on its paint only the highlight is left, and the highlight map would be the one texture that answers. Such a stage 1 counts as too dark, and another surface of the key is measured next. A key seen only on such surfaces keeps no answer and takes the choice made without one. With <code>rtx.materialProbe.guessPaint</code>, a glow or a light map that no light multiplies while another candidate is lit (<code>dxsoUnlitSamplers</code>) is data in the same way: at night a glow is all a house shows.</p>
+<p><strong>Without an answer.</strong> A draw nobody has measured yet still needs a colour texture, and a light map, a glow or a normal map would paint it black or grey. Without <code>rtx.materialProbe.guessPaint</code> (off by default) it takes the first possible stage. With it, <code>guessPaint</code> takes the texture that the most lights and other textures multiply (<code>dxsoMostLitSamplers</code>), since every light multiplies the paint. Slots measured as data are left out while another slot is left, and come back before the surface would have no texture. A texture the game writes as it runs loses a tie. When the instructions tell nothing, the last answer of another draw with the same shader decides, and after that the first allowed stage. A surface that blends several paints, such as terrain, shows one of them until it is measured. It has its own option, <code>rtx.materialProbe.guessGroundPaint</code>: the surfaces of a recipe key with two or more lit paints count as such ground once one of them measured as facing up (<code>D3D9Rtx::blendsGroundPaints</code>). That is only looked at while the two options differ.</p>
+<p>A blended draw whose plain pass has no opacity where it was probed (an alpha or additive blend reading source alpha with alpha near 0), or an additive draw that adds no colour there, gives no signal, such as a ground layer with zero weight on that patch. It is measured again on another surface, and nothing is stored from it.</p>
+<p>Cut and blend textures stay real in stage 2. A candidate that is colour or tone and also cuts or blends sends the key to rung 6, and so does a coverage change that no single candidate's own passes explain. A candidate with no response is still forced in stage 2, but only when coverage (and, for a source-alpha draw, alpha) does not react to it either.</p>
+<p>Stage 2 runs only when stage 1 found colour textures, with the same candidates in the same samplers:
+- the joint white and joint black passes over every colour and tone candidate, with cut textures real;
+- per colour candidate (the three strongest) white and black, each also with the kept textures (cube maps, recent render targets) and every other flagged candidate forced black, so a term lit by a light map goes dark;
+- per pair of those candidates one black and the other white, both ways, and both black.</p>
+<p>That is at most 23 tiles.</p>
+<p>Without colour textures the decision comes from stage 1 alone: rung 2 for multiply, rung 3 otherwise.</p>
+<h2 id="reading-the-answers">Reading the answers<a class="headerlink" href="#reading-the-answers" title="Permanent link">&para;</a></h2>
+<p>All thresholds are relative to the stage's scale, the brightest response, and live in <code>rtx_material_probe_math.cpp</code>.</p>
+<ul>
+<li><strong>Proven unlit</strong>: the per-channel minimum and maximum of the joint passes are equal across the tile within 1%, so no lighting varies over the surface.</li>
+<li><strong>Unlit term</strong>: a candidate keeps at least half its response with the kept textures black. This needs at least one kept texture; without one the test is skipped.</li>
+<li><strong>Products</strong>: two candidates are one product when one's response vanishes while the other is black. Products are grouped by union-find.</li>
+<li><strong>Layers</strong>: in a proven unlit draw every term is a layer of one composite, such as a ground painted with several layers. Lit terms are never merged on one draw: a surface colour times a light map plus a grey shine term looks just like two layers there. Layers whose weight comes and goes over the surface are found by the votes of several surfaces (below).</li>
+<li><strong>Pick</strong>: flagged members leave a group when an unflagged member remains. A group's dominant member is its strongest response on the stage 2 draw. A product group is answered by its dominant member. Its members contribute the same amount to the plain picture, since forcing either black removes the whole product, while their responses differ. See "Picking the colour texture" for the choice between groups.</li>
+<li><strong>Rule 1</strong>, lit groups before unlit ones, is computed and logged but does not pick. A term lit by constants, vertex colours or a compressed light map does not go dark with the kept textures, so rule 1 chose shine masks over surface colour. It never sets aside a group of two or more textures. The census counts the measurements, and the keys, where it would pick another texture.</li>
+</ul>
+<h3 id="picking-the-colour-texture">Picking the colour texture<a class="headerlink" href="#picking-the-colour-texture" title="Permanent link">&para;</a></h3>
+<p>Between several groups, the two with the strongest stage 1 responses of their dominant members are compared. The response is white minus black, and the contribution is plain minus black, what the real texture adds to the real picture. Both come from the passes of one stage 1 job, so they share one footprint on the surface.</p>
+<ul>
+<li>A response at least 3 times the other's picks that group, as a strong vote (rule <code>strength</code>).</li>
+<li>Otherwise, a contribution at least 3 times the other's picks that group, as a normal vote (rule <code>contribution</code>). A shine mask responds about as much as the surface colour when forced white, but its real texels add little.</li>
+<li>Otherwise the measurement does not vote (rule <code>ambiguous</code>). It counts as a finished measurement, and the census counts it.</li>
+</ul>
+<p>A single group is a strong vote. The key's answer takes the strong votes when there are any, and the normal votes otherwise. A key whose measurements were all ambiguous keeps no answer and is listed in the census. It is measured on its other surfaces next (see "Ends without an answer"), and until it has an answer the choice made without one leaves out every texture its measurements read as data and never as colour or tone. Fog and distance fades change how strongly a texture shows with the view, so the pick never compares measurements from different views.</p>
+<h3 id="coverage">Coverage<a class="headerlink" href="#coverage" title="Permanent link">&para;</a></h3>
+<p>A stage whose plain pass covers fewer than 64 texels, but some, runs stage 1 again zoomed in on the surface's box, on the same surface, and stage 2 then stays zoomed. A stage 2 that covers too few without a zoom also starts over at stage 1 with the box, so that both stages of a decision measure the same footprint. A stage that covers nothing, still covers too few zoomed in, gives no signal, or is too dark (brightest stage 1 pass mean, or stage 2 joint response, below 1/255) ends without an answer and is never stored as "no colour texture".</p>
+<h2 id="when-to-probe-again">When to probe again<a class="headerlink" href="#when-to-probe-again" title="Permanent link">&para;</a></h2>
+<p>Scheduling and votes live in <code>rtx_material_probe_schedule.cpp</code>.</p>
+<ul>
+<li><strong>Choosing.</strong> Draws do not get the budget in draw order. A key that could start a stage is noted, and at the end of the frame up to two keys (<code>Scheduler::Settings::perFrame</code>) are chosen for the next frame: bound stages first (stage 2, and a stage that runs again zoomed in), then keys without an answer, then the keys that waited longest. Keys with an answer are not measured again while a key without one could start. A chosen key starts its stage on its first qualifying draw of the next frame.</li>
+<li><strong>Which draws.</strong> Only draws the ray traced view can show start a stage. A draw into an off-screen target that stays raster, such as a reflection pass drawn with a mirrored camera and a clip plane, is skipped: its stages mostly cover nothing, and those ends would hide the key from the draws the view shows.</li>
+<li><strong>Bound stages.</strong> Stage 2 runs only on the draw that stage 1 measured, the same surface and texture set, and a zoomed stage 1 only on the surface that covered too little. Its zoom box is kept until the key's measurement ends, also for stage 2. If the draw does not come back within 30 frames, the key starts over.</li>
+<li><strong>Ends without an answer.</strong> The surface goes into a ring of 64 surfaces the key avoids, so the next stage runs on another surface. A surface that reads ambiguous while the key has no answer goes there too, since it would read the same again. When every surface the key draws in a frame is avoided, the ring is cleared. The key waits 10 frames (30 when too dark), and after 3 such ends in a row the wait doubles with each further one, up to 2400 frames. A key without an answer whose stages covered nothing 4 times in a row is hidden (off screen, covered by other surfaces, or a layer with no weight): it waits 6000 frames between tries, or 600 for a draw that guesses its paint (<code>rtx.materialProbe.guessPaint</code>, <code>guessGroundPaint</code>). Such a key without an answer that was seen at least once (a try ended in anything but covering nothing) never waits longer than 120 frames, since its surfaces show a guess in the meantime. A key that covered nothing 4 times in a window of 600 frames waits the same. Either waits only until the view changes: the frontend counts a new view whenever the main camera has moved a unit or turned about six degrees since the last one, and a key whose last empty stage was in another view tries again after the normal 10 frames. It goes on with the surfaces that had no turn yet, instead of starting over with the first one drawn, so a surface in view is reached however many surfaces of the key are drawn off screen before it. In the same view it goes on with such surfaces too, up to 4 empty stages per view. A layer with no weight therefore costs at most 4 stages per camera move.</li>
+<li><strong>Changing an answer.</strong> An accepted answer keeps its albedo until two voting measurements in a row contradict it (<code>disagrees</code>): another albedo slot, or a colour against none. Another slot that answers less than a quarter more strongly than the accepted one in the same measurement is a tie between layers and contradicts nothing. After the first contradiction the key is measured again like a provisional one. A colour replaces "no colour" at once. Each texture set's own answer follows the same rule (<code>SteadyAnswer</code>). A colour that a texture set showed is only given up for "no colour" once four in five of its readings found none: a painted layer reads as no colour wherever its weight is zero, and taking that for the answer removed the layer from the baked ground.</li>
+<li><strong>Dark paints.</strong> A black tint hides every texture under it, so black smoke measures as untextured, while the alpha of its texture still gives each puff its shape. A draw that blends by its alpha or tests it, and is no multiply pass, therefore keeps the only texture that reaches both its colour and its opacity, if some of that texture is clear (<code>D3D9Rtx::outlineStage</code>). Its tint makes it dark as in the game. A texture without a clear texel, such as a window pane's, gives no outline, and the draw stays untextured.</li>
+<li><strong>Flat readings.</strong> A surface deep in fog reads as one flat colour, as one without a texture does. When no candidate changes the picture at all, the frontend's look at the pixel shader decides (<code>canShowTexture</code>): it works the shader out with the draw's constants and scattered values for everything the vertex shader hands over. If a colour texture shows for some of them, the surface only hides it, as fog, a vertex colour or a weight of zero does. The measurement then ends without an answer, and another surface is next. Until one shows its textures, the draws keep the choice made without an answer. A texture that the constants turn off never shows, and such a draw is untextured. A first "untextured" is held until a second reading agrees, from another surface or from the same one 120 frames later.</li>
+<li><strong>Confirming.</strong> A new answer is provisional. It is confirmed by the next measurement that leaves it unchanged, on another surface or, after 120 frames without one, on any. A key that just finished waits 30 frames before it is measured again, and gets at most 4 answers in 600 frames. Ends without an answer do not count against that limit.</li>
+<li><strong>Revalidation.</strong> Every 30 frames (<code>Scheduler::Settings::revalidationInterval</code>) one answered key drawn in that frame is measured again, in turn. A turn not taken by the next one is given up.</li>
+<li><strong>Votes.</strong> The key keeps the latest valid measurement of each of its last 16 surfaces. The albedo is the slot that wins on most surfaces, counting only strong votes when there are any. Slots that win on as many surfaces are ordered by their summed response strength over those surfaces (sums within 1% count as equal), then by the lower sampler slot, which is fixed for the key. A tie therefore never depends on the order the measurements came in, as it did when the first slot to arrive kept its place. A slot that wins on fewer surfaces than another keeps its place only while it is the current answer and wins on at least four fifths as many; past that the other slot replaces it. That band does depend on the order and is meant to: it keeps an answer from flipping on one more surface. A new answer with the same albedo slot, such as a composite whose members grew, changes nothing the frontend describes: it reads only the rung and the albedo slot, so no material is described again. The key is a composite when the measurements themselves made one (the layers of a proven unlit draw) on most colour surfaces, or when a slot wins on at least a fifth of them and shows no response on at least one other surface, as a layer whose weight comes and goes does. The members of a composite are then every slot that won or was a measured member on any surface, so a layer with little weight is not lost. A shine term responds everywhere and never wins, so it stays out. A colour answer replaces a "no colour texture" answer (rung 2 or 3) at once; going back needs four in five surfaces.</li>
+<li><strong>Agreement before the first answer.</strong> When a key had an ambiguous measurement, its surfaces mix layers differently, so one vote may name a layer that only dominates there. The first colour answer then needs two surfaces that vote for the same slot (<code>Votes::agreed</code>). A strong vote is enough alone while fewer than three surfaces were measured. A vote that waits counts, but the key has no answer yet: its draws keep the choice made without one, the log says "waits for a second surface that agrees", and the key is measured on its other surfaces next. A key without an ambiguous measurement answers at its first vote.</li>
+<li><strong>Texture sets.</strong> A key is one shader pair and its texture kinds, so one key draws many texture sets, such as one floor shader over several floor textures. An answer is never carried to a texture set it was not measured on. Once a key has an answer, every texture set it draws (the bound textures, without the placement) is measured once, before any confirmation or revalidation, the set with the most primitives times instances in the last frame first; a set first drawn in the current frame waits a frame so that every set's weight is known. A set whose stages fail 3 times stops waiting. Each measured set keeps its own measured answer: where it is valid and differs from the key's in rung, albedo slot or, for a composite, members, the set's draws use the key's recipe with the set's answer; otherwise they use the key's recipe. A set not measured yet gets the key's recipe marked provisional, which the census counts. Up to 64 sets per key are tracked; any set past them counts as measured and takes the key's answer. Votes stay per key.</li>
+<li><strong>Recipes</strong> are immutable and swapped under a lock. A new recipe object and generation are made only when the answer changes. Confirming an answer copies it with the flag cleared, under the same generation.</li>
+</ul>
+<p>Every draw with candidates can be measured, also one that the heuristics or its recipe drop (the multiply rule, a pass over a textured surface): its state is applied without drawing it, and the passes replay it. The census counts draws dropped before any answer. Draws from user memory pointers are never measured, because the device unbinds their vertex buffer right after the draw.</p>
+<h2 id="opacity-of-blended-draws">Opacity of blended draws<a class="headerlink" href="#opacity-of-blended-draws" title="Permanent link">&para;</a></h2>
+<p>A blended draw whose blend reads its source alpha (an alpha blend, or a premultiplied one) keeps the share of the scene it covers in its output alpha. The plain pass draws without blending, so its mean alpha over the texels it covers is that share: every stage 1 of such a draw stores it per key (<code>MaterialProbe::opacity</code>), when the pass covered at least 64 texels. A draw without candidate textures, or one whose colour texture was <a href="../ShaderTextureRoles/">read from the instructions</a>, is never measured for its colour, so when the frontend asks for its opacity (<code>rtx.worldSpaceCapture.translucentBlends</code>), it gets a job of its own that draws only the plain pass. One such job runs per frame at most, outside the budget of two keys, and a key is measured again after 600 frames, since its alpha can follow constants such as the time of day. The job runs on the key's first draw of the frame that is due, which in a still view is the same draw every frame (<code>material_probe::OpacitySchedule</code>).</p>
+<ul>
+<li><strong>Zoomed in.</strong> When that draw covers some texels but fewer than 64, as a small window pane far from the camera does, the next draw of the same surface is measured again zoomed in on the box of the covered texels, as a low-coverage stage 1 is. The key's other surfaces wait for that retry until its box lapses, 30 frames after its surface was last drawn. The first zoomed reading of each key is logged even without <code>logCensus</code>, and survives the log's size cap: <code>[ShaderMaterialProbe] key ... opacity zoomed in: covered N, output alpha A</code>.</li>
+<li><strong>Thin surfaces.</strong> A surface that covers nothing, or still fewer than 64 texels zoomed in, is passed over for 60 frames, so the key's other draws get the job instead of the measurement stalling until the view changes.</li>
+<li><strong>No reading, no glass.</strong> Until a key has a reading it keeps its opaque material. There is no default opacity.</li>
+<li><strong>Log.</strong> With <code>logCensus</code>, each such job logs a line <code>opacity: covered N, output alpha A</code> (with <code>zoomed in</code> for a zoomed job), and a job that is taken again zoomed in logs <code>too few texels, measured again zoomed in</code>. A thin surface logs <code>opacity: covered N, too few texels</code> once, and again only after the key had a reading in between.</li>
+</ul>
+<h2 id="emission-of-named-emission-maps">Emission of named emission maps<a class="headerlink" href="#emission-of-named-emission-maps" title="Permanent link">&para;</a></h2>
+<p><strong>Shaders that name the strength need no measurement.</strong> Where the shader multiplies its emission map by a constant whose name is in <code>rtx.worldSpaceCapture.emissiveColorConstants</code>, the draw emits the emission map times its colour texture in the colour of that constant, and its intensity is the strongest channel to the power of 2.2 times <code>rtx.worldSpaceCapture.emissiveIntensity</code> (<code>D3D9Rtx::applyNamedEmission</code>). The register comes from the shader's constant table and is looked up once per shader (<code>PixelPlan::emissiveColor</code>). A measurement cannot reach this value where the game cuts the sum of light and emission off at full brightness, since a lit surface then leaves less room for the emission. It also needs enough covered texels and comes late for a lamp that pulses. The rest of this section is about shaders without such a constant.</p>
+<p>With <code>rtx.materialProbe.measureEmission</code> (off by default; <strong>Make Named Emission Maps Glow by Their Measured Strength</strong>), a draw whose pixel shader binds a sampler named in <code>rtx.worldSpaceCapture.emissiveSamplers</code> emits its colour texture times a measured amount, instead of the emission map times a fixed intensity. Games often add the emission inside their light sum (colour × (light + emission map × a strength constant)), so the emitted colour is the surface colour, and the strength constant decides whether a lamp is on.</p>
+<ul>
+<li><strong>Measurement</strong> (<code>MaterialProbe::scheduleEmission</code>, one job per frame at most, keyed by surface, that is mesh and placement): three passes with every colour candidate forced white. The emission map as it is, the emission map black, and the emission map black with the shader's added-only constants (<code>DxsoSurfaceColour::addedConstants</code>, such as fog's colour) set to one instead of zero. Real minus black is the amount, in the game's output units, with the lighting cancelled since it is the same in both passes.</li>
+<li><strong>Fog.</strong> A shader that blends toward a fog colour scales the amount by its fog factor f. With the fog colour at one the output rises by 1 − f, so f is 1 minus the mean rise over red, green and blue, clamped to at least 0.05, and the amount is divided by it. Otherwise a lamp's strength would change as the camera moves away. A shader without added-only constants has no fog of its own, and f is 1.</li>
+<li><strong>Use.</strong> The draw's emissive texture is its colour texture, and its emissive intensity is the strongest of the amount's red, green and blue times <code>rtx.worldSpaceCapture.emissiveIntensity</code>, the game's calibration factor. What the amount has less of in the other two becomes a tint (<code>material_probe::emissionColour</code>, in steps of 1/16), which is multiplied into a copy of the texture, so a yellow lamp behind a white cover glows yellow. The emission map's own pattern is averaged into the amount: a mesh whose emission map lights only part of it emits the average over all of it.</li>
+<li><strong>Only the lit parts.</strong> With <code>rtx.materialProbe.emissionPattern</code> (off by default; <strong>Light Up Only the Parts the Emission Map Marks</strong>) the draw emits the emission map times its colour texture, texel by texel (<code>D3D9Rtx::emissionProduct</code>, made once per pair of textures and tint, with mip levels), so a lamp's shade glows and its metal holder does not. The first pass has the emission map white instead of as it is, so the amount is what the shader multiplies the map by. The same passes tell a light from a term of the lighting (<code>material_probe::emissionIsEven</code>): a light lifts the darkest covered texel as much as the others, while the glow map of a skin shader, which is weighted by the direction to the light, adds next to nothing where the surface turns away from it. The key of such a draw never emits. The vertex colours read as white in all three passes, since shading painted into them would look like such a direction.</li>
+<li><strong>Off and on.</strong> A surface is measured again as soon as the inputs of its draw change: a hash of the pixel shader's constants, without the added-only ones, and its texture set (<code>DrawDesc::emissionInputs</code>). Such a re-measurement waits at least 10 frames after the last one and runs only in even frames, so the odd frames stay free for surfaces never measured. A lamp switched on by its strength constant or a new emission map lights within a few frames. Without a change, each surface is measured again every 120 frames, which catches inputs the hash does not hold. An amount below 1/512 emits nothing, so a lamp switched off goes dark. Until a surface is measured it emits nothing. A surface off screen keeps its last amount.</li>
+<li><strong>Small and hidden surfaces.</strong> A reading needs 64 covered texels of a tile that shows the viewport at an eighth of its size. With <code>rtx.materialProbe.measureSmallEmission</code> (off by default; <strong>Also Measure Small and Distant Lit Things</strong>) a surface that covers some texels but too few is measured again at its next draw, zoomed in on the covered box (<code>EmissionRetries</code>). One that covers nothing, or still too few zoomed in, is passed over for 60 frames, so it does not take the one job per frame from the others. Without the option such a surface is tried again whenever it is drawn, and it can keep others waiting.</li>
+<li><strong>Requirements.</strong> The emission map must be one of the draw's candidates (a regular 2D texture among the first six). The census logs each measurement: <code>[ShaderMaterialProbe] surface ... emission: covered N, amount (r, g, b), fog factor f</code>.</li>
+<li><strong>Which lamp shaders a run drew.</strong> Each pixel shader with a named emission sampler writes one line at its first draw, measured or not: <code>[ShaderMaterialProbe] ps 0x... has a named emission sampler at sN: first drawn at frame F, bound|unbound, probe on (key 0x...)|off, candidate C|not a candidate -&gt; &lt;route&gt;</code>. The route (<code>material_probe::emissionRoute</code>) is one of: measured by the probe; no texture bound, nothing emits; measureEmission off, the fixed intensity; the probe does not run on the draw, the fixed intensity; not among the probe's candidates, nothing emits. Every probe key also writes its shaders once at its first draw: <code>[ShaderMaterialProbe] key 0x... first drawn: vs 0x... ps 0x... at frame F, N candidate textures</code>, so any key in a census or answer line leads to its shaders. Both are never held back by the log's repeat limit.</li>
+<li><strong>Names are a hint, and the only way in for now.</strong> Lamps of shaders without a named emission map do not glow yet. The sampler name only says which texture to force black; the amount and the fog factor are found without names. To show how many lamps the names miss, each key that has two or more textures reaching its colour but no named emission sampler is logged once, with the running count: <code>[ShaderMaterialProbe] key ... has N textures reaching its colour but no named emission sampler: it stays dark if one is an emission map (M such keys so far)</code>. The count is an upper bound, since the second texture can as well be a detail map, a light map or an overlay.</li>
+</ul>
+<h2 id="target-coverage-and-readback">Target, coverage and readback<a class="headerlink" href="#target-coverage-and-readback" title="Permanent link">&para;</a></h2>
+<p>Each pass draws into one tile of an RGBA16F atlas of 8 x 4 tiles, with the D3D9 push constants bound, since they hold the alpha test reference. A tile is an eighth of the game viewport per side, at least 8 texels, and the game's whole viewport is mapped onto it, with its own orientation. A zoomed stage maps the covered box of its last tile, padded by an eighth of its size on each side, onto the tile instead. The scissor is the tile.</p>
+<p>The passes run with blending, depth test, depth writes and stencil off, and with the game's alpha test on. D3D9 fog is off, so a fogged draw can be proven unlit. Fog that a shader computes itself stays on and cancels in the ratio. The custom vertex transform and the clip-space jitter are off, so the tile shows what the game's projection shows. The vertex capture writes to the scratch buffer during the passes, and the draw's render targets, viewports, blend, depth state and textures are restored afterwards.</p>
+<p>The atlas is cleared to -65504 in every channel, a value no shader writes, and a texel counts as covered unless all four channels hold it. One compute dispatch (<code>src/dxvk/shaders/rtx/pass/material_probe/material_probe_reduce.comp.slang</code>) reduces each tile to the sum, the per-channel minimum and maximum, the covered count and the bounding box: 18 words, 72 bytes. The result goes to a host-visible buffer from a ring of 16, and is read once the GPU has finished with it. The CPU never waits for the GPU.</p>
+<p>A key is one shader pair, and every texture set drawn with it shares its votes. When the surfaces of a key that is not a composite split between slots, the slot is not the same answer for all of them, and the answer is kept per texture set (see "Texture sets" above) instead of tuning the tie rule. The census lists such keys.</p>
+<h2 id="forced-textures">Forced textures<a class="headerlink" href="#forced-textures" title="Permanent link">&para;</a></h2>
+<p>A forced texture is a second image view of the same image. Its red, green and blue swizzle are replaced with ONE or ZERO, for white, black or one channel, on top of the view's own swizzle that maps the D3D9 format onto the Vulkan one. Alpha keeps the view's mapping, so cutouts stay as they are. Each texture caches at most five such views, made on first use and freed with the texture or when its sample view changes. A 1x1 texture is never bound in its place, so sampler state, coordinates and mip selection stay the game's.</p>
+<h2 id="ground-composites">Ground composites<a class="headerlink" href="#ground-composites" title="Permanent link">&para;</a></h2>
+<p>With <code>rtx.materialProbe.bakeGround</code> (and <code>rtx.terrainBaker.enableBaking</code>), ground that a game paints in several passes, such as a lawn base, a road overlay, painted lines and a multiply pass with its own shadows, is baked into the terrain cascades as surface colour without the game's lighting. Off by default; <strong>Bake Measured Ground Without Its Lighting</strong> in the Material Probe menu.</p>
+<p><strong>Which surfaces.</strong> A surface is one captured mesh range at one placement. Its triangles are measured as they are drawn, from a triangle list, strip or fan. It becomes a candidate when a pass drawn over it belongs to a key with evidence of layers: the key's answer is a composite, one of its colour slots responds on one surface and is silent on another, or a colour slot's share of the response differs by more than 0.15 between measurements. The share is a colour term's response strength over the summed strength of the measurement's separate colour terms (each group's dominant member, or the layers of a merged group), taken from every measurement with two or more such terms, ambiguous ones included, so a mix of layers that never falls silent, such as a road blended from four layers, shows too. A product of a colour and a detail texture is one group and has no share, and tone slots such as a light map never count. The evidence is sticky per key. Some ground has its layers in every measurement and never varies: a road whose markings are a second texture, painted over the asphalt by their own alpha, measures as the asphalt alone and loses its markings. With <code>rtx.materialProbe.groundFromShaderLayers</code> (<strong>Also Bake Ground Whose Shader Paints One Texture Over Another</strong>, off by default) the pixel shader itself is evidence too (<code>dxsoCoveringSamplers</code>): one lit colour texture weakens another by its texel and is not weakened by it. A detail texture that multiplies the colour is no layer, and neither is a light map. The bake's ratio then holds both textures, mixed as the shader mixes them. Such a surface still has to pass the facing, size and stacking tests below, so a steep road or an object with a dirt overlay keeps its single texture. Floors, walls and rugs drawn with one texture show none of these and stay out. A candidate is measured from its captured world positions, since a ground vertex shader may carry no normals. A vertex shader can hide a part of a surface that changes with its constants, such as everything outside a window around the view, so the first measurement can hold a part of the triangles. A candidate is therefore measured again when such a capture ran again, at least 15 frames after the last one, and up to 240 while nothing new is found. Its bounds, which decide the texels the bake draws it into, are the union of all measurements; its facing is that of the measurement with the most triangles, and one with no more triangles replaces it only after three in a row give another verdict. A measurement without triangles counts as none. Other contents or another placement make another surface, which starts without bounds. It is ground when at least two thirds of its triangles' area faces up, under 2% faces down (winding does not matter: the side with the larger area counts as up), and its projected area is at least <code>rtx.materialProbe.groundMinFootprint</code> world units squared. Tilted and small candidates keep their own material; the census counts them.</p>
+<p><strong>Skirts.</strong> A ground tile can hang vertical strips from its edges to hide the gaps to the tiles beside it. A tile with much edge and little ground then faces up over less than two thirds of its area and counts as tilted. <code>rtx.materialProbe.groundSkirtHeight</code> (<strong>Height of the Vertical Strips at the Edges of Ground Tiles</strong>, 0 by default, in meters) leaves such strips out of that area. A vertical triangle is part of one when, over each place its corners stand at, the surface's vertical triangles together are no taller than this height, so a wall made of several short rows stays a wall. The surface must also face up over at least a twelfth of its whole area, which a low wall or a fence with a flat top does not, and hardly anywhere down. A slope too steep to face up counts in full. The height must stay below that of a wall.</p>
+<p><strong>Whole meshes.</strong> A terrain tile is often one set of vertices drawn in several pieces, one for each set of textures: first the opaque ones, then blended ones that fade more layers over them. Judged alone, a cliff faces up too little, a piece of a few triangles is too small, and a piece with one texture shows no layers, so each kept its own material. That piece then shows one texture up to the edges of its triangles. The blended layers over it have no base in the bake, which drops them, and they are not traced either. With <code>rtx.materialProbe.groundWholeMesh</code> (<strong>Bake All Pieces of a Ground Tile, Also Steep Ones and Ones With One Texture</strong>, off by default), a mesh is remembered once one of its pieces is ground by the rules above and has an opaque pass. Another draw belongs to that mesh when it reads the same vertex buffer at the same offset and stride, with the same base vertex and vertex range, at the same placement. Only its indices differ. Such a draw joins when it is opaque with depth test and write, or blended by alpha, and its paint is known: from its answer, from the layers its shader shows, or from the one texture that gives its shader its colour (<code>dxsoOnlyPaint</code>). An answer that names no colour does not keep it out. Its facing is still measured for its bounds, but it only has to face down nowhere (less than 2% of its area), so an overhang keeps its own material. Steep ground is baked from above. Where a game stretches its ground textures down a cliff the same way, as with texture coordinates taken from the place on the map, nothing is lost. Other mappings lose detail there. The census counts these passes ("passes of meshes with another ground piece").</p>
+<p><strong>Stacked surfaces.</strong> A ground candidate that lies above another candidate keeps its own material instead of the cascades, since the cascades hold one surface per top-down texel: a floor over the terrain under a house, a storey over a floor. By default the test uses boxes: the surface is stacked when another measured candidate's whole box lies more than <code>rtx.materialProbe.groundStackGap</code> (0.3 m by default, see <code>rtx.sceneScale</code>) below the surface's lowest point, under at least half of the surface's box across the up axis. Both orders are checked when a candidate is measured, so a floor measured before the ground below it still becomes stacked. A floor within the height range of the terrain chunk below it is not caught; the depth test then keeps whichever is higher per texel. With <code>rtx.materialProbe.groundStackByTriangles</code> (<strong>Measure That Gap Between Triangles Instead of Boxes</strong>, off by default), each read-back also fills a grid of 32 by 32 heights over the candidate's box, seen from above. The surface is stacked when at least half of its covered cells have a triangle of the other candidate more than the gap below them. A lot's ground in the open middle of a distant slope is then ground, although the slope's box reaches under it; a floor, a deck or a roof with ground under it stays stacked. Lines still compare boxes. The option also forgets a candidate that was not drawn for 120 frames while its mesh was drawn at another place or with other contents, and judges what was stacked above it again, so ground moved to another place leaves nothing behind. The positions come from the draw's kept capture, read back at once, since the frontend skips the submission of a static surface's draws once the scene keeps their objects; a read-back that does not finish within 8 frames is asked for again.</p>
+<p><strong>Opaque base and flip delay.</strong> Two safeguards are off by default until they pass the offline score. With <code>rtx.materialProbe.groundNeedsOpaqueBase</code> (<strong>Bake Ground Only Where an Opaque Pass Drew It</strong>), a candidate that is not a line joins only once some pass over it has drawn opaque with depth test and write on. The cascades start empty and a blended pass over an empty texel is dropped, so a surface drawn only blended would show empty cascades instead of its own material. With <code>rtx.worldSpaceCapture.paintedLayersAsDecals</code>, a blended layer in the plane of an opaque draw joins too, since that draw is its base and the layer itself is not traced. Without it, such a layer is baked as a line until its key shows layers, then turns into a ground candidate without a base and leaves the bake. With <code>rtx.materialProbe.groundFlipDelayFrames</code> above 0 (<strong>Frames a Ground Decision Must Hold Before It Shows</strong>), the passes over a candidate follow its verdict and line flag only once they have stayed the same for that many frames; until then they keep the previous ones, and a change that goes back within the delay never shows. The first verdict of a candidate has no earlier one to keep, so it shows in the frame its measurement arrives, usually within a few frames of the first draw. The census counts the passes each one held back.</p>
+<p><strong>Which passes.</strong> Every pass over a ground surface joins the bake when its key is answered single or composite. The multiply pass (destination colour times source colour) never joins, since it only darkens what lies below, and neither do keys answered as light passes or untextured. A key without an answer waits: its passes stay out until the probe answers it (but see "Before the answer"). A draw that <code>rtx.terrainTextures</code> already made terrain bakes as it is, without the ratio. A pass that samples a render target written in this or the last frame never joins, since that target holds the frame's lighting or screen (a lit decal, water); the census counts these. Joined passes are terrain and never particles.</p>
+<p><strong>Painted lines.</strong> Lines, crossings and similar markings are often a blended pass over a mesh of their own, not over the ground's mesh, so they show no layers. Once some surface is ground, an alpha blended pass with a single or composite colour answer makes its own surface a line candidate. A pass that writes depth does not: it is a surface of its own, such as the water of a pool. A multiply pass only darkens, and an additive one, such as the glow of a fire, adds light and paints nothing. Its facing is measured like a ground candidate's, without the footprint minimum, and a flat one is a line. The kind follows from all passes over the surface, not the first one seen, since keys get their answers in any order:</p>
+<ul>
+<li>a pass whose key shows layers makes a line candidate a ground candidate at once, judged again from its stored facing with the footprint minimum and the stacked test (a lot's ground chunk whose base key proves layered after its overlay was answered);</li>
+<li>a pass that writes depth (opaque, depth test and write on) without layers makes it a solid object, such as a table with a decal pass on the same mesh: its blended passes are decals on that object and never join, since they would paint the ground below. A later layered pass still makes it ground.</li>
+</ul>
+<p>A line's pass joins the bake when:</p>
+<ul>
+<li>its own surface faces up;</li>
+<li>none of the textures it samples is on a user texture list (water, decal, ignore and the other category lists), so a listed texture never joins by itself;</li>
+<li>it samples no render target written lately (as for every pass).</li>
+</ul>
+<p>A line has to lie on the ground, or it keeps its own material, as a stacked ground surface does. A decal on a raised floor or a table does not lie on it, and neither does a sheet of dust that floats over a valley: baked, such a sheet would show the ground's paint in the air. At least half of the line, seen from above, needs the triangles of a ground surface no more than <code>rtx.materialProbe.groundStackGap</code> below it (<code>coverRestsOn</code>). Boxes alone cannot tell, since the box of a hilly tile reaches far above its valleys. They decide only for a line too thin to cover the center of any of the 32 by 32 cells over its box. The test runs when the line is measured and again whenever a candidate under it is, so a line waits with its own material until the ground below it is known.</p>
+<p>It then bakes like any blended ground pass, over its own bounds, with its own depth test (see "Depth" below): where it lies over no ground surface the bake drops it, since a blended fragment over a texel that no depth-writing pass reached is dropped, and where higher ground hides it in the game the depth test hides it in the bake. No test on its size, shader or mesh is needed. A line drawn before the ground below it in a frame finds no ground there and is dropped.</p>
+<p><strong>The ratio.</strong> Each joined draw is replayed three times per 1024 x 1024 scratch tile of each cascade it covers: as it is, then with its colour slots forced white and black, into three RGBA16F targets cleared for each tile (the plain one to a sentinel that marks covered texels), with blending and depth off. Every candidate texture is forced except the slots measured as cut or blend on any of the key's surfaces, the slots measured as tone or data on some surface and as colour on none, the textures flagged as written at run time (an uncompressed single-mip, dynamic or rewritten texture), and light maps, which stay real at once. A light map is found from the shader (<code>dxsoLightMapSamplers</code>): no cube map, shadow map or other light multiplies it, one of them multiplies another colour texture, and the two multiply each other, so it is one more term of the light the paint is multiplied by. Its measurement alone cannot tell, since a game can turn its light maps off by day: the slot then reads as none, and forced white it would light the white pass alone at night and leave the paint near black. The same test keeps a light map from becoming a key's colour; the answer's own albedo and composite members are forced, also where some surface measured them as tone, since kept real they would divide out the surface colour and leave the lighting. A slot that read as none where it was measured is forced too, since a layer's colour slot is silent where its weight is zero, and so is a slot that read as colour on one surface and as tone or data on another: a layer dominated by another one reads as tone, and kept real it would leave only the forced layer's colour in the ratio, painting that one layer over the whole pass. Masks, tone, data and blend textures stay real, so the game's own layer weights and cutouts shape the result, and a pass a key proved unlit is still measured this way, since ground lighting can sit in a texture the shader multiplies in. A vertex colour that multiplies the whole surface would cancel out as well. With <code>rtx.worldSpaceCapture.vertexColorFromShader</code>, the white and black passes therefore read that vertex attribute as white, so the ratio keeps it as part of the paint. A vertex shader that also places its vertices by the colour keeps the real one in all three passes. A compute pass (<code>src/dxvk/shaders/rtx/pass/terrain_baking/ground_ratio_resolve.comp.slang</code>, the same rules as <code>ground_ratio::resolveTexel</code> in <code>src/dxvk/rtx_render/rtx_ground_ratio.cpp</code>) then writes (plain − black) / (white − black) per channel, clamped to 0..1, into the cascade through the draw's own blend state:</p>
+<ul>
+<li>where white − black is below 1/1024 the forced textures do not reach the colour: an opaque draw writes its plain pass's colour there (lit as the game drew it, the closest to the draw's own material, never black), a blended draw leaves the cascade as it is. Colour that reaches the output without passing through a forced texture, such as a constant, is therefore lost from a blended pass and kept lit in an opaque one;</li>
+<li>when a forced texture is sampled with sRGB decode (<code>D3DSAMP_SRGBTEXTURE</code>), the passes and the ratio are linear colour while the cascade holds gamma-encoded colour, which the renderer decodes with pow 2.2: the resolve decodes the cascade texel, blends in linear and encodes the result with pow 1/2.2. Alpha is never encoded. A draw that samples raw writes as it is;</li>
+<li>an opaque draw writes the ratio with alpha 1. Where no forced texture reaches its colour it writes its own plain colour; where that colour is dark as well (below 1/128), or where the pixel shader itself shows a forced texture as paint under its light, the draw got no light and says nothing about its paint, so the paint an earlier bake left in the texel stays. The second case is for shaders that add their own fog, whose colour is left over when there is no light. For that a level that bakes again keeps its paint instead of being cleared, and with <code>rtx.terrainBaker.bakeOnlyChangedLevels</code> the paint moves along when the level moves by whole texels. The ratio itself does not depend on the strength of the light;</li>
+<li>a blended draw with source factor ONE (a premultiplied pass) writes the ratio times the plain pass's alpha, any other source factor the ratio, and the blend factors and write mask are applied by hand;</li>
+<li>one colour texture and no light resolves to exactly the plain pass, and colour times light plus ambient resolves to the colour;</li>
+<li>a blend operation other than add, or a factor outside the ten D3D9 ones, leaves the draw to the plain bake; the stats line counts these.</li>
+</ul>
+<p><strong>Depth.</strong> Each joined pass keeps the draw's own depth test, depth write and comparison, applied top down, the same way it keeps its blend. The scratch tile has a depth target: the plain pass keeps the draw's highest fragment per texel, and the white and black passes test equal against it, so all three see the same fragments. The cascades get a height map, one R16 key per albedo texel in the same layout (0 at the baking camera, growing downwards; a cleared texel reads as empty). The resolve compares the plain pass's key with the stored one by the draw's comparison, as for a camera without reversed depth: a nearer fragment is a higher one. Keys within 16 R16 steps of the baking depth range count as equal, so passes over one mesh whose positions differ by rounding still pass an equal or less-equal test against each other. A depth-writing pass that passes stores its key. A blended fragment over an empty texel is dropped, so blended passes never add up where no opaque pass wrote. Every level that bakes in a frame has its colour and height cleared first, so nothing is kept from an earlier bake. Draws without the ratio (terrain by texture) write colour but no height, so a blended ground pass over them is dropped.</p>
+<p><strong>Draws that wait for the camera.</strong> A draw that waits for the frame camera would be replayed with a later draw's state, so a surface with such a pass bakes none of its passes in that frame and the next. A game that draws its ground before its camera is known therefore never bakes ground. The census counts these draws.</p>
+<p><strong>Before the answer.</strong> A key can wait minutes for its answer, and ground that mixes several layers showed one of them alone until then. With <code>rtx.materialProbe.groundBeforeAnswer</code> (<strong>Bake Such Ground at Once, Before It Is Measured</strong>, off by default; needs <code>groundFromShaderLayers</code>), the layers the pixel shader shows (<code>dxsoLayerSamplers</code>: the covering paints and those they cover) make a surface a candidate and are its forced textures without an answer. They hold until an answer is final. An answer that names the same textures leaves the bake's inputs as they are, so nothing bakes anew and nothing changes on screen. One that names others makes the cascade levels bake anew as a whole in the next frame, and the old paint shows until then. No verdict changes, so <code>groundFlipDelayFrames</code> does not apply.</p>
+<p>While a new surface of a key that was baked elsewhere waits for its facing or for the camera, its passes show the paint that lies in the cascades, for up to 8 frames. Where nothing was baked yet, that is black, so a surface that waits for its facing does this only while at least as many measured surfaces of its key were ground as were not (<code>D3D9Rtx::GroundKey</code>). A key that draws mostly steep hills, which keep their own material, shows a new hill with that material at once. A surface is known by its mesh and its place, and the place keeps its key while the camera moves (<a href="../WorldSpaceShaderCapture/">WorldSpaceShaderCapture.md</a>, "The key of a place"), so a hill waits at most once. A blended pass that mixes several paints by a mask alone shows no covering layer to the shader analysis. Unless it is a mix by a weight map (below), it is left out until its key is answered, and the baked ground below shows. An opaque pass of that kind still shows one texture until then, unless its paints are mixed by vertex weights (below).</p>
+<p><strong>Paints mixed by a weight map.</strong> Hand-painted ground, such as a paved patio or a path painted onto a lot, is often one blended pass over the ground's own mesh: each paint is multiplied by one channel of a weight map, the products are added, and the weight map's channels add up to the pass's alpha. No paint weakens another, so <code>dxsoCoveringSamplers</code> finds nothing, and a single answer would paint one of them over the whole mesh. With <code>rtx.materialProbe.groundWeightedPaints</code> (<strong>Bake Ground Painted by a Weight Map as Layers</strong>, on by default; needs <code>groundFromShaderLayers</code>) the shader analysis reads this form too (<code>dxsoWeightedPaints</code>), once per shader while it follows the instructions:</p>
+<ul>
+<li>oC0's colour holds at least two paints, each a 2D texture whose own red, green and blue reach the colour;</li>
+<li>each paint is multiplied by one more texture, the weight map, and by nothing else: no light, no shadow texture, no other paint;</li>
+<li>no two paints are multiplied by the same channel of the weight map;</li>
+<li>oC0's alpha comes from the weight map alone, and no other texture reaches the colour.</li>
+</ul>
+<p>Such a pass is a ground layer like a pass whose paints are laid over each other: its paints count as the layers its shader shows, all of them forced in the ratio, while the weight map stays real and shapes the result. A game draws this pass over a mesh that an earlier pass of the frame already ray traced, which <code>rtx.worldSpaceCapture.skipRepeatPasses</code> would keep raster, where the ray traced image covers it. A blended pass of this form is let through instead, and joins the bake over the same surface, whose opaque pass is its base. Where it does not join the bake in that frame (its surface is no ground, is stacked, waits for its facing or has no opaque base), it is hidden, since one of its paints alone is wrong. The log names each such pixel shader once: <code>[ShaderMaterialProbe] pixel shader 0x... mixes the paints s1 s2 s3 s4 by the channels of the weight map s0: ...</code>. A mix lit in the shader, or one whose alpha comes from a paint, is not of this form and keeps the rules above.</p>
+<p><strong>Paints mixed by vertex weights.</strong> Terrain is often one opaque pass per tile whose vertices hold a weight for each paint: the shader multiplies each paint by its own weight, adds them up, and lights the sum. No paint covers another and no texture holds the weights, so neither form above finds it. The bake then depended on the measurement, which is ambiguous where two paints are about equally strong, and such a tile showed a single paint. With <code>rtx.materialProbe.groundVertexWeights</code> (<strong>Bake Ground Painted by Vertex Weights as Layers</strong>, off by default; needs <code>groundFromShaderLayers</code> and <code>groundBeforeAnswer</code>) the shader analysis reads this form as well (<code>dxsoVertexWeightedPaints</code>), once per shader:</p>
+<ul>
+<li>oC0's colour holds at least two paints, each a 2D texture whose own red, green and blue reach the colour;</li>
+<li>each paint is multiplied by a weight of its own from the vertices, one number for all three channels, or two paints are cross-faded by one (<code>lrp</code>);</li>
+<li>everything else that multiplies the paints, such as the light, a tint or the fog, is the same for all of them;</li>
+<li>no paint multiplies another, and no two paints have the same weight.</li>
+</ul>
+<p>The shader proves the layers, so all of them are forced in the ratio from the first frame, and no answer can take one away or keep the surface out of the bake. This also covers paints past the sixth, which the probe never measures: a tile is baked with up to 8 paints.</p>
+<p><strong>Keeping the route.</strong> With <code>rtx.materialProbe.groundKeepsRoute</code> (<strong>Keep Baked Ground Baked While Its Answer or the Camera Is Missing</strong>, off by default), a pass that was baked on a surface stays there with its last colour answer while the key or texture set has none. It leaves once its answer has named no surface colour in 300 frames it was drawn in, without a colour answer in between. A pass of a surface that waits for the camera is not replayed, but shows the cascades as they are, for up to 8 frames after its last bake. After that it shows its own material, since the cascades move with the camera and would have no paint for new ground. The cascades keep the last paint of a level that is baked without the draw.</p>
+<p><strong>Cost.</strong> The scratch targets take 28 MB (three RGBA16F tiles and a 32-bit depth tile), made on first use. The height map takes 2 bytes per albedo cascade texel: 8 MB per 2048² level, 48 MB for six. The albedo cascades are the terrain baker's own (by default up to 8 levels of 4096², laid out 3 x 3 in one RGBA8 atlas, 576 MB). Each joined draw costs three draws and one dispatch per covered tile and cascade. With <code>rtx.terrainBaker.bakeOnlyChangedLevels</code> a cascade level bakes only after its draws or its placement changed (see <a href="../TerrainSystem/">TerrainSystem.md</a>, "Rebaking only on change"), so a still camera over an unchanged scene bakes no ground at all. A level that moved bakes only the band of texels its move uncovered, and <code>rtx.terrainBaker.maxGroundTilesPerFrame</code> spreads level bakes over frames by a budget of scratch tiles (see <a href="../TerrainSystem/">TerrainSystem.md</a>, "Bake budget" and "Baking only the uncovered band").</p>
+<p><strong>Moving meshes.</strong> Each place a layered mesh is drawn at makes a candidate of its own, so a walking person leaves one behind with every step. A candidate that is not drawn again before its facing is known is forgotten after 120 frames, and its read-back 3600 frames later, so that a surface which returns until then has its verdict at once.</p>
+<p><strong>Limits.</strong> Passes are matched by mesh range and placement, which stands for the same captured world positions; two different meshes drawn from one range at one placement would share a verdict. Stacked ground surfaces at different heights bake into the same top-down texels; the depth test keeps the higher one where the game's depth test would.</p>
+<p>With <code>rtx.materialProbe.logCensus</code>, two lines every 300 frames (the second counts only frames with ground draws, baked or kept unchanged), plus the coplanar pair line described below. A window without candidate surfaces or ground draws, such as a loading screen, writes none of them:</p>
+<div class="highlight"><pre><span></span><code>[ShaderMaterialProbe] ground over 300 frames: candidate surfaces 136 (ground 96, tilted 20, too small 3, lines 10, stacked 6, lines on solid objects 0, facing not measured yet 1); draws baked as ground 61000 with 90000 forced textures, of them 0 never measured responding; left out: waiting for the frame camera 0, multiply 9000, light or untextured answer 300, no answer yet 40, no forced texture bound 0, terrain by texture 0, on tilted surfaces 3000, on small surfaces 150, on stacked surfaces 400, on solid objects 0, facing not measured 12, sampling a recent render target (lit decals) 600; lines baked 3000, line surfaces that turned out layered 0, left out: texture on a user list 0; facing read-backs requested 120, retried after 8 frames 0
+[TerrainBaker] ground over 300 frames with ground draws: ground draws baked 2 per frame, scratch tiles 4 per frame (3 issues and a resolve each), draws left to the plain bake for their blend state 0, ground draws skipped as unchanged 201 per frame | cascade levels baked 12, kept unchanged 1788 | GPU 2.1 ms for the 128 ground draws of the last sampled baking frame (40 frames ago) | memory: scratch 28 MB, height map 144 MB, albedo cascades 576 MB (8 levels of 4096 squared)
+</code></pre></div>
+<p>Right after the first line, another one counts the coplanar opaque pairs outside the bake: two candidate surfaces with an opaque pass whose lowest and highest points lie within 5 cm of each other across the up axis and whose footprints overlap, where at least one surface's opaque passes are not baked. The ray traced view shows one of such a pair by its geometry and instance order, not by the game's draw order, so which one shows is not fixed. The line lists the first 8 pairs with their surfaces and an opaque pass key each, a baked pass marked:</p>
+<div class="highlight"><pre><span></span><code>[ShaderMaterialProbe] coplanar opaque pairs outside the ground bake: 3 among 90 candidate surfaces with an opaque pass (both outside 1, one baked 2); their order in the ray traced view is not fixed | first ones: surface 0x... key 0x... with surface 0x... key 0x... (baked); ...
+</code></pre></div>
+<p>With <code>rtx.materialProbe.logGroundOutside</code> (<strong>Log Ground Tiles Outside the Bake</strong>, off by default, independent of the census), up to 24 ground tiles are listed every 300 frames: those with opaque draws outside the bake, with the last reason, and those measured with a part of their triangles, also when they are baked. A black field with a straight edge at such a tile's bounds is a tile whose rest was never measured:</p>
+<div class="highlight"><pre><span></span><code>[GroundTiles] surface 0x...: 31 of 300 opaque draws outside the bake (unmeasured) | measured 320 of 784 triangles (40.8163%), bounds (...) to (...)
+</code></pre></div>
+<p>The GPU time covers the first 128 ground draws of the first baking frame after each line; when no frame baked since, the line repeats the last sample and says so. "Never measured responding" counts forced textures in slots that no colour measurement of the key saw respond. Each candidate surface also logs one line once its facing is measured and a frame of its passes has been seen: the verdict, the measured triangles out of those of its mesh, the share of its area facing up, its footprint, its world bounds, and each key drawn over it with its pixel shader, blend class, outcome and forced slots:</p>
+<div class="highlight"><pre><span></span><code>[ShaderMaterialProbe] ground surface 0x...: ground | 1790 of 1790 triangles, area 812.5, facing up 100%, down 0%, footprint 811.9 (covered 811.2, facing down 0), bounds (...) to (...) | passes: key 0x... ps 0x... opaque baked forced 0x7; key 0x... ps 0x... multiply multiply;
+</code></pre></div>
+<p>To see what the bake writes, <strong>Baked Ground Shows</strong> (<code>rtx.materialProbe.groundDebugOutput</code>) puts the plain pass, the white pass, the black pass or white minus black into the cascades in place of the ratio, each draw overwriting the texels it covers; view it with the albedo debug view. <strong>Which Surface Wrote Last</strong> (5) paints each surface's own colour where its draw passed the depth test and wrote colour, so the last writer of every texel shows. With the census on, the first baking frame after each stats line also logs, per level, every surface drawn after an earlier surface whose bounding rectangle in the level overlaps it (blend, depth test and write, and the overlap of the two rectangles in texels, largest first) and each surface's colour for that view. The overlap is an upper bound: two boxes that both span the level overlap in every texel whatever either draw wrote. Which texels a surface really wrote last shows only in the debug output:</p>
+<p><div class="highlight"><pre><span></span><code>[TerrainBaker] ground writers in frame 9120, level 2, later surface over earlier, by texels where their boxes overlap (an upper bound): 0x... opaque test less-equal writes depth over 0x... (51200); ...
+[TerrainBaker] ground writer colours (Baked Ground Shows: Which Surface Wrote Last): 0x... (0.81, 0.33, 0.97); ...
+``` The resolve writes the cascades' top mip level through a storage view of that level alone.
+
+With `rtx.worldSpaceCapture.shaderLayers`, a draw whose shader gives a layer recipe and that is routed to layers
+leaves the ground composite: it loses the Terrain category and its ground share, and the path tracer mixes its
+textures itself ([ShaderLayers.md](ShaderLayers.md), "Routes"). Draws without a recipe are composited as before.
+
+## Census
+
+With `rtx.materialProbe.logCensus`, the log gets a line every 300 frames in which captured shader draws were counted (a window without any, such as a loading screen, writes no line):
+</code></pre></div>
+[ShaderMaterialProbe] census over 300 frames, 41200 captured shader draws: analysis 9100 draws 12.5% px | single ... | light pass ... | untextured ... | composite ... | unknown ... | no candidates ... | unknown, colour also cuts ... | unknown, unexplained coverage ... | not measured 3000 draws | dropped before any answer 400 draws | provisional 120 draws, picked by contribution 30 draws, unproven coordinate 12 draws | texture sets: own answer 40 draws, not measured yet 300 draws, sets waiting 6 | keys 85 answered 70 provisional 9 replaced 1 | jobs 160 finished 158 re-probes 40 | rule 1 would pick another texture in 12 measurements of 4 keys | ends without an answer: zoomed retry 12, covered nothing 30, still low zoomed 2, no signal 4, too dark 1 | keys waiting longer after failures 3, of them hidden 2 | ambiguous measurements 3, keys left ambiguous 1: 0x... | keys split between albedo slots 2, within the switch band 1, without layers 0
+[ShaderMaterialProbe] disagrees with the shader analysis: vs 0x... ps 0x... in 40 draws
+<div class="highlight"><pre><span></span><code>"Keys split between albedo slots" counts keys whose surfaces pick more than one albedo slot, of them those whose runner-up wins on at least four fifths of the winner's surfaces, and lists the split keys without layers (neither a composite, nor a colour slot that responds on one surface and is silent on another, nor colour shares that vary, see "Ground composites") with their winning slots as a mask. A split layered key, such as a ground painted with several layers, is expected; a split key without layers is a key that needs an answer per texture set.
+
+The pixel shares are estimates from the measured tiles' covered texels, scaled to the full viewport, per recipe. Draws of keys not measured yet are counted as draws only.
+
+Each finished stage logs one line per key with the tile means, also a stage 1 that hands over to stage 2. A stage 2 line lists each group with its members' own responses; the dominant member, marked `*`, is the strongest response, which also depends on its partner's brightness. When the votes make the key's answer differ from the measurement's own pick, a second line gives the key's answer, with the votes per slot (surfaces where it is the albedo, of them with a strong vote, a measured member, silent), whether the key shows layers, and the slots a ground bake keeps real (see "Ground composites"). Score a key by its last answer line:
+</code></pre></div>
+[ShaderMaterialProbe] key 0x... answer: rung 5 composite albedo s0 members 0x11 provisional 0 generation 2 layered 1 real 0x0 | votes over 10 surfaces, 10 with colour: s0 albedo 7 strong 5 member 0 silent 0 s4 albedo 3 strong 2 member 0 silent 5
+<div class="highlight"><pre><span></span><code>The first two ends without an answer of each reason are logged per key with their tile means, and each key seen for 600 frames without an answer logs one line with its shaders, the primitive and instance count of its last draw, the main reason and its counts (draws, stages started, ends by reason, waits by reason). The first stage of each key also logs its candidates' bound and forced views (D3D9 format, Vulkan format, swizzle, image):
+</code></pre></div>
+[ShaderMaterialProbe] key 0x... vs 0x... ps 0x... stage 1 valid: rung 1 single albedo s0 rule only provisional 1 proven unlit 0 generation 1 | covered 812 scale 0.41 | plain r,g,b a 1 | s0 colour white ... black ... red ... green ... blue ... alpha 1/1 count 812/812 | s1 data flagged ...
+```</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../OpacityCutout/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Texture cutouts">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Texture cutouts
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../LampLights/" class="md-footer__link md-footer__link--next" aria-label="Next: Lamp lights">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Lamp lights
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Remix Plus is not affiliated with, endorsed by or supported by NVIDIA.
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+    <a href="https://github.com/RemixPlus/remix-plus" target="_blank" rel="noopener" title="GitHub" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+    
+    
+    
+    
+    <a href="https://github.com/RemixPlus/remix-plus/releases" target="_blank" rel="noopener" title="Releases" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 20h14v-2H5m14-9h-4V3H9v6H5l7 7z"/></svg>
+    </a>
+  
+    
+    
+    
+    
+    <a href="https://discord.gg/c7J6gUhXMk" target="_blank" rel="noopener" title="RTX Remix Discord" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M492.5 69.8c-.2-.3-.4-.6-.8-.7-38.1-17.5-78.4-30-119.7-37.1-.4-.1-.8 0-1.1.1s-.6.4-.8.8c-5.5 9.9-10.5 20.2-14.9 30.6-44.6-6.8-89.9-6.8-134.4 0-4.5-10.5-9.5-20.7-15.1-30.6-.2-.3-.5-.6-.8-.8s-.7-.2-1.1-.2C162.5 39 122.2 51.5 84.1 69c-.3.1-.6.4-.8.7C7.1 183.5-13.8 294.6-3.6 404.2c0 .3.1.5.2.8s.3.4.5.6c44.4 32.9 94 58 146.8 74.2.4.1.8.1 1.1 0s.7-.4.9-.7c11.3-15.4 21.4-31.8 30-48.8.1-.2.2-.5.2-.8s0-.5-.1-.8-.2-.5-.4-.6-.4-.3-.7-.4c-15.8-6.1-31.2-13.4-45.9-21.9-.3-.2-.5-.4-.7-.6s-.3-.6-.3-.9 0-.6.2-.9.3-.5.6-.7c3.1-2.3 6.2-4.7 9.1-7.1.3-.2.6-.4.9-.4s.7 0 1 .1c96.2 43.9 200.4 43.9 295.5 0 .3-.1.7-.2 1-.2s.7.2.9.4c2.9 2.4 6 4.9 9.1 7.2.2.2.4.4.6.7s.2.6.2.9-.1.6-.3.9-.4.5-.6.6c-14.7 8.6-30 15.9-45.9 21.8-.2.1-.5.2-.7.4s-.3.4-.4.7-.1.5-.1.8.1.5.2.8c8.8 17 18.8 33.3 30 48.8.2.3.6.6.9.7s.8.1 1.1 0c52.9-16.2 102.6-41.3 147.1-74.2.2-.2.4-.4.5-.6s.2-.5.2-.8c12.3-126.8-20.5-236.9-86.9-334.5zm-302 267.7c-29 0-52.8-26.6-52.8-59.2s23.4-59.2 52.8-59.2c29.7 0 53.3 26.8 52.8 59.2 0 32.7-23.4 59.2-52.8 59.2m195.4 0c-29 0-52.8-26.6-52.8-59.2s23.4-59.2 52.8-59.2c29.7 0 53.3 26.8 52.8 59.2 0 32.7-23.2 59.2-52.8 59.2"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.tabs", "navigation.sections", "navigation.indexes", "navigation.top", "navigation.footer", "toc.follow", "search.suggest", "search.highlight", "content.code.copy", "content.action.edit"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
