@@ -2360,13 +2360,25 @@ void geometryResolverVertex(
   const bool enablePSTR = GBUFFER_FEATURE_PSR_REPLACEMENT && cb.enablePSTR;
   // pomEnablePSR defaults to false, as PSR does not account for POM, and regular bounce rays will currently give a more accurate result.
   const bool pomEnablePSR = cb.pomEnablePSR;
+  // rtx.psrMaxDistanceMeters: hits past it get no PSR. From rtx.psrFadeStartMeters on, a falling share of the pixels
+  // keeps it, chosen anew each frame, so that its end shows no line on a water surface.
+  bool withinPsrDistance = true;
+  if (cb.psrMaxDistance > 0.0f)
+  {
+    withinPsrDistance = geometryResolverState.accumulatedHitDistance <= cb.psrMaxDistance;
+    if (withinPsrDistance && geometryResolverState.accumulatedHitDistance > cb.psrFadeStart)
+    {
+      const float psrShare = 1.0f - smoothstep(cb.psrFadeStart, cb.psrMaxDistance, geometryResolverState.accumulatedHitDistance);
+      withinPsrDistance = getNextSampleBlueNoise(randomState) < psrShare;
+    }
+  }
   // Note: Only sample from PSR if either PSRR or PSTR are enabled, the hit is not a separately traced viewmodel, and the surface does not have displacement. 
   const bool samplePSR =
     (enablePSRR || enablePSTR) &&
     !geometryResolverState.decalEncountered &&
     (pomEnablePSR || !geometryResolverState.pomOpaqueSurfaceEncountered) &&
-    // rtx.psrMaxDistanceMeters also gates the PSR prepare pass, which runs only for pixels flagged here.
-    (cb.psrMaxDistance <= 0.0f || geometryResolverState.accumulatedHitDistance <= cb.psrMaxDistance);
+    // Also gates the PSR prepare pass, which runs only for pixels flagged here.
+    withinPsrDistance;
   
   // Check if the first hit surface is eligible for PSRR or PSTR by sampling it
 

@@ -5102,6 +5102,7 @@ namespace dxvk {
         RemixGui::DragInt("Max Transmission PSR Bounces", &RtxOptions::pstrMaxBouncesObject(), 1.0f, 1, 254, "%d", sliderFlags);
         // Skip PSR on far primary hits (distant water planes).
         RemixGui::DragFloat("PSR Max Distance (m, 0 off)", &RtxOptions::psrMaxDistanceMetersObject(), 1.0f, 0.0f, 100000.0f, "%.0f");
+        RemixGui::DragFloat("PSR Fades Out From (m, 0 hard border)", &RtxOptions::psrFadeStartMetersObject(), 1.0f, 0.0f, 100000.0f, "%.0f");
         RemixGui::Checkbox("Outgoing Transmission Approx Enabled", &RtxOptions::enablePSTROutgoingSplitApproximationObject());
         RemixGui::Checkbox("Incident Transmission Approx Enabled", &RtxOptions::enablePSTRSecondaryIncidentSplitApproximationObject());
         RemixGui::DragFloat("Reflection PSR Normal Detail Threshold", &RtxOptions::psrrNormalDetailThresholdObject(), 0.001f, 0.f, 1.f);
