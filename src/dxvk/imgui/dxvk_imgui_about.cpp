@@ -123,7 +123,12 @@ namespace dxvk {
       ImGui::TextUnformatted("Remix Plus is a community fork of NVIDIA RTX Remix.");
       ImGui::TextUnformatted("It is not affiliated with or endorsed by NVIDIA.");
       ImGui::TextUnformatted("RTX Remix is based on the DXVK project.");
-      ImGui::TextUnformatted("Remix Plus uses the NVIDIA Real-Time Denoisers (NRD) SDK for denoising.");
+      ImGui::TextWrapped("Remix Plus uses these NVIDIA RTX SDKs: DLSS (Super Resolution, Ray Reconstruction, Frame Generation), "
+                         "RTX Direct Illumination (RTXDI), Real-Time Denoisers (NRD), Spatially Hashed Radiance Cache (SHaRC), "
+                         "Neural Radiance Cache (NRC), RTX Character Rendering, RTX IO, Image Scaling and Reflex.");
+      ImGui::TextWrapped("NVIDIA, RTX and DLSS are trademarks of NVIDIA Corporation.");
+      ImGui::TextWrapped("It also uses AMD FidelityFX Super Resolution and Intel XeSS. Everyone else's work is listed in CREDITS.md "
+                         "and ThirdPartyLicenses.txt.");
       ImGui::TextUnformatted("The people below are credited for their work on RTX Remix.");
 
       RemixGui::Separator();
