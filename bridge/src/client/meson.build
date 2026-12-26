@@ -85,6 +85,7 @@ d3d9_header = files([
   'detours_common.h',
   'di_hook.h',
   'framework.h',
+  'image_shadow.h',
   'lockable_buffer.h',
   'message_channels.h',
   'pch.h',

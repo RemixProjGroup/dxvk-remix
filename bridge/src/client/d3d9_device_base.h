@@ -34,6 +34,7 @@
 #include <array>
 #include <atomic>
 
+class Direct3DVertexDeclaration9_LSS;
 class Direct3D9Ex_LSS;
 class Direct3DSwapChain9_LSS;
 class Direct3DStateBlock9_LSS;
@@ -192,7 +193,8 @@ protected:
   BOOL m_bSoftwareVtxProcessing;
   D3DCLIPSTATUS9 m_clipStatus;
   float m_NPatchMode;
-  DWORD m_FVF;
+  // The declarations SetFVF made, one per vertex format. The device keeps them until it is reset or destroyed.
+  std::unordered_map<DWORD, Direct3DVertexDeclaration9_LSS*> m_fvfDeclarations;
   INT m_gpuThreadPriority;
   UINT m_maxFrameLatency;
 

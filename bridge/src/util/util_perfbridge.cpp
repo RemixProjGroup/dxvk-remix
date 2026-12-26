@@ -204,14 +204,6 @@ namespace bridge_util {
         return true;
       }
 
-      uint64_t tsc() {
-#if defined(_M_IX86) || defined(_M_X64)
-        return __rdtsc();
-#else
-        return 0;
-#endif
-      }
-
       // "IDirect3DDevice9Ex_SetRenderState" -> "Device9Ex_SetRenderState".
       std::string shortName(uint32_t command) {
         std::string name = Commands::toString(static_cast<Commands::D3D9Command>(command));
@@ -265,20 +257,23 @@ namespace bridge_util {
         uint64_t cpu = 0;
         iv.cpuValid = threadCycles(cpu);
         iv.cpuCycles = cpu;
-        iv.tscStart = tsc();
+        iv.tscStart = uint64_t(commandTicks());
         iv.cpuThreadId = GetCurrentThreadId();
       }
 
+      // The rate of commandTicks() measured against QPC since the interval began, or 0 when it cannot be told.
+      double commandTicksPerUs(const Interval& iv, int64_t t) {
+        const uint64_t end = uint64_t(commandTicks());
+        return end > iv.tscStart && t > iv.start ? double(end - iv.tscStart) / toUs(uint64_t(t - iv.start)) : 0.0;
+      }
+
       // The presenting thread's CPU time since the interval began, in milliseconds. The cycles are converted with the
-      // time stamp counter rate measured against QPC over the same interval. False when there is no time stamp counter.
-      bool cpuMsSince(const Interval& iv, int64_t t, double& out) {
+      // time stamp counter rate over the same interval. False when that is not known.
+      bool cpuMsSince(const Interval& iv, double tscPerUs, double& out) {
         uint64_t cpu = 0;
-        const uint64_t tscEnd = tsc();
-        if (!iv.cpuValid || !threadCycles(cpu) || GetCurrentThreadId() != iv.cpuThreadId || cpu < iv.cpuCycles ||
-            tscEnd <= iv.tscStart || t <= iv.start) {
+        if (!iv.cpuValid || !threadCycles(cpu) || GetCurrentThreadId() != iv.cpuThreadId || cpu < iv.cpuCycles || tscPerUs <= 0.0) {
           return false;
         }
-        const double tscPerUs = double(tscEnd - iv.tscStart) / toUs(uint64_t(t - iv.start));
         out = double(cpu - iv.cpuCycles) / tscPerUs / 1e3;
         return true;
       }
@@ -306,8 +301,10 @@ namespace bridge_util {
         const double perFrame = 1.0 / double(std::max(1u, iv.frames));
         const double seconds = toUs(uint64_t(t - iv.start)) / 1e6;
         const QueueSnapshot& full = d.writerFull;
+        const double tscPerUs = commandTicksPerUs(iv, t);
+        const double commandUs = tscPerUs > 0.0 ? double(d.cmdTicks) / tscPerUs : 0.0;
         double cpuMs = 0.0;
-        const bool cpuValid = cpuMsSince(iv, t, cpuMs);
+        const bool cpuValid = cpuMsSince(iv, tscPerUs, cpuMs);
 
         uint64_t blockingCount = 0, blockingTicks = 0, topTicks = 0;
         uint32_t topCommand = kMaxCommands;
@@ -335,7 +332,7 @@ namespace bridge_util {
         } else {
           ss << "?";
         }
-        ss << ", in bridge sends " << toUs(d.cmdTicks) / 1e3 * perFrame << " ms ("
+        ss << ", in bridge sends " << commandUs / 1e3 * perFrame << " ms ("
            << double(d.commands) * perFrame << " commands, "
            << double(d.records) * perFrame << " batched setters, "
            << double(d.uploadBytes) / 1024.0 * perFrame << " KB uploaded)"
@@ -346,7 +343,7 @@ namespace bridge_util {
         }
         ss << "), command ring full " << toUs(full.spinTicks + full.blockTicks) / 1e3 * perFrame << " ms";
 #else
-        ss << " | server thread per frame: processing commands " << toUs(d.cmdTicks) / 1e3 * perFrame
+        ss << " | server thread per frame: processing commands " << commandUs / 1e3 * perFrame
            << " ms (" << double(d.commands) * perFrame << " commands), CPU ";
         if (cpuValid) {
           ss << cpuMs * perFrame << " ms";
@@ -366,8 +363,10 @@ namespace bridge_util {
         const QueueSnapshot& full = d.writerFull;
         const QueueSnapshot& empty = d.readerEmpty;
 
+        const double tscPerUs = commandTicksPerUs(iv, t);
+        const auto commandUs = [tscPerUs](uint64_t ticks) { return tscPerUs > 0.0 ? double(ticks) / tscPerUs : 0.0; };
         double cpuMs = 0.0;
-        const bool cpuValid = cpuMsSince(iv, t, cpuMs);
+        const bool cpuValid = cpuMsSince(iv, tscPerUs, cpuMs);
         const double cpuMsPerFrame = cpuValid ? cpuMs * perFrame : -1.0;
         // Spinning in either wait is CPU time the thread counter includes but no work.
         const double spinMsPerFrame = toUs(full.spinTicks + empty.spinTicks) / 1e3 * perFrame;
@@ -432,7 +431,7 @@ namespace bridge_util {
 #else
            << " processUsPerFrame="
 #endif
-           << toUs(d.cmdTicks) * perFrame;
+           << commandUs(d.cmdTicks) * perFrame;
 #if defined(REMIX_BRIDGE_CLIENT)
         ss << " | presentWaitUsPerFrame=" << toUs(d.presentWaitTicks) * perFrame
            << " blockingPerFrame=" << double(blockingCount) * perFrame
@@ -474,9 +473,9 @@ namespace bridge_util {
           const auto share = [&d](uint64_t ticks) { return 100.0 * double(ticks) / double(d.cmdTicks); };
           std::ostringstream byTime;
           byTime << std::fixed << std::setprecision(1) << "[PerfBridge] " << kSide << " top commands by time per frame: present="
-                 << toUs(presentTicks) * perFrame << "us (" << share(presentTicks) << "%) |";
+                 << commandUs(presentTicks) * perFrame << "us (" << share(presentTicks) << "%) |";
           for (size_t i = 0; i < timed.size() && i < kTopCommands; ++i) {
-            byTime << " " << shortName(timed[i].second) << "=" << toUs(timed[i].first) * perFrame << "us ("
+            byTime << " " << shortName(timed[i].second) << "=" << commandUs(timed[i].first) * perFrame << "us ("
                    << share(timed[i].first) << "%)";
           }
           Logger::info(byTime.str());
@@ -517,6 +516,14 @@ namespace bridge_util {
       LARGE_INTEGER t;
       QueryPerformanceCounter(&t);
       return t.QuadPart;
+    }
+
+    int64_t commandTicks() {
+#if defined(_M_IX86) || defined(_M_X64)
+      return int64_t(__rdtsc());
+#else
+      return now();
+#endif
     }
 
     void noteCommand(uint16_t command, uint32_t dataWords, int64_t ticks) {

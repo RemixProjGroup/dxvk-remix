@@ -26,7 +26,8 @@
 
 #include "base.h"
 #include <unordered_map>
-#include <comip.h>
+#include <utility>
+#include <vector>
 
 // Specialize std::hash
 namespace std {
@@ -41,85 +42,92 @@ namespace std {
 
 
 class PrivateDataFactory {
-  struct PrivateData {
-    void* pData;
-    DWORD SizeOfData;
+  // Holds one reference to an interface the game attached.
+  class PrivateInterface {
+    IUnknown* m_pInterface = nullptr;
 
-    PrivateData(CONST void* _pData, DWORD size)
-      : pData(std::malloc(size)), SizeOfData(size) {
-      memcpy(pData, _pData, SizeOfData);
+  public:
+    explicit PrivateInterface(IUnknown* pInterface)
+      : m_pInterface(pInterface) {
+      m_pInterface->AddRef();
     }
 
-    ~PrivateData() {
-      std::free(pData);
+    PrivateInterface(PrivateInterface&& other) noexcept
+      : m_pInterface(std::exchange(other.m_pInterface, nullptr)) {
     }
-  };
 
-  struct PrivateInterface {
-    IUnknown* pInterface;
-    inline static const DWORD SizeOfData = sizeof(IUnknown*);
-
-    PrivateInterface(IUnknown* _pData)
-      : pInterface(_pData) {
-      if (pInterface)
-        pInterface->AddRef();
+    PrivateInterface& operator=(PrivateInterface&& other) noexcept {
+      std::swap(m_pInterface, other.m_pInterface);
+      return *this;
     }
 
     ~PrivateInterface() {
-      if (pInterface)
-        pInterface->Release();
+      if (m_pInterface != nullptr) {
+        m_pInterface->Release();
+      }
+    }
+
+    IUnknown* get() const {
+      return m_pInterface;
     }
   };
 
-  std::unordered_map<GUID, PrivateData> m_privateData;
+  std::unordered_map<GUID, std::vector<uint8_t>> m_privateData;
   std::unordered_map<GUID, PrivateInterface> m_privateInterfaces;
 
-public:
-
-  ~PrivateDataFactory() {
-    m_privateData.clear();
-    m_privateInterfaces.clear();
+  // Writes the size of the data, and fails when the game's buffer is smaller than that.
+  static HRESULT reportSize(DWORD size, const void* pData, DWORD* pSizeOfData) {
+    const DWORD room = *pSizeOfData;
+    *pSizeOfData = size;
+    return (pData != nullptr && room < size) ? D3DERR_MOREDATA : S_OK;
   }
 
-
+public:
   HRESULT setData(REFGUID refguid, CONST void* pData, DWORD SizeOfData, DWORD Flags) {
-    if (Flags & D3DSPD_IUNKNOWN) {
-      if (SizeOfData != sizeof(IUnknown*))
-        return D3DERR_INVALIDCALL;
-
-      if (pData != nullptr) {
-        IUnknown* pInterface = const_cast<IUnknown*>(reinterpret_cast<const IUnknown*>(pData));
-        m_privateInterfaces.insert_or_assign(refguid, pInterface);
-      }
-    } else {
-      m_privateData.insert_or_assign(refguid, PrivateData(pData, SizeOfData));
+    if (pData == nullptr) {
+      return D3DERR_INVALIDCALL;
     }
-
+    // New data replaces data of either kind.
+    if (Flags & D3DSPD_IUNKNOWN) {
+      if (SizeOfData != sizeof(IUnknown*)) {
+        return D3DERR_INVALIDCALL;
+      }
+      m_privateInterfaces.insert_or_assign(refguid, PrivateInterface(static_cast<IUnknown*>(const_cast<void*>(pData))));
+      m_privateData.erase(refguid);
+    } else {
+      const uint8_t* const pBytes = static_cast<const uint8_t*>(pData);
+      m_privateData.insert_or_assign(refguid, std::vector<uint8_t>(pBytes, pBytes + SizeOfData));
+      m_privateInterfaces.erase(refguid);
+    }
     return S_OK;
   }
 
   HRESULT getData(REFGUID refguid, void* pData, DWORD* pSizeOfData) {
-    if (m_privateData.count(refguid)) {
-      const PrivateData data = m_privateData.at(refguid);
-      if (pData != nullptr)
-        memcpy(pData, data.pData, data.SizeOfData);
-
-      (*pSizeOfData) = data.SizeOfData;
-      return S_OK;
+    if (pSizeOfData == nullptr) {
+      return D3DERR_INVALIDCALL;
     }
 
-    if (m_privateInterfaces.count(refguid)) {
-      const PrivateInterface& data = m_privateInterfaces.at(refguid);
-      if (pData != nullptr) {
-        data.pInterface->AddRef();
-        memcpy(pData, &data.pInterface, data.SizeOfData);
+    const auto data = m_privateData.find(refguid);
+    if (data != m_privateData.end()) {
+      const HRESULT hresult = reportSize((DWORD) data->second.size(), pData, pSizeOfData);
+      if (SUCCEEDED(hresult) && pData != nullptr) {
+        memcpy(pData, data->second.data(), data->second.size());
       }
-
-      (*pSizeOfData) = data.SizeOfData;
-      return S_OK;
+      return hresult;
     }
 
-    return D3DERR_INVALIDCALL;
+    const auto interfaceData = m_privateInterfaces.find(refguid);
+    if (interfaceData != m_privateInterfaces.end()) {
+      const HRESULT hresult = reportSize(sizeof(IUnknown*), pData, pSizeOfData);
+      if (SUCCEEDED(hresult) && pData != nullptr) {
+        IUnknown* const pInterface = interfaceData->second.get();
+        pInterface->AddRef();
+        memcpy(pData, &pInterface, sizeof(pInterface));
+      }
+      return hresult;
+    }
+
+    return D3DERR_NOTFOUND;
   }
 
   HRESULT freeData(REFGUID refguid) {
@@ -133,6 +141,6 @@ public:
       return S_OK;
     }
 
-    return D3DERR_INVALIDCALL;
+    return D3DERR_NOTFOUND;
   }
 };

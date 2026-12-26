@@ -246,6 +246,10 @@ HRESULT Direct3DSwapChain9_LSS::GetBackBuffer(UINT iBackBuffer, D3DBACKBUFFER_TY
   if (ppBackBuffer == nullptr) {
     return D3DERR_INVALIDCALL;
   }
+  *ppBackBuffer = nullptr;
+  if (iBackBuffer >= m_presParam.BackBufferCount) {
+    return D3DERR_INVALIDCALL;
+  }
 
   if (auto surface = getChild(iBackBuffer)) {
     surface->AddRef();

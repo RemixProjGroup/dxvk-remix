@@ -77,3 +77,76 @@ HRESULT Direct3DVertexDeclaration9_LSS::GetDeclaration(D3DVERTEXELEMENT9* pEleme
 
   return S_OK;
 }
+
+std::vector<D3DVERTEXELEMENT9> Direct3DVertexDeclaration9_LSS::elementsFromFvf(DWORD fvf) {
+  std::vector<D3DVERTEXELEMENT9> elements;
+  WORD offset = 0;
+  const auto add = [&](D3DDECLTYPE type, WORD size, D3DDECLUSAGE usage, BYTE usageIndex) {
+    elements.push_back({ 0, offset, (BYTE) type, D3DDECLMETHOD_DEFAULT, (BYTE) usage, usageIndex });
+    offset += size;
+  };
+  const auto addFloats = [&](uint32_t count, D3DDECLUSAGE usage, BYTE usageIndex) {
+    add(D3DDECLTYPE(D3DDECLTYPE_FLOAT1 + count - 1), WORD(count * sizeof(float)), usage, usageIndex);
+  };
+
+  const DWORD position = fvf & D3DFVF_POSITION_MASK;
+  switch (position) {
+  case D3DFVF_XYZ:
+    addFloats(3, D3DDECLUSAGE_POSITION, 0);
+    break;
+  case D3DFVF_XYZW:
+    addFloats(4, D3DDECLUSAGE_POSITION, 0);
+    break;
+  case D3DFVF_XYZRHW:
+    addFloats(4, D3DDECLUSAGE_POSITIONT, 0);
+    break;
+  case D3DFVF_XYZB1:
+  case D3DFVF_XYZB2:
+  case D3DFVF_XYZB3:
+  case D3DFVF_XYZB4:
+  case D3DFVF_XYZB5: {
+    addFloats(3, D3DDECLUSAGE_POSITION, 0);
+    // The last blend value holds the matrix indices when the format says so, and always as the fifth one.
+    uint32_t weights = ((position - D3DFVF_XYZB1) >> 1) + 1;
+    const bool indicesAsColor = (fvf & D3DFVF_LASTBETA_D3DCOLOR) != 0;
+    const bool indicesAsBytes = (fvf & D3DFVF_LASTBETA_UBYTE4) != 0;
+    const bool hasIndices = indicesAsColor || indicesAsBytes || position == D3DFVF_XYZB5;
+    weights -= hasIndices ? 1 : 0;
+    if (weights > 0) {
+      addFloats(weights, D3DDECLUSAGE_BLENDWEIGHT, 0);
+    }
+    if (hasIndices) {
+      const D3DDECLTYPE type = indicesAsColor
+        ? D3DDECLTYPE_D3DCOLOR
+        : (indicesAsBytes ? D3DDECLTYPE_UBYTE4 : D3DDECLTYPE_FLOAT1);
+      add(type, sizeof(DWORD), D3DDECLUSAGE_BLENDINDICES, 0);
+    }
+    break;
+  }
+  default:
+    break;
+  }
+
+  if (fvf & D3DFVF_NORMAL) {
+    addFloats(3, D3DDECLUSAGE_NORMAL, 0);
+  }
+  if (fvf & D3DFVF_PSIZE) {
+    addFloats(1, D3DDECLUSAGE_PSIZE, 0);
+  }
+  if (fvf & D3DFVF_DIFFUSE) {
+    add(D3DDECLTYPE_D3DCOLOR, sizeof(DWORD), D3DDECLUSAGE_COLOR, 0);
+  }
+  if (fvf & D3DFVF_SPECULAR) {
+    add(D3DDECLTYPE_D3DCOLOR, sizeof(DWORD), D3DDECLUSAGE_COLOR, 1);
+  }
+
+  const uint32_t numTexcoords = std::min<uint32_t>((fvf & D3DFVF_TEXCOUNT_MASK) >> D3DFVF_TEXCOUNT_SHIFT, 8);
+  for (uint32_t i = 0; i < numTexcoords; ++i) {
+    // The two bits of D3DFVF_TEXCOORDSIZEn count 2, 3, 4 and 1 components.
+    static constexpr uint32_t kComponents[] = { 2, 3, 4, 1 };
+    addFloats(kComponents[(fvf >> (16 + i * 2)) & 3], D3DDECLUSAGE_TEXCOORD, (BYTE) i);
+  }
+
+  elements.push_back(D3DDECL_END());
+  return elements;
+}
