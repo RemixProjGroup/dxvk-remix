@@ -181,6 +181,8 @@ namespace dxvk {
     // NV-DXVK start: vertex shader data capture implementation
     DxsoRegisterPointer oTex0;
     std::array<DxsoRegisterPointer, 16> oTexcoords;
+    // COLOR0 and COLOR1, which a cutout's bias or gate may read.
+    std::array<DxsoRegisterPointer, 2> oColors;
     DxsoRegisterPointer oNormal0;
     DxsoRegisterPointer oColor0;
     // The output named by rtx.worldSpaceCapture.normalOutput.
@@ -731,7 +733,18 @@ namespace dxvk {
     // NV-DXVK start: vertex shader data capture implementation
     void emitVertexCaptureOp();
 
+    // The member's index in the captured vertex struct this device declares.
+    uint32_t capturedVertexMemberIndex(CapturedVertexMembers member) const;
     void emitVertexCaptureWrite(uint32_t vertexIndex, CapturedVertexMembers memberIdx, uint32_t valueId, uint32_t valueType);
+
+    // Loads a member of D3D9RtxVertexCaptureData that only a device with rtx.worldSpaceCapture.enable has.
+    uint32_t emitWorldSpaceCaptureLoad(D3D9RtxVertexCaptureMembers member, uint32_t type);
+
+    // The captured vertex color: `color` unless the draw's selector names other outputs (D3D9RtxVertexCaptureData::colorSelector).
+    uint32_t emitSelectedVertexColor(uint32_t color);
+
+    // The second captured coordinate: `coordinates` unless the draw selects weights (D3D9RtxVertexCaptureData::weightSelector).
+    uint32_t emitSelectedWeights(uint32_t coordinates);
 
     // NV-DXVK end
 

@@ -68,7 +68,17 @@ namespace dxvk {
     uint32_t outputNormalUsageIndex = 0;
     /// rtx.worldSpaceCapture.autoDetect: each vertex shader's normal output is found by tracing its normal input.
     bool autoOutputNormal = false;
+    /// rtx.worldSpaceCapture.meshNormals: that output must hold a plain copy of the normal, in every shader model.
+    bool meshNormals = false;
+    /// rtx.worldSpaceCapture.meshNormalsOfPlacedCopies: also in shaders that place copies from a table.
+    bool meshNormalsOfPlacedCopies = false;
     bool removeVertexLighting = false;
+    /// rtx.worldSpaceCapture.opacitySamplers is set: the capture also writes each vertex's cutout coordinates and terms.
+    bool captureCutout = false;
+    /// The capture writes a second texture coordinate: a cutout's, or one that a draw of
+    /// rtx.worldSpaceCapture.shaderLayers reads (D3D9RtxVertexCaptureData::cutoutSelector), or the weights of its paints
+    /// (weightSelector).
+    bool captureSecondCoordinate = false;
   };
 
   /// Parses a semantic such as texcoord3 or normal.

@@ -56,8 +56,13 @@ namespace dxvk {
     worldSpaceCapture = D3D9Rtx::WorldSpaceCapture::enable() && !softwareVertexProcessing;
     captureOutputNormal = worldSpaceCapture &&
       parseDxsoSemantic(D3D9Rtx::WorldSpaceCapture::normalOutput(), outputNormalUsage, outputNormalUsageIndex);
-    autoOutputNormal = worldSpaceCapture && !captureOutputNormal && D3D9Rtx::WorldSpaceCapture::autoDetect();
+    autoOutputNormal = worldSpaceCapture && !captureOutputNormal &&
+      (D3D9Rtx::WorldSpaceCapture::analyzeMaterials() || D3D9Rtx::WorldSpaceCapture::meshNormals());
+    meshNormals = D3D9Rtx::WorldSpaceCapture::meshNormals();
+    meshNormalsOfPlacedCopies = D3D9Rtx::WorldSpaceCapture::meshNormalsOfPlacedCopies();
     removeVertexLighting = worldSpaceCapture && D3D9Rtx::ShaderLights::vertexShaderLights();
+    captureCutout = worldSpaceCapture && !D3D9Rtx::WorldSpaceCapture::opacitySamplers().empty();
+    captureSecondCoordinate = captureCutout || (worldSpaceCapture && D3D9Rtx::WorldSpaceCapture::shaderLayers());
   }
 
   bool parseDxsoSemantic(const std::string& name, DxsoUsage& usage, uint32_t& usageIndex) {
