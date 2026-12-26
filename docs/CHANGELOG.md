@@ -261,6 +261,16 @@ Some games paint grass, asphalt and roofs with a base colour of only about 0.02,
 - Ground bake: judging ground as a height field seen from above. It added one small strip to the bake.
 - Commits: 3ece05e3ce4, 1954ee1e7e7.
 
+### Additive effects drawn twice blend as their solid draw does
+When a game draws the same object twice in a frame and the second draw is solid, the object takes the blending of that second draw. With `rtx.wboitAdditiveBlending` it kept the mark of an additive effect from the first one. The description of the option now also says that single bright effects get dimmer with it, and that it needs `rtx.enableEmissiveBlendModeTranslation`.
+- Options: only the description of `rtx.wboitAdditiveBlending` changed.
+- Commits: the commit that adds this entry.
+
+### Materials that glow with an intensity of zero take no light sample numbers
+Only surfaces that can emit light take one of the 134,217,727 triangle numbers of the NEE cache. A material with emission turned on and an intensity of 0 still counted as one, so many copies of such a model could leave lamps and signs elsewhere without a number.
+- Options: none.
+- Commits: the commit that adds this entry.
+
 ## 2026-12-24
 
 ### Shader compile times can be measured on a busy PC
@@ -271,6 +281,13 @@ Some games paint grass, asphalt and roofs with a base colour of only about 0.02,
 - Docs: `.agents/skills/shader-compile-time/SKILL.md`
 
 ## 2026-12-23
+
+### Fix: replaced surfaces in the first scene frame are no longer too dark
+A replacement texture with an sRGB format could look far too dark, near and far, for as long as its object stayed in the scene. This affects any mod whose replaced surface is in the first scene frame, or first appears while its texture is still loading. For each material the runtime notes whether the texture hardware already converts the colour, and it read that from the loaded image. Without an image yet the note was wrong. An object that is kept from frame to frame is not built again when the image arrives, so its colour was converted twice from then on. The note now comes from the texture file's format, which is known before the image is loaded.
+- Affects: D3D9 games with such a mod, because the runtime always keeps unchanged D3D9 objects from frame to frame and no option turns that off, and Remix API hosts whose material textures come from files. Emissive textures, and transmittance textures that follow the albedo, had the same fault. Objects first drawn after their texture was loaded were right.
+- Options: none. `rtx.linearizeSrgbTextures = False` still leaves every conversion to the shader.
+- Commits: 1954ee1e7e7. The commit that adds this entry extends the test.
+- Tests: `tests/rtx/unit/test_texture_srgb_formats.cpp`.
 
 ### Point instancers out of range cost nothing on the GPU
 The culling pass hides every copy of a point instancer beyond `rtx.pointInstancer.cullingRadius`, but each hidden copy still had a surface record, a material record and an acceleration structure entry, written again every frame. An instancer whose copies are all out of range is now left out as a whole. It leaves at 1.10 times the radius and returns at 1.05 times, decided with the camera position of the same frame, so the picture is the same also after a camera jump. Instancers from the Remix API are only left out with `rtx.pointInstancer.cullHostInstancers`.

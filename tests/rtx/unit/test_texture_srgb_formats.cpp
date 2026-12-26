@@ -33,7 +33,7 @@ namespace dxvk {
 using namespace dxvk;
 
 namespace {
-  // A texture file that was opened, of which nothing is loaded.
+  // A texture file that is open, with none of its mips loaded.
   class OpenedFile : public AssetData {
   public:
     explicit OpenedFile(VkFormat format) {
@@ -50,16 +50,20 @@ namespace {
     void releaseSource() override { }
   };
 
-  // A material asks for its textures' formats when it is built, which can be before their images arrive, and a retained
-  // object keeps the answer. It has to be the format of the image to come: with a wrong one the renderer decodes the colour
-  // a second time.
-  bool formatIsKnownBeforeTheImage() {
+  Rc<ManagedTexture> makeTexture(VkFormat fileFormat, ColorSpace colorSpace) {
+    Rc<ManagedTexture> texture = new ManagedTexture();
+    texture->setAssetData(new OpenedFile(fileFormat));
+    texture->m_colorSpace = colorSpace;
+    texture->m_uniqueKey = 1;
+    return texture;
+  }
+
+  // A material can be built before its textures have images, and an object that is kept from frame to frame keeps it.
+  // The format it reads then has to be the format of the image to come.
+  bool testFormatBeforeImage() {
     for (const ColorSpace colorSpace : { ColorSpace::AUTO, ColorSpace::FORCE_BC_SRGB }) {
       for (uint32_t i = VK_FORMAT_UNDEFINED; i <= VK_FORMAT_ASTC_12x12_SRGB_BLOCK; ++i) {
-        Rc<ManagedTexture> texture = new ManagedTexture();
-        texture->m_assetData = new OpenedFile(VkFormat(i));
-        texture->m_colorSpace = colorSpace;
-        texture->m_uniqueKey = 1;
+        const Rc<ManagedTexture> texture = makeTexture(VkFormat(i), colorSpace);
         const TextureRef ref(texture);
         if (!ref.isImageEmpty() || ref.getFormat() != texture->imageCreateInfo().format) {
           std::cerr << "format " << i << " is not known before its image" << std::endl;
@@ -67,54 +71,64 @@ namespace {
         }
       }
     }
-    const auto decodes = [](VkFormat file, ColorSpace colorSpace) {
-      Rc<ManagedTexture> texture = new ManagedTexture();
-      texture->m_assetData = new OpenedFile(file);
-      texture->m_colorSpace = colorSpace;
-      texture->m_uniqueKey = 1;
-      return TextureUtils::isSRGB(TextureRef(texture).getFormat());
+
+    const auto isSrgb = [](VkFormat fileFormat, ColorSpace colorSpace) {
+      return TextureUtils::isSRGB(TextureRef(makeTexture(fileFormat, colorSpace)).getFormat());
     };
-    // A remade colour texture (BC7 sRGB), one whose file cannot say sRGB, and a normal map.
-    if (!decodes(VK_FORMAT_BC7_SRGB_BLOCK, ColorSpace::AUTO) || !decodes(VK_FORMAT_BC7_UNORM_BLOCK, ColorSpace::FORCE_BC_SRGB) ||
-        decodes(VK_FORMAT_BC5_UNORM_BLOCK, ColorSpace::AUTO)) {
-      std::cerr << "a texture that is not loaded gives the wrong colour space" << std::endl;
+    // An sRGB colour texture, a colour texture whose file cannot say sRGB, and a normal map.
+    if (!isSrgb(VK_FORMAT_BC7_SRGB_BLOCK, ColorSpace::AUTO) ||
+        !isSrgb(VK_FORMAT_BC7_UNORM_BLOCK, ColorSpace::FORCE_BC_SRGB) ||
+        isSrgb(VK_FORMAT_BC5_UNORM_BLOCK, ColorSpace::AUTO)) {
+      std::cerr << "a texture without an image gives the wrong colour space" << std::endl;
       return false;
     }
-    // No texture at all has no format, and is not decoded.
-    return TextureRef().getFormat() == VK_FORMAT_UNDEFINED && !TextureUtils::isSRGB(VK_FORMAT_UNDEFINED);
+
+    if (TextureRef().getFormat() != VK_FORMAT_UNDEFINED) {
+      std::cerr << "an empty texture reference has a format" << std::endl;
+      return false;
+    }
+    return true;
+  }
+
+  // The terrain baker reads an sRGB texture through a view of toUNORM()'s format.
+  // Both conversions have to lead to each other, and a format without the decode has to stay as it is.
+  bool testFormatWithoutDecode() {
+    uint32_t srgbFormatCount = 0;
+    for (uint32_t i = VK_FORMAT_UNDEFINED; i <= VK_FORMAT_ASTC_12x12_SRGB_BLOCK; ++i) {
+      const VkFormat format = VkFormat(i);
+      const VkFormat encoded = TextureUtils::toUNORM(format);
+      if (TextureUtils::isSRGB(encoded)) {
+        std::cerr << "format " << i << " still decodes" << std::endl;
+        return false;
+      }
+      if (TextureUtils::isSRGB(format)) {
+        ++srgbFormatCount;
+        if (encoded == format || TextureUtils::toSRGB(encoded) != format) {
+          std::cerr << "format " << i << " does not come back" << std::endl;
+          return false;
+        }
+      } else if (encoded != format) {
+        std::cerr << "format " << i << " changed" << std::endl;
+        return false;
+      }
+    }
+
+    // Seven uncompressed formats, and BC1 (with and without alpha), BC2, BC3 and BC7.
+    if (srgbFormatCount != 12) {
+      std::cerr << srgbFormatCount << " sRGB formats instead of 12" << std::endl;
+      return false;
+    }
+    return true;
   }
 }
 
 int main() {
-  if (!formatIsKnownBeforeTheImage()) {
+  if (!testFormatBeforeImage()) {
     return -1;
   }
   std::cout << "A texture's format is known before its image is loaded" << std::endl;
 
-  // The terrain baker reads an sRGB texture through a view of toUNORM()'s format. The pair has to be compatible: both ways
-  // lead to the same format, and no format without the decode changes.
-  uint32_t srgbFormats = 0;
-  for (uint32_t i = VK_FORMAT_UNDEFINED; i <= VK_FORMAT_ASTC_12x12_SRGB_BLOCK; ++i) {
-    const VkFormat format = VkFormat(i);
-    const VkFormat encoded = TextureUtils::toUNORM(format);
-    if (TextureUtils::isSRGB(encoded)) {
-      std::cerr << "format " << i << " still decodes" << std::endl;
-      return -1;
-    }
-    if (TextureUtils::isSRGB(format)) {
-      ++srgbFormats;
-      if (encoded == format || TextureUtils::toSRGB(encoded) != format) {
-        std::cerr << "format " << i << " does not come back" << std::endl;
-        return -1;
-      }
-    } else if (encoded != format) {
-      std::cerr << "format " << i << " changed" << std::endl;
-      return -1;
-    }
-  }
-  // Seven uncompressed formats and BC1 (with and without alpha), BC2, BC3 and BC7.
-  if (srgbFormats != 12) {
-    std::cerr << srgbFormats << " sRGB formats instead of 12" << std::endl;
+  if (!testFormatWithoutDecode()) {
     return -1;
   }
   std::cout << "All sRGB formats have a view without the decode" << std::endl;
