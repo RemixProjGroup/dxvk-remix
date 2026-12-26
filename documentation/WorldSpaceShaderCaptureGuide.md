@@ -235,6 +235,8 @@ You can choose another value because it looks better. Then every option in metre
 | `rtx.autoExposure.halo.compensationNightEv`, `rtx.autoExposure.halo.compensationDayEv` | Where that starts and ends. We use 10 and 14: rooms and nights get all of it, a sunny day nothing. |
 | `rtx.atmosphere.nightGainStops` | Brightens the moon, the stars and the night sky together. The default 0 is a real night. We use 5. In the menu it is **Night Brightness** (Alt+X → Graphics). |
 
+With the game's own sky we use 8 for `rtx.autoExposure.halo.maxEv` and leave the other options of this table at their defaults.
+
 **Check it:** wait ten seconds in each place, then compare the average brightness of the same part of both pictures. Do it for noon, night, a bright room and a dark room before you change anything again. A value that fits one place only is wrong.
 
 ## Step 6: lights
@@ -552,7 +554,7 @@ Each mesh is in the capture once, under the hash its replacement is found by, wi
 | A shell or shapes around you in the sky | The sky dome is in the scene | `autoCategories`, `farPlaneSky`, `rtx.skyBoxTextures` |
 | Sun on the floor of a closed room | Walls behind you are not drawn | Step 13 |
 | Night and cellars as bright as day | The exposure rises without limit | `rtx.autoExposure.halo.meanFloorEv`, `rtx.autoExposure.halo.maxEv` |
-| Nights are nearly black | The exposure cannot rise far enough | With the new sky: `rtx.autoExposure.halo.maxEv = 16`, then `rtx.atmosphere.nightGainStops`. With the game's own sky: raise `rtx.autoExposure.halo.maxEv` in steps of 2. |
+| Nights are nearly black | The exposure cannot rise far enough | With the new sky: `rtx.autoExposure.halo.maxEv = 16`, then `rtx.atmosphere.nightGainStops`. With the game's own sky: `rtx.autoExposure.halo.maxEv` at about 8. |
 | A lamp keeps shining after it was switched off | Remix keeps old lights | `rtx.suppressLightKeeping` |
 | Signs are pure white | Their glow is above what the screen can show | `rtx.hostCalibration.seenEmissiveDisplayLevel` |
 | Signs, screens and bulbs are dark | Remix does not know that they glow | Step 7 |
@@ -642,7 +644,8 @@ rtx.deferVertexUploads = True
 rtx.present.holdGameSubmits = True
 rtx.opacityMicromap.changingGeometryFrames = 8
 
-# --- The new sky, with the exposure it needs. Leave this block out to keep the game's own sky. ---
+# --- The new sky, with the exposure it needs ---
+# To keep the game's own sky, leave this block out and set rtx.autoExposure.halo.maxEv = 8 instead.
 rtx.skyMode = 1
 rtx.atmosphere.nightGainStops = 5
 rtx.autoExposure.halo.maxEv = 16
