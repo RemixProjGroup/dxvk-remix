@@ -1039,6 +1039,11 @@ namespace dxvk {
                "indirect passes instead of two extra G-buffer passes. Saves GPU time when large distant water surfaces "
                "are in view, at the cost of slightly noisier far reflections. 0 = off.",
                args.minValue = 0.0f, args.maxValue = 100000.0f);
+    RTX_OPTION_ARGS("rtx", float, psrFadeStartMeters, 0.0f,
+               "Softens the border of rtx.psrMaxDistanceMeters. Between this distance and that one, in metres, fewer and fewer "
+               "pixels get reflection and transmission PSR, chosen anew each frame, so that no line shows on water or glass "
+               "where it ends. 0 = a hard border. No effect while rtx.psrMaxDistanceMeters is 0.",
+               args.minValue = 0.0f, args.maxValue = 100000.0f);
     RTX_OPTION("rtx", bool, enablePSTROutgoingSplitApproximation, true,
                "Enable transmission PSR on outgoing transmission events such as leaving translucent materials (rather than respecting no-split path PSR rule).\n"
                "Typically this results in better looking glass when enabled (at the cost of accuracy due to ignoring non-TIR inter-reflections within the glass itself).");

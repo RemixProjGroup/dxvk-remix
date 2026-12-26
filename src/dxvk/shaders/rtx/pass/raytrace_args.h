@@ -694,6 +694,10 @@ struct RaytraceArgs {
   // a blended emitter's white is at emissiveBlendExposureScale, whether that brightens or dims it. 0 = only dimmed.
   float emissiveBlendReferenceIntensity;
 
+  // rtx.psrFadeStartMeters in world units: between this and psrMaxDistance the share of pixels with PSR falls from all
+  // to none. Equal to psrMaxDistance = a hard border. Unused while psrMaxDistance is 0.
+  float psrFadeStart;
+
   // NOTE: Add structs to the top section of RaytraceArgs, not the bottom.
   // NOTE: bool does not work in debug builds, use uint instead.
 };

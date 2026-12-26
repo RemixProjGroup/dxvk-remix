@@ -1813,6 +1813,9 @@ namespace dxvk {
     constants.enablePSRR = RtxOptions::enablePSRR();
     constants.enablePSTR = RtxOptions::enablePSTR();
     constants.psrMaxDistance = std::max(RtxOptions::psrMaxDistanceMeters(), 0.0f) * RtxOptions::getMeterToWorldUnitScale();
+    constants.psrFadeStart = RtxOptions::psrFadeStartMeters() > 0.0f
+      ? std::min(RtxOptions::psrFadeStartMeters() * RtxOptions::getMeterToWorldUnitScale(), constants.psrMaxDistance)
+      : constants.psrMaxDistance;
     constants.coreMaterialTable = getSceneManager().getCoreMaterialTableIndex();
     constants.coreMaterialExtTable = getSceneManager().getCoreMaterialExtTableIndex();
     constants.legacySurfaceTable = getSceneManager().getLegacySurfaceTableIndex();
