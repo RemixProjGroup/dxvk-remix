@@ -169,7 +169,7 @@ The new shader code is in separate copies of the affected shaders, the `layers` 
 - **No cost until a scene needs it.** With the mode at Legacy and no coated material, or with no opted-in material
   under mode 1, the runtime runs the same shaders as without this feature.
 - **The first layered material switches the twins on for the session.** A clear coat, an opted-in material with
-  OpenPBR inputs, or (outside Legacy) a thin-film or thin-opaque material switches the passes to the twins. They stay
+  OpenPBR inputs, or (outside Legacy) a thin-film material switches the passes to the twins. They stay
   on until the game exits. The twins are larger, so path tracing costs a little more while they run: about 0.02 to
   0.06 ms in a small test scene at 1080p (1 to 4 percent).
 - **First use.** The twins are not compiled ahead of time. The first frame that needs them compiles the ones it
